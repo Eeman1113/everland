@@ -1,0 +1,255 @@
+import * as THREE from 'three';
+import { Renderer, QUALITY } from '../renderer/Renderer.js';
+import { IsoCamera } from '../renderer/Camera.js';
+import { Lighting } from '../renderer/Lighting.js';
+import { G } from '../renderer/shaderPatch.js';
+import { AssetManager } from './AssetManager.js';
+import { bus } from './EventBus.js';
+import { World, MODEL_LIST } from '../world/World.js';
+import { NavGrid } from '../navigation/NavGrid.js';
+import { AStar } from '../navigation/AStar.js';
+import { CharacterViews } from '../simulation/CharacterViews.js';
+import { AgentManager } from '../simulation/AgentManager.js';
+import { Player } from '../player/Player.js';
+import { TransportManager } from '../transport/TransportManager.js';
+import { DayNight } from '../systems/DayNight.js';
+import { Weather } from '../systems/Weather.js';
+import { Particles } from '../systems/Particles.js';
+import { Audio } from '../systems/Audio.js';
+import { SaveSystem } from '../systems/SaveSystem.js';
+import { UI } from '../ui/UI.js';
+import { DISTRICTS, POND } from '../data/layout.js';
+import { CHARACTER_MODELS } from '../data/citizens.js';
+import '../styles/ui.css';
+
+export class Game {
+  constructor(canvas, uiRoot) {
+    this.canvas = canvas; this.uiRoot = uiRoot;
+    this.scene = new THREE.Scene();
+    this.clock = new THREE.Clock();
+    this.keys = new Set();
+    this.started = false; this.paused = false;
+    this.fps = 60; this.fpsAcc = 0; this.fpsN = 0; this.lowTime = 0;
+    this.save = SaveSystem.load();
+  }
+
+  async boot() {
+    this.ui = new UI(this.uiRoot, this);
+    this.ui.progress(0.02, 'Preparing the renderer…');
+    this.r = new Renderer(this.canvas);
+    this.camera = new IsoCamera();
+    this.lighting = new Lighting(this.scene, this.r.renderer);
+    const auto = 'medium';
+    this.r.setup(this.scene, this.camera.cam, this.save.settings.quality || auto);
+    this.r.onResize = (w, h) => this.camera.resize(w, h);
+    this.lighting.setShadowSize(this.r.quality.shadow);
+
+    this.assets = new AssetManager((p, url) => this.ui.progress(0.05 + p * 0.7, `Loading ${url.split('/').pop()}`));
+    const A = this.assets;
+    const [grass, asphalt, paving, cobble, gravel, concrete, wood] = await Promise.all([
+      A.loadPBR('grass', 'textures/ground/aerial_grass_rock'), A.loadPBR('asphalt', 'textures/ground/asphalt_02'),
+      A.loadPBR('paving', 'textures/ground/rectangular_paving'), A.loadPBR('cobble', 'textures/ground/cobblestone_floor_04'),
+      A.loadPBR('gravel', 'textures/ground/gravel_concrete_03'), A.loadPBR('concrete', 'textures/materials/concrete_floor_worn_001'),
+      A.loadPBR('wood', 'textures/materials/wood_planks'),
+      A.loadModels([...MODEL_LIST, ...CHARACTER_MODELS.map((k) => [`characters/${k}`, `models/characters/${k}.glb`])]),
+    ]);
+    const hdr = await Promise.all([A.loadHDR('day', 'hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr'), A.loadHDR('dusk', 'hdri/belfast_sunset_puresky_1k.hdr'), A.loadHDR('night', 'hdri/satara_night_no_lamps_1k.hdr')]);
+    this.lighting.setEnvironments({ day: hdr[0], dusk: hdr[1], night: hdr[2] });
+
+    this.ui.progress(0.8, 'Laying roads, raising roofs…'); await frame();
+    this.world = new World(this.scene, this.assets);
+    await this.world.build({ grass, asphalt, paving, cobble, gravel, concrete, wood });
+
+    this.ui.progress(0.88, 'Mapping footpaths…'); await frame();
+    this.nav = new NavGrid(this.world.ground, this.world.blockers, this.world.crosswalks);
+    this.astar = new AStar(this.nav);
+
+    this.ui.progress(0.92, 'Waking the citizens…'); await frame();
+    this.views = new CharacterViews(this.scene, this.assets, CHARACTER_MODELS);
+    this.player = new Player({ camera: this.camera, input: this.keys, canvas: this.canvas });
+    this.player.onClick = (p) => this.pickAt(p);
+    this.camera.onZoomShift = (g) => this.player.pos.set(g.x, 0, g.z);
+    this.transport = new TransportManager(this.world, this.scene);
+    this.dayNight = new DayNight({ lighting: this.lighting, scene: this.scene, renderer: this.r.renderer, grade: this.r.grade });
+    this.dayNight.hour = this.save.clock; this.dayNight.day = this.save.day; this.dayNight.timeScale = this.save.settings.timeScale || 1;
+    this.agents = new AgentManager({ world: this.world, nav: this.nav, astar: this.astar, views: this.views, transport: this.transport, ground: this.world.ground });
+    this.agents.gameTime = (this.dayNight.day - 1) * 24 + this.dayNight.hour;
+    this.agents.spawn(this.r.quality.agents, this.dayNight.hour, this.dayNight.day);
+    this.agents.setCaps(this.r.quality.visible);
+    this.weather = new Weather();
+    const sakuraSpots = [];
+    for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2 + 0.3; sakuraSpots.push(new THREE.Vector3(Math.cos(a) * 15, 0, Math.sin(a) * 15)); }
+    for (let x = -42; x <= 42; x += 7) sakuraSpots.push(new THREE.Vector3(x, 0, 44.5));
+    this.particles = new Particles(this.scene, { emitters: [...this.world.factories.flatMap((f) => f.emitters), ...this.world.chimneys.map((pos) => ({ pos, kind: 'smoke' }))], sakuraSpots, lamps: this.world.lamps, pond: POND });
+    this.audio = new Audio(this.save.settings);
+    this.applyQuality();
+
+    this.bindInput();
+    this.ui.progress(1, 'Ready.');
+    this.ui.showMenu();
+    this.camera.goal.set(-10, 0, -20); this.camera.viewGoal = 64;
+    this.r.renderer.setAnimationLoop(() => this.frame());
+    setInterval(() => this.persist(), 10000);
+    bus.on('ui', () => {});
+  }
+
+  start() {
+    if (this.started) return;
+    this.started = true;
+    this.audio.start();
+    this.player.enabled = true;
+    this.camera.viewGoal = 40;
+    this.ui.startGame();
+  }
+
+  bindInput() {
+    addEventListener('keydown', (e) => {
+      if (e.repeat && ['KeyE', 'KeyM', 'KeyI', 'Escape'].includes(e.code)) return;
+      this.keys.add(e.code);
+      if (!this.started) { if (e.code === 'Enter' || e.code === 'Space') this.start(); return; }
+      if (e.code === 'Escape') { if (this.ui.open) this.ui.closeSheet(); else this.ui.openSheet('pause'); }
+      if (e.code === 'KeyM') this.ui.openSheet('map');
+      if (e.code === 'KeyI' || e.code === 'KeyJ') this.ui.openSheet('journal');
+      if (e.code === 'KeyE') this.interact();
+    });
+    addEventListener('keyup', (e) => this.keys.delete(e.code));
+    addEventListener('blur', () => this.keys.clear());
+  }
+
+  onSheet(id, open) {
+    this.paused = open && id === 'pause';
+    this.player.enabled = this.started && !open;
+    if (!open && id === 'dossier') this.camera.release();
+  }
+
+  // ------------------------------------------------------------ interaction
+  findInteractable() {
+    const p = this.player.pos;
+    let best = null, bd = 12;
+    for (const f of this.world.factories) { const d = Math.hypot(f.center.x - p.x, f.center.z - p.z); if (d < bd) { bd = d; best = { kind: 'factory', f, label: `Open ${f.project.sign}` }; } }
+    for (const b of this.world.projectBuildings) { const d = Math.hypot(b.door.x - p.x, b.door.z - p.z); if (d < Math.min(bd, 7)) { bd = d; best = { kind: 'project', b, label: `Open ${b.project.name}` }; } }
+    const ag = this.world.archiveGate; if (ag && Math.hypot(ag.x - p.x, ag.z - p.z) < 6) best = { kind: 'archive', label: 'Browse the town archive' };
+    if (!best) { const a = this.agents.nearestTo(p, 3); if (a) best = { kind: 'citizen', a, label: `Follow ${a.name}` }; }
+    return best;
+  }
+
+  /** Click on the map: open the building / citizen under the cursor. */
+  pickAt(p) {
+    if (this.ui.open) return;
+    const a = this.agents.nearestTo(p, 2.2);
+    if (a) { this.citizenFocus = a; this.citizenTimer = 8; bus.emit('ui', 'select'); return; }
+    let best = null, bd = 9;
+    for (const f of this.world.factories) { const d = Math.hypot(f.center.x - p.x, f.center.z - p.z); if (d < 13 && d < bd + 4) { bd = d - 4; best = { kind: 'factory', f }; } }
+    for (const b of this.world.projectBuildings) { const d = Math.min(Math.hypot(b.center.x - p.x, b.center.z - p.z), Math.hypot(b.door.x - p.x, b.door.z - p.z)); if (d < bd) { bd = d; best = { kind: 'project', b }; } }
+    const ag = this.world.archiveGate; if (ag && Math.hypot(ag.x - p.x, ag.z - p.z) < 9) best = { kind: 'archive' };
+    if (!best) return;
+    this.player.pos.copy(best.f?.center || best.b?.center || ag).setY(0);
+    this.openIt(best);
+  }
+
+  openIt(it) {
+    if (it.kind === 'factory') { this.discover(it.f); this.camera.focus(it.f.center, 30); this.ui.openDossier(it.f.project); }
+    if (it.kind === 'archive') this.ui.openArchive();
+    if (it.kind === 'project') { this.discoverRepo(it.b); this.camera.focus(it.b.center, 26); this.ui.openProject(it.b.project, it.b.district); }
+    if (it.kind === 'citizen') { this.citizenFocus = it.a; this.citizenTimer = 7; bus.emit('ui', 'select'); }
+  }
+
+  interact() {
+    const it = this.findInteractable(); if (!it || this.ui.open) return;
+    this.openIt(it);
+  }
+
+  discover(f) {
+    if (this.save.discovered.includes(f.project.id)) return;
+    this.save.discovered.push(f.project.id); this.persist();
+    bus.emit('ui', 'confirm');
+    this.ui.toast(`Discovered · ${f.project.sign}  (${this.save.discovered.length}/${this.world.factories.length})`);
+    if (this.tracked === f.project.id) this.tracked = null;
+  }
+
+  discoverRepo(b) {
+    const id = 'repo:' + b.project.name; if (this.save.discovered.includes(id)) return;
+    this.save.discovered.push(id);
+    const n = this.save.discovered.filter((d) => d.startsWith('repo:')).length;
+    this.ui.toast(`${b.project.name} · ${n}/${this.world.projectBuildings.length} projects visited`, 2.5);
+  }
+
+  trackFactory(id) { this.tracked = id; const f = this.world.factories.find((q) => q.project.id === id); if (f) this.ui.toast(`Marked on your map: an undiscovered factory near (${f.gate.x | 0}, ${f.gate.z | 0}).`); }
+
+  // ------------------------------------------------------------ settings
+  setQuality(name) { this.r.setQuality(name); this.save.settings.quality = name; this.applyQuality(); this.persist(); }
+  applyQuality() {
+    const q = this.r.quality;
+    this.lighting.setShadowSize(q.shadow);
+    this.agents?.setCaps(q.visible);
+    if (this.particles) this.particles.mult = q.particles;
+  }
+  persist() { this.save.clock = this.dayNight?.hour ?? this.save.clock; this.save.day = this.dayNight?.day ?? 1; SaveSystem.save(this.save); }
+  resetSave() { this.save.discovered = []; this.persist(); this.ui.toast('Discoveries reset.'); }
+
+  // ------------------------------------------------------------ loop
+  frame() {
+    const raw = this.clock.getDelta(); const dt = Math.min(raw, 0.1); const t = this.clock.elapsedTime;
+    this.trackFps(raw);
+    G.uTime.value = t; G.uCloudOffset.value.set(t * 0.012, t * 0.006);
+    const simDt = this.paused ? 0 : dt;
+    // weather advances by the game hours that pass this frame (it used to read 0 every frame)
+    const gameHours = (simDt * this.dayNight.timeScale) / this.dayNight.secondsPerHour;
+    const w = this.weather.update(simDt, gameHours);
+    const night = this.dayNight.update(simDt, w);
+    if (!this.paused) {
+      this.player.update(dt);
+      this.transport.update(simDt, { night, player: null, agents: this.agents.agents });
+      this.agents.focus.copy(this.camera.target); this.agents.focusRadius = this.camera.view * 1.25 + 10;
+      this.agents.update(simDt, this.dayNight.hour, this.dayNight.day);
+      for (const f of this.world.factories) { for (const d of f.dynamic) d.update(t); }
+      this.world.update(t, simDt, this.dayNight.hour, this.transport.trains);
+    }
+    if (this.started) this.camera.follow(this.player.pos);
+    else { this.camera.goal.x = -10 + Math.sin(t * 0.05) * 30; this.camera.goal.z = -20 + Math.cos(t * 0.04) * 15; }
+    this.camera.update(dt);
+    this.lighting.update(this.camera.target, this.camera.view);
+    this.particles.update(simDt, { camTarget: this.camera.target, night, rain: w.rain, wind: w.wind, scale: this.r.renderer.getPixelRatio() * (44 / this.camera.view) });
+    // discoveries happen naturally by walking up to a factory
+    if (this.started) {
+      for (const f of this.world.factories) if (!this.save.discovered.includes(f.project.id) && Math.hypot(f.center.x - this.player.pos.x, f.center.z - this.player.pos.z) < 14 && this.camera.view < 70) this.discover(f);
+      this.discT = (this.discT || 0) - dt;
+      if (this.discT <= 0) { this.discT = 0.25; for (const b of this.world.projectBuildings) if (this.camera.view < 60 && Math.hypot(b.center.x - this.player.pos.x, b.center.z - this.player.pos.z) < 7) this.discoverRepo(b); }
+      const it = this.ui.open ? null : this.findInteractable();
+      this.ui.prompt(it?.label);
+      if (this.citizenFocus) { if (this.citizenFocus.visibleInWorld) this.player.pos.lerp(this.citizenFocus.pos, Math.min(1, dt * 3)); this.citizenTimer -= dt; this.ui.citizenCard(this.citizenTimer > 0 ? this.agents.describe(this.citizenFocus) : null); if (this.citizenTimer <= 0) this.citizenFocus = null; }
+    }
+    this.currentDistrict = this.districtAt(this.player.pos);
+    this.audio.update(dt, { listener: this.camera.target, hour: this.dayNight.hour, night, weather: w, trainPos: this.transport.train.pos, crossings: this.world.crossings, factories: this.world.factories });
+    const gu = this.r.grade.uniforms;
+    gu.uRain.value = w.rain;
+    this.r.updateTilt(this.camera, !!this.save.settings.tiltShift); // depth-aware miniature focus, scaled by zoom
+    this.ui.update(dt);
+    this.r.render();
+  }
+
+  districtAt(p) {
+    for (const d of DISTRICTS) {
+      if (d.circle && Math.hypot(p.x - d.circle[0], p.z - d.circle[1]) < d.circle[2]) return d;
+      if (d.rect && p.x > d.rect[0] && p.x < d.rect[2] && p.z > d.rect[1] && p.z < d.rect[3]) return d;
+    }
+    return { id: 'town', name: 'Everland', jp: 'エバーランド' };
+  }
+
+  trackFps(dt) {
+    if (dt > 0.25) return; // a stalled/background frame says nothing about real performance
+    this.fpsAcc += dt; this.fpsN++;
+    if (this.fpsAcc > 0.5) {
+      this.fps = this.fpsN / this.fpsAcc; this.fpsAcc = 0; this.fpsN = 0;
+      // automatic fallback: sustained low frame rate steps the quality down once per level
+      if (this.started && !document.hidden && document.hasFocus() && this.fps < 24) this.lowTime += 0.5; else this.lowTime = Math.max(0, this.lowTime - 0.5);
+      if (this.lowTime > 6 && this.r.qualityName !== 'low') {
+        const next = this.r.qualityName === 'high' ? 'medium' : 'low';
+        this.setQuality(next); this.lowTime = 0; this.ui.toast(`Graphics lowered to ${next.toUpperCase()} to keep things smooth.`);
+      }
+    }
+  }
+}
+
+const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+export { QUALITY };
