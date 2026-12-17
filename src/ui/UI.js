@@ -36,6 +36,7 @@ export class UI {
           <div class="menu-top"><div class="hanko small" aria-hidden="true"><span>楽</span></div><span class="menu-no">No. 2026 · 町の案内</span></div>
           <h1 class="title" id="menuTitle">ever<span>land</span></h1>
           <p class="kana">エバーランド</p>
+          <p class="byline">Made by <b>Eeman Majumder</b> to showcase his projects · <a href="https://github.com/Eeman1113" target="_blank" rel="noopener">github.com/Eeman1113</a></p>
           <p class="tag">A small city that keeps living without you. Every building is a real project — glide over the roofs, watch the people, and click a door to look inside.</p>
           <div class="menu-actions">
             <button class="btn primary" data-act="start">Enter the town <span aria-hidden="true">→</span></button>
@@ -202,6 +203,7 @@ export class UI {
     const target = paper.querySelector('[data-autofocus]') || paper.querySelector('.paper-body ' + FOCUSABLE) || paper.querySelector('.x');
     target?.focus({ preventScroll: true });
     bus.emit('ui', id === 'journal' || id === 'dossier' ? 'open' : 'select');
+    this.$('menu')?.classList.toggle('behind', true);
     this.game.onSheet(id, true);
   }
 
@@ -213,6 +215,7 @@ export class UI {
     else gsap.to(el, { opacity: 0, duration: D(0.22), onComplete: () => { if (this.open !== id) el.classList.add('hidden'); } });
     if (id === 'map') { this.mapRO?.disconnect(); this.mapRO = null; }
     if (id === 'journal' || id === 'dossier') bus.emit('ui', 'close');
+    if (!this.open) this.$('menu')?.classList.remove('behind');
     this.game.onSheet(id, false);
     if (!switching) {
       const lf = this.lastFocus; this.lastFocus = null;
@@ -423,7 +426,10 @@ export class UI {
         <div><dt>Textures</dt><dd>HDRIs and textures by ${a('https://polyhaven.com', 'Poly Haven')} (CC0).</dd></div>
         <div><dt>Pixel map</dt><dd>Drawn with the ${a('https://github.com/mankidev/codixel', 'codixel')} core (MIT).</dd></div>
         <div><dt>Type</dt><dd>Shippori Mincho, Zen Kaku Gothic New and DM Mono, via Google Fonts (SIL OFL).</dd></div>
-        <div><dt>Original work</dt><dd>Japanese architecture, trams, station, shrine and all ambience audio are original procedural work made for this town.</dd></div>
+        <div><dt>Trees &amp; sakura</dt><dd>Tree &amp; foliage generator from ${a('https://github.com/norio/tokyo-platform', 'tokyo-platform')} by norio (MIT).</dd></div>
+        <div><dt>Water</dt><dd>Technique &amp; textures after Uber Stylized Water by MatrixRex and ${a('https://github.com/norio/three-stylized-water', 'three-stylized-water')} by norio (MIT).</dd></div>
+        <div><dt>Original work</dt><dd>Japanese architecture, trams, stations, shrine, ambience audio and the lo-fi soundtrack are original procedural work made for this town.</dd></div>
+        <div><dt>Made by</dt><dd>${a('https://github.com/Eeman1113', 'Eeman Majumder')} — every building is one of his projects.</dd></div>
       </dl>
       <p class="fine">Full list: assets/ATTRIBUTIONS.md</p>`, 'credits');
   }

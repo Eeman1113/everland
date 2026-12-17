@@ -146,7 +146,7 @@
 @keyframes pop { from { opacity: 0; } to { opacity: 1; } }
 
 /* ---------- paper sheets ---------- */
-.sheet { display: grid; place-items: center; background: rgba(24, 18, 12, 0.46); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); z-index: 30; padding: var(--gut); }
+.sheet { display: grid; place-items: center; background: rgba(24, 18, 12, 0.46); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); z-index: 45; padding: var(--gut); }
 .paper { position: relative; width: min(880px, 100%); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; border-radius: 3px; box-shadow: var(--shadow-3); overflow: hidden; }
 .paper::before { content: ''; position: absolute; inset: 7px; border: 1px solid rgba(34, 29, 25, 0.1); pointer-events: none; border-radius: 2px; z-index: 2; }
 .paper-head { position: relative; flex: none; padding: 26px 76px 14px 36px; margin: 0 0 0; }
@@ -403,3 +403,10 @@
   #ui *, #ui *::before, #ui *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
 #minimap, #bigmap { image-rendering: pixelated; image-rendering: crisp-edges; }
+
+/* sheets opened from the start menu sit above it; the menu card steps back */
+.menu.behind .menu-card { opacity: 0; transform: translateY(8px) scale(0.98); pointer-events: none; transition: opacity 0.25s, transform 0.25s; }
+.menu .menu-card { transition: opacity 0.3s, transform 0.3s; }
+.byline { margin: -4px 0 18px; font-size: 13px; color: var(--ink-2); letter-spacing: 0.02em; }
+.byline b { color: var(--ink); font-weight: 700; }
+.byline a { color: var(--red); text-decoration: none; border-bottom: 1px solid currentColor; }
