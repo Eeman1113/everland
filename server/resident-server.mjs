@@ -198,6 +198,26 @@ function send(res, status, obj) {
   res.writeHead(status, { ...CORS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'content-length': Buffer.byteLength(s) });
   res.end(s);
 }
+// the game itself (the `vite build` output in <repo>/dist, or WEB_DIR): open http://host:5673/ and watch the resident
+const WEB = path.resolve(process.env.WEB_DIR || path.join(ROOT, 'dist'));
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json',
+  '.bin': 'application/octet-stream', '.hdr': 'application/octet-stream', '.ktx2': 'image/ktx2', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.txt': 'text/plain; charset=utf-8' };
+function serveStatic(req, res) {
+  let rel; try { rel = decodeURIComponent((req.url || '/').split('?')[0]); } catch { return false; }
+  if (rel.endsWith('/')) rel += 'index.html';
+  const file = path.resolve(WEB, '.' + rel);
+  if (!file.startsWith(WEB + path.sep)) return false; // no escaping the web root
+  let st; try { st = fs.statSync(file); } catch { return false; }
+  if (!st.isFile()) return false;
+  const ext = path.extname(file).toLowerCase();
+  res.writeHead(200, { 'content-type': MIME[ext] || 'application/octet-stream', 'content-length': st.size,
+    'cache-control': ext === '.html' ? 'no-cache' : rel.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600' });
+  if (req.method === 'HEAD') return res.end(), true;
+  fs.createReadStream(file).pipe(res);
+  return true;
+}
+
 const server = http.createServer((req, res) => {
   try {
     const route = (req.url || '/').split('?')[0].replace(/\/+$/, '') || '/';
@@ -207,6 +227,7 @@ const server = http.createServer((req, res) => {
       if (route === '/api/brain/world') return send(res, 200, { clock: body.worldClock() });
       if (route === '/api/brain/presence') return send(res, 200, body.presence());
     }
+    if ((req.method === 'GET' || req.method === 'HEAD') && !route.startsWith('/api/') && serveStatic(req, res)) return;
     return send(res, 404, { ok: false, error: 'not found' });
   } catch (e) {
     writeLog(`[error] http ${req.method} ${req.url}: ${e?.message || e}`);

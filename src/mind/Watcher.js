@@ -35,12 +35,19 @@ async function getJSON(url, ms = 4000) {
 /** → { url, presence } when a hosted resident answers, else null (never throws). */
 export async function probeHosted() {
   const url = hostedUrl(); if (!url) return null;
-  try {
-    const h = await getJSON(`${url}/api/brain/health`, 3000);
-    if (!h?.ok || h.mode !== 'hosted') return null;
-    const presence = await getJSON(`${url}/api/brain/presence`, 4000);
-    return presence?.resident ? { url, presence } : null;
-  } catch { return null; }
+  // served by the resident server itself (http://host:5673/)? then the feed is right here, same origin
+  const cands = [];
+  try { if (!new URLSearchParams(location.search).get('resident') && /^https?:$/.test(location.protocol)) cands.push(location.origin); } catch { /* ignore */ }
+  cands.push(url);
+  for (const u of cands) {
+    try {
+      const h = await getJSON(`${u}/api/brain/health`, 3000);
+      if (!h?.ok || h.mode !== 'hosted') continue;
+      const presence = await getJSON(`${u}/api/brain/presence`, 4000);
+      if (presence?.resident) return { url: u, presence };
+    } catch { /* next */ }
+  }
+  return null;
 }
 
 /** The server's game time right now (its clock keeps running between polls). */

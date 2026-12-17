@@ -3,8 +3,10 @@
 The resident lives on a server around the clock, whether or not anyone has everland open. Browser tabs only
 **watch**: they read a public, read-only presence feed, and the normal in-browser sim acts it out.
 
-**Live access URL:** https://pavilion-buzz-laws-altered.trycloudflare.com
-(Cloudflare quick tunnel → port 5673 on the server; check it with `/api/brain/health` or `/api/brain/presence`.)
+**Open it: http://38.247.185.109:5673** (the whole game, with Takeshi live in it; plain HTTP, port 5673)
+- HTTPS alternative: https://pavilion-buzz-laws-altered.trycloudflare.com (Cloudflare quick tunnel → the same port)
+- The server also serves the game: the `vite build` output in `dist/` (or `WEB_DIR`). The page detects that its own origin is the
+  resident server and watches the feed from there. After changing the game, run `npm run build` and rsync `dist/` to `~/everland/app/dist/`.
 
 ## Routes (GET only, CORS `*`)
 | Route | Returns |
