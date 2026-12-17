@@ -218,6 +218,18 @@ function serveStatic(req, res) {
   return true;
 }
 
+/** Last n lines of a text file (reads only its tail). */
+function tailLines(file, n) {
+  let fd; try { fd = fs.openSync(file, 'r'); } catch { return []; }
+  try {
+    const size = fs.fstatSync(fd).size, len = Math.min(size, Math.max(64e3, n * 400));
+    const buf = Buffer.alloc(len); fs.readSync(fd, buf, 0, len, size - len);
+    const lines = buf.toString('utf8').split('\n').filter(Boolean);
+    if (len < size) lines.shift(); // first line may be cut
+    return lines.slice(-n);
+  } finally { fs.closeSync(fd); }
+}
+
 const server = http.createServer((req, res) => {
   try {
     const route = (req.url || '/').split('?')[0].replace(/\/+$/, '') || '/';
@@ -226,6 +238,10 @@ const server = http.createServer((req, res) => {
       if (route === '/api/brain/health') return send(res, 200, { ok: true, mode: 'hosted' });
       if (route === '/api/brain/world') return send(res, 200, { clock: body.worldClock() });
       if (route === '/api/brain/presence') return send(res, 200, body.presence());
+      if (route === '/api/brain/log') { // the life log (log.txt), read-only: the last N lines
+        const n = Math.max(1, Math.min(2000, +new URL(req.url, 'http://x').searchParams.get('lines') || 400));
+        return send(res, 200, { name: body.name, lines: tailLines(LOG, n) });
+      }
     }
     if ((req.method === 'GET' || req.method === 'HEAD') && !route.startsWith('/api/') && serveStatic(req, res)) return;
     return send(res, 404, { ok: false, error: 'not found' });

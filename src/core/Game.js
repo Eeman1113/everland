@@ -130,13 +130,14 @@ export class Game {
 
   bindInput() {
     addEventListener('keydown', (e) => {
-      if (e.repeat && ['KeyE', 'KeyM', 'KeyI', 'Escape'].includes(e.code)) return;
+      if (e.repeat && ['KeyE', 'KeyM', 'KeyI', 'KeyL', 'Escape'].includes(e.code)) return;
       this.keys.add(e.code);
       if (!this.started) { if (e.code === 'Enter' || e.code === 'Space') this.start(); return; }
       if (e.code === 'Escape') { if (this.ui.open) this.ui.closeSheet(); else this.ui.openSheet('pause'); }
       if (e.code === 'KeyM') this.ui.openSheet('map');
       if (e.code === 'KeyI' || e.code === 'KeyJ') this.ui.openSheet('journal');
       if (e.code === 'KeyE') this.interact();
+      if (e.code === 'KeyL' && this.resident) this.ui.openSheet('reslog'); // the resident's life log
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => this.keys.clear());

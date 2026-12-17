@@ -50,6 +50,11 @@ export async function probeHosted() {
   return null;
 }
 
+/** The last `n` lines of the resident's life log (log.txt on the server) → { name, lines } | null. */
+export async function fetchLog(url, n = 400) {
+  try { return await getJSON(`${url}/api/brain/log?lines=${n}`, 6000); } catch { return null; }
+}
+
 /** The server's game time right now (its clock keeps running between polls). */
 export function serverGameTime(p) {
   const c = p.clock; return c.gameTime + Math.max(0, Date.now() - c.serverNow) / 1000 / (c.secondsPerHour || 30);

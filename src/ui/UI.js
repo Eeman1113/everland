@@ -13,7 +13,7 @@ const D = (d) => (RM.matches ? 0 : d); // motion duration, collapsed when the us
 const FOCUSABLE = 'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 const SERIF = '"Shippori Mincho", "Hiragino Mincho ProN", serif', SANS = '"Zen Kaku Gothic New", "Hiragino Sans", system-ui, sans-serif', MONO = '"DM Mono", ui-monospace, monospace';
 const INK = '#221d19', PAPER = '#f7f0e0', RED = '#c8372d';
-const SHEET_TITLES = { journal: 'Project Journal', map: 'City Map', settings: 'Settings', pause: 'Paused', credits: 'Credits', dossier: 'Dossier' };
+const SHEET_TITLES = { journal: 'Project Journal', map: 'City Map', settings: 'Settings', pause: 'Paused', credits: 'Credits', dossier: 'Dossier', reslog: 'Life log' };
 
 export class UI {
   constructor(root, game) {
@@ -75,7 +75,7 @@ export class UI {
         <div class="toast" id="toast" role="status" aria-live="polite"></div>
         <div class="citizen panel-lite washi hidden" id="citizen" aria-live="polite"></div>
       </div>
-      ${['dossier', 'journal', 'map', 'settings', 'pause', 'credits'].map((id) => `<div class="sheet overlay hidden" id="${id}" role="dialog" aria-modal="true" aria-label="${SHEET_TITLES[id]}"></div>`).join('')}`;
+      ${['dossier', 'journal', 'map', 'settings', 'pause', 'credits', 'reslog'].map((id) => `<div class="sheet overlay hidden" id="${id}" role="dialog" aria-modal="true" aria-label="${SHEET_TITLES[id]}"></div>`).join('')}`;
     this.$ = (id) => root.querySelector('#' + id);
     root.addEventListener('click', (e) => this.onClick(e));
     root.addEventListener('keydown', (e) => this.onKey(e));
@@ -195,6 +195,7 @@ export class UI {
     if (id === 'settings') this.renderSettings();
     if (id === 'pause') this.renderPause();
     if (id === 'credits') this.renderCredits();
+    if (id === 'reslog') this.renderResLog();
     el.classList.remove('hidden'); this.open = id;
     gsap.killTweensOf(el); gsap.fromTo(el, { opacity: 0 }, { opacity: 1, duration: D(0.3) });
     const paper = el.querySelector('.paper');
@@ -417,6 +418,32 @@ export class UI {
       </div>`, 'pause');
   }
 
+  /** The resident's persistent life log (log.txt on the resident server), newest first; refreshes while open. */
+  renderResLog() {
+    const res = this.game.resident, name = res?.agent?.name || 'The resident';
+    this.$('reslog').innerHTML = this.paper(`${esc(name)}'s life`, '日記 · the life log', `
+      <p class="rl-sub" id="rlSub">Everything ${esc(name.split(' ')[0])} has done, thought and said: written on the server as it happens, whether or not anyone is watching.</p>
+      <ol class="rl-list" id="rlList"><li class="rl-empty">Reading the log…</li></ol>`, 'reslog');
+    const load = async () => {
+      if (this.open !== 'reslog' && this.rlLoaded) return;
+      this.rlLoaded = true;
+      const list = this.$('rlList'); if (!list) return;
+      let data = null;
+      if (res?.url) { const W = await import('../mind/Watcher.js'); data = await W.fetchLog(res.url, 500); }
+      if (!data?.lines) { list.innerHTML = `<li class="rl-empty">${res?.url ? 'The resident server did not answer. Try again in a moment.' : 'The life log lives on the resident server; this page is not watching a hosted resident.'}</li>`; return; }
+      const rows = data.lines.slice().reverse().map((l) => {
+        const parts = l.split(' | '), wall = parts.length >= 3 ? parts[0] : '', game = parts.length >= 3 ? parts[1] : '', text = parts.length >= 3 ? parts.slice(2).join(' | ') : l;
+        const sys = /^\[(server|groq|error)\]/.test(text), say = /says “|→ [^:]+: “|: “/.test(text), deep = /reflects:|story so far|while away|plans the day/.test(text);
+        return `<li class="rl-row${sys ? ' sys' : ''}${say ? ' say' : ''}${deep ? ' deep' : ''}" title="${esc(wall)}"><time>${esc(game)}</time><span>${esc(text.replace(/^· /, ''))}</span></li>`;
+      });
+      const keepTop = list.parentElement?.scrollTop ?? 0;
+      list.innerHTML = rows.join('') || '<li class="rl-empty">Nothing written yet.</li>';
+      if (list.parentElement) list.parentElement.scrollTop = keepTop;
+      clearTimeout(this.rlTimer); this.rlTimer = setTimeout(() => { if (this.open === 'reslog') load(); }, 5000);
+    };
+    this.rlLoaded = false; load();
+  }
+
   renderCredits() {
     const a = (u, t) => `<a href="${u}" target="_blank" rel="noopener">${t}</a>`;
     this.$('credits').innerHTML = this.paper('Credits', '謝辞 · with thanks', `
@@ -480,6 +507,18 @@ export class UI {
       if (full) hits.push({ x: X, y: Y, r: 11, kind: 'factory', ref: f, label: found ? f.project.name : 'Undiscovered factory', prio: 1 });
     }
     if (full) this.drawLabels(ctx, toX, toY, v);
+    // the resident: a gold star wherever they are (indoors and on the tram too), so they can always be found
+    const ra = g.resident?.agent;
+    if (ra) {
+      const X = toX(ra.pos.x), Y = toY(ra.pos.z), R = full ? 8 : 5.5, pulse = RM.matches ? 0 : Math.sin(performance.now() / 300) * 1.2;
+      ctx.save(); ctx.translate(X, Y);
+      ctx.fillStyle = 'rgba(255, 207, 74, 0.28)'; ctx.beginPath(); ctx.arc(0, 0, R + 4 + pulse, 0, 7); ctx.fill();
+      ctx.beginPath(); for (let k = 0; k < 10; k++) { const r = k % 2 ? R * 0.45 : R, an = -Math.PI / 2 + (k * Math.PI) / 5; ctx.lineTo(Math.cos(an) * r, Math.sin(an) * r); } ctx.closePath();
+      ctx.fillStyle = '#ffcf4a'; ctx.strokeStyle = INK; ctx.lineWidth = 1.4; ctx.lineJoin = 'round'; ctx.fill(); ctx.stroke();
+      if (full) { ctx.font = `700 12px ${SERIF}`; ctx.textBaseline = 'middle'; const t = ra.name; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(247,240,224,0.95)'; ctx.strokeText(t, R + 5, 0); ctx.fillStyle = INK; ctx.fillText(t, R + 5, 0); }
+      ctx.restore();
+      if (full) hits.push({ x: X, y: Y, r: 12, kind: 'resident', ref: ra, label: `${ra.name}: press L for the life log`, prio: 2 });
+    }
     // player arrow with a soft view wedge
     const p = g.player.pos; ctx.save(); ctx.translate(toX(p.x), toY(p.z)); ctx.rotate(-g.player.yaw + Math.PI);
     ctx.fillStyle = 'rgba(255,246,236,0.22)'; ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, full ? 34 : 26, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55); ctx.closePath(); ctx.fill();
@@ -591,7 +630,7 @@ export class UI {
           <h4>Legend</h4>
           <ul>
             ${sw('sw-you', 'You')}${sw('sw-fac', 'Featured factory')}${sw('sw-found', 'Factory · discovered')}${sw('sw-visit', 'Project · visited')}
-            ${sw('sw-tram', 'Tram stop')}${sw('sw-hana', 'Hana Line station')}${sw('sw-people', 'Citizens, live')}${sw('sw-train', 'Trains &amp; trams, live')}
+            ${sw('sw-tram', 'Tram stop')}${sw('sw-hana', 'Hana Line station')}${this.game.resident ? sw('sw-res', `${esc(this.game.resident.agent?.name || 'The resident')} · <kbd>L</kbd> life log`) : ''}${sw('sw-people', 'Citizens, live')}${sw('sw-train', 'Trains &amp; trams, live')}
           </ul>
           <p class="map-help"><kbd>Scroll</kbd> zoom · <kbd>Drag</kbd> pan · <kbd>Click</kbd> a marker to open it · zoom in to read every project name</p>
         </aside>
@@ -657,6 +696,7 @@ export class UI {
     const t = this.mapPick(e); if (!t) return; const g = this.game;
     if (t.kind === 'factory') { if (g.save.discovered.includes(t.ref.project.id)) { this.returnTo = 'map'; this.openDossier(t.ref.project, true); } else { g.trackFactory(t.ref.project.id); this.mapDirty = true; } }
     else if (t.kind === 'project') { this.returnTo = 'map'; this.openProject(t.ref.project, t.ref.district, true); }
+    else if (t.kind === 'resident') this.openSheet('reslog');
   }
 
   // ------------------------------------------------------------ per-frame HUD
@@ -749,6 +789,7 @@ export class UI {
     }
     for (const [id, b] of this.bubbles) if (!live.has(id)) { b.remove(); this.bubbles.delete(id); }
     this.updateResidentMark(layer, cam, vw, vh);
+    if (g.resident && !this.rlHint) { this.rlHint = true; this.$('hudHint')?.insertAdjacentHTML('beforeend', '<span><kbd>L</kbd> life log</span>'); }
   }
 
   /** A tiny pale star over the resident's head (local brain only) — easy to find if you know to look. */

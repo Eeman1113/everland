@@ -13,6 +13,7 @@ The resident lives on a server around the clock, whether or not anyone has everl
 |---|---|
 | `/api/brain/health` | `{ ok, mode: 'hosted' }` |
 | `/api/brain/world` | `{ clock }`: the authoritative game clock |
+| `/api/brain/log?lines=N` | `{ name, lines }`: the last N lines of `log.txt` (the page's <kbd>L</kbd> life log) |
 | `/api/brain/presence` | where the resident is, what they're doing, their trip, chat partner and recent speech bubbles (format in `TOWN_FORMAT.md`) |
 
 Nothing over HTTP can write: no state, no chat, no budget. The Groq keys stay in `.env` on the server.
