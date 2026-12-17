@@ -35,14 +35,14 @@ export const CHARACTER_MODELS = [
   'character-male-a', 'character-male-b', 'character-male-c', 'character-male-d', 'character-male-e', 'character-male-f', 'character-worker',
 ];
 
-export const CHATTER = ['こんにちは', 'いい天気', '😊', '☕?', 'お疲れ様', '🍜!', 'ははは', 'そうだね', '🌸', '📚', 'またね', '🚃 late again', '…really?', 'ありがとう',
-  'ほんとに?', 'なるほど', '🐟 koi!', 'see you!', '🎶', 'すごい!', '👀', 'えー!'];
+export const CHATTER = ['hello!', 'nice weather', '😊', 'coffee?', 'good work today', '🍜!', 'haha', 'right?', '🌸', 'read anything good?', 'see you!', '🚃 late again', '…really?', 'thanks!',
+  'no way!', 'makes sense', '🐟 look, koi!', 'catch you later', '🎶', 'amazing!', '👀', 'wait, what?', 'how have you been?', 'love this town'];
 // context-flavoured small talk (picked by time of day / weather)
 export const CHATTER_BY = {
-  morning: ['おはよう!', '☀ good morning', '☕ first one', 'ねむい…', '🥐?', 'early train?'],
-  noon: ['🍱 lunch?', 'お腹すいた', '🍙!', 'いい天気だね'],
-  evening: ['お疲れ様!', '🍻 later?', 'long day…', '🌇 pretty', 'izakaya?'],
-  night: ['おやすみ', '🌙', 'また明日', 'so late!'],
-  rain: ['☔ ugh', '雨だね…', '🌧 again', 'umbrella?', 'びしょびしょ'],
-  work: ['📈 ship it', 'meeting?', '🔧 almost', 'deadline…', '✅ done!', 'PR review?'],
+  morning: ['good morning!', '☀ lovely morning', '☕ first one', 'so sleepy…', '🥐?', 'early train?'],
+  noon: ['🍱 lunch?', "I'm starving", '🍙!', 'what a nice day'],
+  evening: ['long day, huh?', '🍻 later?', 'finally done', '🌇 pretty sunset', 'izakaya tonight?'],
+  night: ['good night', '🌙', 'see you tomorrow', 'so late!'],
+  rain: ['☔ ugh, rain', 'raining again…', '🌧 again', 'got an umbrella?', "I'm soaked"],
+  work: ['📈 ship it', 'meeting?', '🔧 almost there', 'deadline…', '✅ done!', 'PR review?'],
 };
