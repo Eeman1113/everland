@@ -26,6 +26,16 @@ its project.
 A ★ lamp on a sign marks an app shipped in 2026. Dossiers show the GitHub description, language, topics, date, live site
 and repository — nothing is invented; fields that aren't in the data are marked "not provided".
 
+## The island
+everland is an island: sand beaches and dunes ring the city, the river runs out to sea through two estuaries, and the
+western mountain ends in a rocky headland. The ocean is a stylised, depth-coloured sea with caustics, refraction-like
+seabed distortion, rolling shore waves and swash, built on the techniques of three-stylized-water. Out at sea, cargo
+ships and a ferry (which docks at the island's jetty) pass by, sailboats heel in the wind, fishing boats stop to fish,
+speedboats and jet-skis leave foam wakes, and a tow boat pulls a parasail. On the sand: lifeguards, kiosks, beach huts,
+sunbathers on towels and loungers, swimmers, beach-ball games, sand castles and waterline walks — busier on Saturdays
+and packed on Sundays. Jellyfish, fish schools over coral reefs, turtles, a manta ray, dolphin pods, crabs and gulls
+live along the coast, and every few hours a humpback whale surfaces offshore.
+
 ## The living city
 - **Railways:** a main loop line with Everland Station and gated level crossings, plus the **Hana Line (花線)** — a
   double-track loop on its own right-of-way that weaves through the districts, crosses the river on truss bridges,
@@ -83,11 +93,24 @@ everland stands on the generous work of many people. Thank you.
   "Factory" ([fYFSfCNjt4X](https://poly.pizza/m/fYFSfCNjt4X)), "Factory" ([3mmIBtmmkkW](https://poly.pizza/m/3mmIBtmmkkW)).
 - **Robert Schlyter** — CC-BY 3.0, via Poly Pizza: "Factory" ([5nv98CqGjqR](https://poly.pizza/m/5nv98CqGjqR)).
 
+### Ocean & beach models (via [Poly Pizza](https://poly.pizza) and Kenney)
+- **Kenney** — Watercraft Kit & Pirate Kit (ships, boats, buoys, piers, palms, rocks) — CC0 1.0.
+- **Quaternius** — humpback whale, dolphin, manta ray, 11 animated fish, cruise ship, wooden sailboat, dinghy, jetties,
+  dock, shack, kiosk stand, palms, rocks — CC0 / Public Domain.
+- **Mohabins** — leafy seaweed — CC0. **MiniPoly** — coral reef sets (set 1 CC0; sets 2–5 CC-BY 3.0).
+- CC-BY 3.0, with thanks: **Poly by Google** (sailing yacht, kayak, rowboat, jellyfish, sea turtle, gulls, starfish,
+  coral, kelp, deck chair, beach ball, parachute canopy, life ring and more), **S. Paul Michael** (beach umbrellas and
+  sun loungers), **Alex Safayan** (container ship, yacht), **jeremy** (crab, surfboard), **Kelli Ray** (purple coral),
+  **Laney XR Labs** (ribbon seaweed), **the_ normalgamer**, **Daniel Doran** (lifeguard tower), **sirkitree** (striped
+  beach hut).
+- Per-model author, page link and licence: [`public/assets/models/ocean/OCEAN_ASSETS.json`](public/assets/models/ocean/OCEAN_ASSETS.json)
+  and the "Ocean & beach" section of [`public/assets/ATTRIBUTIONS.md`](public/assets/ATTRIBUTIONS.md).
+
 ### Textures & HDRIs
 - **[Poly Haven](https://polyhaven.com)** — CC0 1.0. HDRIs: Kloofendal 48d Partly Cloudy (Pure Sky) and Belfast Sunset
   (Pure Sky) by Greg Zaal & Jarod Guest, Satara Night (No Lamps). Textures: Asphalt 02, Rectangular Paving,
   Cobblestone Floor 04, Aerial Grass Rock, Gravel Concrete 03, Wood Planks, Concrete Floor Worn 001.
-- **Water textures** (normal, caustic, foam, noise maps) from
+- **Water & sand textures** (normal, caustic, foam, noise maps; beach sand colour & normal) from
   [three-stylized-water](https://github.com/norio/three-stylized-water) — MIT, © 2025 MatrixRex, © 2026 norio.
 
 ### Code adapted from other projects

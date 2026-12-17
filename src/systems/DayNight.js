@@ -32,6 +32,8 @@ const MOON_COL = C('#a9c0ff');
 const MOON_DIR = new THREE.Vector3(0.62, 0.74, -0.26).normalize(); // from screen-right: cross-light to the day sun
 const GREY_SKY = C('#c4cad2'), GREY_SKY_N = C('#4a5264'), GREY_FOG = C('#b4bcc4'), GREY_FOG_N = C('#262d3c');
 const DEEP_DAY = C('#0a5a7c'), DEEP_NIGHT = C('#061a2a'), SHALLOW_DAY = C('#2cc4d2'), SHALLOW_NIGHT = C('#123c4c');
+// open sea around the island: clearer, more tropical blues
+const SEA_DEEP_DAY = C('#0a5d99'), SEA_DEEP_NIGHT = C('#04162c'), SEA_SHALLOW_DAY = C('#2fd8e0'), SEA_SHALLOW_NIGHT = C('#0f3a4e');
 // Sun azimuth (deg from +x toward +z) over the day. The camera looks from az 45°, so the path is shaped to
 // side-light the town: morning sun from screen-right (shadows fall left), passing behind the camera only
 // late morning when it is high (short shadows), then sweeping to screen-left for long golden evenings.
@@ -135,10 +137,12 @@ export class DayNight {
     wu.uDeep.value.copy(DEEP_DAY).lerp(DEEP_NIGHT, n).lerp(_t.copy(fogC).multiplyScalar(0.35), 0.18 * level);
     wu.uShallow.value.copy(SHALLOW_DAY).lerp(SHALLOW_NIGHT, n).lerp(_t.copy(c.sun).multiplyScalar(0.5), 0.12 * sunUp * (1 - overcast));
     wu.uDeep.value.multiplyScalar(1 - overcast * 0.25); wu.uShallow.value.multiplyScalar(1 - overcast * 0.35);
+    wu.uSeaDeep.value.copy(SEA_DEEP_DAY).lerp(SEA_DEEP_NIGHT, n).lerp(_t.copy(fogC).multiplyScalar(0.35), 0.04 * level + 0.25 * overcast).multiplyScalar(1 - overcast * 0.3);
+    wu.uSeaShallow.value.copy(SEA_SHALLOW_DAY).lerp(SEA_SHALLOW_NIGHT, n).lerp(_t.copy(c.sun).multiplyScalar(0.5), 0.1 * sunUp * (1 - overcast)).multiplyScalar(1 - overcast * 0.4);
     // the water shader is unlit: scale it with the scene's light level so it never glows brighter than the
     // moonlit ground around it (and dims under heavy cloud)
     const wb = (1 - 0.6 * n) * (1 - overcast * 0.2);
-    for (const k of ['uSky', 'uHorizon', 'uDeep', 'uShallow']) wu[k].value.multiplyScalar(wb);
+    for (const k of ['uSky', 'uHorizon', 'uDeep', 'uShallow', 'uSeaDeep', 'uSeaShallow']) wu[k].value.multiplyScalar(wb);
     wu.uNightGlow.value = n;
 
     // ---- colour grade: warm golden hours, cool blue nights, muted rain

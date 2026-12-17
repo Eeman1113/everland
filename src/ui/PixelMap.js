@@ -3,6 +3,7 @@ import { BOUNDS, riverZ, RIVER, POND, ROADS, ROAD_W, SKY } from '../data/layout.
 import { S, terrainHeight } from '../world/Ground.js';
 import { railPath, tramPath, tram3Path } from '../world/railPath.js';
 import { skyPath, depotPath } from '../world/SkyLine.js';
+import { coastDistance, beachBand, rockiness, SEA_LEVEL } from '../world/Coast.js';
 
 const P = globalThis.P;
 
@@ -27,6 +28,8 @@ const RAMP = {
   ballast: R(['#5e5752', '#746b62', '#857b70']),
   platform: R(['#b4ab9c', '#cbc2b1']),
   bridge: R(['#8a5a3a', '#a8714a', '#c08a5c']),
+  sand: R(['#b89a6e', '#d2b588', '#e6cfa2', '#f3e4c0']),
+  sea: R(['#123f6e', '#1a5b8c', '#2478a6', '#2f97be', '#46b9cf', '#7fd8d8', '#c8f0e8']),
   water: R(['#1d4f7a', '#2a6f97', '#3a8fb0', '#5ab2c8', '#8fd3d8', '#d8f2ee']),
   canopy: R(['#2e5440', '#3f6e45', '#5a8c4c', '#7eaa5a', '#a6c46c']),
   sakura: R(['#9a5a7a', '#c97a98', '#e7a2b8', '#f6c8d4', '#fde6ea']),
@@ -77,6 +80,7 @@ export class PixelMap {
     this.img = this.ctx.createImageData(W, H); this.frame = new Uint32Array(this.img.data.buffer);
     this.light = new Float32Array(W * H); // night light map (lamps, windows)
     this.water = []; // [index, edge 0..1, x, y]
+    this.surf = []; // sea pixels near the shore: [index, depth, x, y]
     this.flies = []; // firefly spawn points (parks, shrine garden)
     this.t = 0; this.acc = 1;
     this.buildBase();
@@ -86,17 +90,31 @@ export class PixelMap {
 
   buildBase() {
     const { W, H, base } = this, gr = this.g.world.ground;
-    const CL = { [S.GRASS]: 'grass', [S.PARK]: 'park', [S.ROAD]: 'road', [S.WALK]: 'walk', [S.PLAZA]: 'plaza', [S.COBBLE]: 'cobble', [S.GRAVEL]: 'gravel', [S.BALLAST]: 'ballast', [S.HANA]: 'ballast', [S.PLATFORM]: 'platform', [S.BRIDGE]: 'bridge' };
+    const CL = { [S.GRASS]: 'grass', [S.PARK]: 'park', [S.ROAD]: 'road', [S.WALK]: 'walk', [S.PLAZA]: 'plaza', [S.COBBLE]: 'cobble', [S.GRAVEL]: 'gravel', [S.BALLAST]: 'ballast', [S.HANA]: 'ballast', [S.PLATFORM]: 'platform', [S.BRIDGE]: 'bridge', [S.SAND]: 'sand' };
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const wx = BOUNDS.minX + x + 0.5, wz = BOUNDS.minZ + y + 0.5; const c = gr.classAt(wx, wz);
       let ramp = RAMP[CL[c]] || RAMP.grass, v;
-      if (c === S.WATER) { this.water.push([y * W + x, this.edgeOf(wx, wz), x, y]); base[y * W + x] = 0; continue; }
+      if (c === S.WATER || c === S.SAND) {
+        const cd = coastDistance(wx, wz), river = Math.abs(wz - riverZ(wx)) < RIVER.halfW + 6 && cd > -2;
+        if (c === S.WATER && !river && cd < 4) { // open sea: depth ramp baked into the base, shore pixels animated live
+          const dep = SEA_LEVEL - terrainHeight(wx, wz), rk = rockiness(wx, wz);
+          let v = 0.06 + 0.8 * Math.exp(-dep / 2.6) + P.fbm(x * 0.05, y * 0.05, 2, 13) * 0.12;
+          if (((x * 3 + y * 7) % 23 === 0) && P.noise(x * 0.07, y * 0.02, 5) > 0.62) v += 0.12; // swell streaks
+          const [r, g, b] = shadeRamp(RAMP.sea, v, x, y); base[y * W + x] = pack(r, g, b);
+          if (dep < 1.4 || rk > 0.4 && dep < 4) this.surf.push([y * W + x, dep, x, y]);
+          continue;
+        }
+        if (c === S.WATER) { this.water.push([y * W + x, this.edgeOf(wx, wz), x, y]); base[y * W + x] = 0; continue; }
+        v = 0.25 + beachBand(wx, wz) * 0.6 + P.fbm(x * 0.15, y * 0.15, 2, 17) * 0.18; // wet sand darker toward the sea
+        if (P.hash(x, y, 53) > 0.993) v -= 0.25; // shells & pebbles
+      }
       if (c === S.GRASS || c === S.PARK) {
         // relief: elevation picks the material, a top-left light shades the slopes (hillshade)
         const h0 = terrainHeight(wx, wz), slope = (terrainHeight(wx + 1, wz + 1) - terrainHeight(wx - 1, wz - 1)) * 0.5;
         v = 0.25 + P.fbm(x * 0.035, y * 0.035, 3, 7) * 0.75;
         const out = c === S.GRASS && (Math.abs(wx) > 238 || wz < -228 || wz > 232);
-        if (out) { ramp = RAMP.field; v = 0.2 + 0.6 * ((Math.floor(wx / 18) * 7 + Math.floor(wz / 26) * 3) % 5) / 5 + P.noise(x * 0.2, y * 0.05) * 0.2; if ((Math.floor(wz) & 3) === 0) v -= 0.18; }
+        if (out && h0 < 2) { ramp = RAMP.field; v = 0.45 + P.fbm(x * 0.09, y * 0.09, 2, 21) * 0.5; } // dune grass
+        if (out && rockiness(wx, wz) > 0.4 && h0 > 1) { ramp = RAMP.rock; v = 0.3 + P.noise(x * 0.3, y * 0.3, 3) * 0.35 - slope * 0.2; } // headland cliffs
         if (h0 > 14) { ramp = RAMP.rock; v = 0.35 + (h0 - 14) / 22 + P.noise(x * 0.25, y * 0.25, 3) * 0.2; }
         else if (h0 > 6) { ramp = RAMP.moss; v = 0.3 + P.fbm(x * 0.08, y * 0.08, 2, 5) * 0.6; }
         v -= slope * 0.11;
@@ -108,7 +126,7 @@ export class PixelMap {
       else if (c === S.BALLAST || c === S.HANA) v = P.hash(x, y) * 0.6 + 0.2;
       else if (c === S.PLAZA) v = (x % 4 === 0 || y % 4 === 0) ? 0.25 : 0.55 + P.fbm(x * 0.12, y * 0.12, 2, 3) * 0.4; // paving joints
       else if (c === S.BRIDGE) v = y % 2 ? 0.75 : 0.4; // planks
-      else v = 0.45 + P.fbm(x * 0.12, y * 0.12, 2, 3) * 0.5;
+      else if (c !== S.SAND) v = 0.45 + P.fbm(x * 0.12, y * 0.12, 2, 3) * 0.5;
       const [r, g, b] = shadeRamp(ramp, v, x, y);
       base[y * W + x] = pack(r, g, b);
     }
@@ -256,6 +274,11 @@ export class PixelMap {
       if (!nk && n > 0.84 && ((x + y + Math.floor(t * 3)) & 7) === 0) v = 1; // sun glints
       const [r, gg, b] = shadeRamp(wr, v, x, y);
       frame[i] = pack(r, gg, b);
+    }
+    // sea: surf rolls onto the beaches and breaks around the headland rocks
+    for (const [i, dep, x, y] of this.surf) {
+      const k = Math.sin(dep * 7 - t * 2.1 + P.noise(x * 0.05, y * 0.05, 7) * 6);
+      if (dep < 0.25 ? k > -0.6 : k > 0.86) frame[i] = pack(232, 246, 242);
     }
     // cloud shadows drift across the town (checkerboard dither keeps them soft)
     const cloud = g.weather?.cur?.cloud ?? 0.3;

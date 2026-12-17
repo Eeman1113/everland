@@ -456,7 +456,7 @@ export class UI {
     const g = this.game, { cx, cz, scale, w, h, dpr, full } = v;
     const toX = (wx) => (wx - cx) * scale + w / 2, toY = (wz) => (wz - cz) * scale + h / 2;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = full ? '#cfc6a6' : '#7d9a5a'; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#16507f'; ctx.fillRect(0, 0, w, h); // open sea beyond the pixel map's island edge
     ctx.imageSmoothingEnabled = false;
     const ox = Math.round(toX(BOUNDS.minX) * dpr) / dpr, oy = Math.round(toY(BOUNDS.minZ) * dpr) / dpr;
     ctx.drawImage(this.mapBase, ox, oy, Math.round(this.pixelMap.W * scale * dpr) / dpr, Math.round(this.pixelMap.H * scale * dpr) / dpr);

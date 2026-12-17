@@ -38,11 +38,11 @@ export class Agent {
 
   satisfy(kind, dh) {
     const n = this.needs;
-    if (kind === 'eat' || kind === 'yatai') n.hunger = Math.max(0, n.hunger - dh * 1.6);
+    if (kind === 'eat' || kind === 'yatai' || kind === 'kiosk') n.hunger = Math.max(0, n.hunger - dh * 1.6);
     if (kind === 'sleep') n.energy = Math.min(1, n.energy + dh * 0.14);
-    if (kind === 'bench') n.energy = Math.min(1, n.energy + dh * 0.3);
+    if (kind === 'bench' || kind === 'beachchair' || kind === 'sunbathe') n.energy = Math.min(1, n.energy + dh * 0.3);
     if (kind === 'cafe' || kind === 'square' || kind === 'chat' || kind === 'break') n.social = Math.max(0, n.social - dh * 1.2);
-    if (['park', 'shrine', 'garden', 'river', 'shop'].includes(kind)) n.fun = Math.max(0, n.fun - dh * 1.1);
+    if (['park', 'shrine', 'garden', 'river', 'shop', 'sunbathe', 'swim', 'beachball', 'sandcastle', 'beachwalk', 'beachchair'].includes(kind)) n.fun = Math.max(0, n.fun - dh * 1.1);
   }
 
   /** Advance along the current path. Returns true on arrival. With `nav`, every move is collision-checked:

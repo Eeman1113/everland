@@ -33,11 +33,12 @@ export class AgentManager {
     this.focus = new THREE.Vector3(); this.focusRadius = 40;
     this.rain = false; this.umbrella = 0; this.hour = 12;
     this.grid = new Map();
-    bus.on('weather', (w) => { this.rain = w === 'rain'; });
+    this.weatherName = 'clear'; this.day = 1;
+    bus.on('weather', (w) => { this.rain = w === 'rain'; this.weatherName = w; });
   }
 
   spawn(count, hour, day) {
-    this.population = count; this.hour = hour;
+    this.population = count; this.hour = hour; this.day = day;
     const r = this.rnd, P = this.world.pois;
     // outer districts are lived in too: the cottages, bookshops and workshops of the forks / writers / tools quarters
     const districtHomes = [];
@@ -110,7 +111,13 @@ export class AgentManager {
   }
 
   choose(a, hour) {
-    const g = decide(a, hour, this.world, this.rnd, { rain: this.rain });
+    const g = decide(a, hour, this.world, this.rnd, { rain: this.rain, dow: this.day % 7, weather: this.weatherName, now: this.gameTime });
+    if (g.kind === 'beach') { // BeachLife reserves a towel / chair / swim / court… (a full beach → a stroll in the park)
+      const b = this.beachLife?.goal(a, g, this);
+      if (b) return b;
+      a.beachUntil = 0; const P = this.world.pois;
+      return { kind: 'park', poi: P.park[Math.floor(this.rnd() * P.park.length)] || P.square[0], duration: 0.5 };
+    }
     if (g.kind === 'yatai') return this.stallGoal(a, g);
     if (g.kind === 'bench') return this.benchGoal(a, g);
     return g;
@@ -420,7 +427,7 @@ export class AgentManager {
 
   tick(dt, hour, day) {
     const prevAbs = this.gameTime;
-    this.gameTime = (day - 1) * 24 + hour; this.hour = hour;
+    this.gameTime = (day - 1) * 24 + hour; this.hour = hour; this.day = day;
     const dh = Math.max(0, this.gameTime - prevAbs);
     // path requests: resumable A* jobs, time-sliced so one long search never hitches a frame
     const t0 = performance.now();
@@ -751,6 +758,9 @@ export class AgentManager {
       else if (a.chatWith) anim = a.speaking ? (Math.floor(now / 2.2 + a.id) % 3 === 2 ? 'emote-yes' : 'interact-right') : (Math.floor(now / 1.7 + a.id * 0.37) % 3 === 0 ? 'emote-yes' : (a.sitting ? 'sit' : 'idle'));
       else if (a.state === 'activity') anim = this.activityAnim(a, now);
       if (a.sitting && a.state === 'activity' && !moving) anim = 'sit';
+      // beach activities pose the view themselves (lying down, swimming, strolling the waterline, ball games)
+      const bp = a.goal?.beach && a.state === 'activity' && !v.leaving && this.beachLife ? this.beachLife.pose(a, v, dt, now, this) : null;
+      if (bp) { anim = bp.anim; ts = bp.ts ?? 1; } else if (v.posed) this.beachLife?.unpose(v);
       this.views.play(v, anim, { timeScale: ts, fade: moving || anim === 'walk' ? 0.18 : 0.3 });
       v.mixer.update(dt);
       // umbrellas out in the rain (not under a stall, not while sitting)

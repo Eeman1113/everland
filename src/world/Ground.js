@@ -6,17 +6,18 @@ import {
 import { patchMaterial } from '../renderer/shaderPatch.js';
 import { railPath, SplinePath } from './railPath.js';
 import { SKYLINE_POINTS, SKY_DEPOT, SKY_STATIONS } from '../data/layout.js';
+import { SEA_LEVEL, coastFrame, coastHeight, coastDistance, sandCover, riverHalfWidth } from './Coast.js';
 
 // Surface classes (also used by the nav grid)
-export const S = { GRASS: 0, ROAD: 1, WALK: 2, PLAZA: 3, GRAVEL: 4, WATER: 5, BALLAST: 6, PARK: 7, PLATFORM: 8, COBBLE: 9, BRIDGE: 10, HANA: 11 };
+export const S = { GRASS: 0, ROAD: 1, WALK: 2, PLAZA: 3, GRAVEL: 4, WATER: 5, BALLAST: 6, PARK: 7, PLATFORM: 8, COBBLE: 9, BRIDGE: 10, HANA: 11, SAND: 12 };
 const RAISED = { [S.WALK]: CURB_H, [S.PLAZA]: CURB_H, [S.COBBLE]: CURB_H, [S.PLATFORM]: 0.95, [S.BALLAST]: 0.22, [S.GRAVEL]: 0.06, [S.ROAD]: 0.02, [S.BRIDGE]: CURB_H };
 export const CELL = 0.5;
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-/** Natural terrain height (hill, river bed, pond) before paved layers. */
+/** Natural terrain height (coast, hill, mountain, river bed, pond) before paved layers. */
 export function terrainHeight(x, z) {
-  let h = 0;
+  let h = coastHeight(x, z);
   const dh = Math.hypot(x - HILL.x, z - HILL.z);
   if (dh < HILL.r) h += HILL.h * smooth(HILL.r, HILL.r * 0.4, dh);
   const dm = Math.hypot(x - MOUNTAIN.x, (z - MOUNTAIN.z) * 0.8);
@@ -34,11 +35,15 @@ export function terrainHeight(x, z) {
     h += hm * k;
   }
   const dz = Math.abs(z - riverZ(x));
-  // the river bed ends at the weirs just past the water mesh (|x| ≈ 280) instead of running on as a dry trench
-  if (dz < RIVER.halfW + 1) h -= RIVER.depth * smooth(RIVER.halfW + 0.2, RIVER.halfW - 2.5, dz) * smooth(RIVER_END, RIVER_END - 8, Math.abs(x));
+  // the river runs out to sea: its bed flares into a sandy estuary and fades into the shelf offshore
+  if (Math.abs(x) < 225) { if (dz < RIVER.halfW + 1) h -= RIVER.depth * smooth(RIVER.halfW + 0.2, RIVER.halfW - 2.5, dz); }
+  else if (dz < RIVER.halfW + 7) {
+    const hw = riverHalfWidth(x);
+    if (dz < hw + 1) h -= RIVER.depth * smooth(hw + 0.2, hw - 2.5, dz) * smooth(-35, 0, coastDistance(x, z));
+  }
   const pe = ((x - POND.x) / POND.rx) ** 2 + ((z - POND.z) / POND.rz) ** 2;
   if (pe < 1.3) h -= 1.1 * smooth(1.15, 0.6, pe);
-  return h + outerHills(x, z);
+  return h;
 }
 
 const PORTAL_H = 7;
@@ -49,16 +54,18 @@ function mountainRaw(x, z) {
 let _hanaPath; const hanaPath = () => (_hanaPath ??= new SplinePath(SKYLINE_POINTS, { closed: true }));
 const MTN_ROADS = ROADS.filter((r) => ['Ring West', 'Frontier West', 'Frontier North', 'Ring North'].includes(r.name));
 
-/** x of the weirs that close the river at both world edges. */
+/** Legacy: the river used to end at weirs here; it now flows out to the sea (see Coast.js). */
 export const RIVER_END = 279, WEIR_X = 274;
 
-/** Wooded hills that rise beyond the farm belt and frame the world (zero inside the outskirts box). */
-export function outerHills(x, z) {
-  const ex = Math.abs(x) - 300, ez = z > 0 ? z - 296 : -280 - z;
-  const e = Math.max(ex, ez, 0);
-  if (e <= 0) return 0;
-  const k = smooth(0, 120, e);
-  return k * (17 + 8 * Math.sin(x * 0.013 + 1.3) * Math.cos(z * 0.011 - 0.4) + 5 * Math.sin(x * 0.037 + z * 0.021) * Math.cos(z * 0.033 - x * 0.012));
+/** Legacy: the wooded hills beyond the farm belt are now sea — kept so old imports keep working. */
+export function outerHills() { return 0; }
+
+/** Ground class of the coastal belt outside the ring-road kerb (cheap: no road / rail tests). */
+function coastClass(x, z) {
+  const dz = Math.abs(z - riverZ(x));
+  if (dz < RIVER.halfW + 7 && dz < riverHalfWidth(x)) return S.WATER;
+  if (coastHeight(x, z) < SEA_LEVEL - 0.3) return S.WATER; // shallow surf (< 0.3 m) stays walkable sand
+  return sandCover(x, z) > 0.5 ? S.SAND : S.GRASS;
 }
 
 /** Hana station access: a footpath from the foot of each platform ramp straight out to the nearest street. */
@@ -84,6 +91,54 @@ function roadEndOnly(x, z, sw) {
   return true;
 }
 
+// ---- sand: the terrain material blends a sand albedo / normal in by a per-vertex weight (sandW.x), with
+// wet sand (sandW.y) darker and glossier toward the waterline. Textures: ground/sand_*_1k if present,
+// otherwise a procedural grain so the beach never renders as grass.
+export const sandUniforms = {
+  uSandMap: { value: null }, uSandNormal: { value: null }, uSandTint: { value: new THREE.Color('#f0dcb4') }, uSandHasNormal: { value: 0 },
+};
+function proceduralSand() {
+  const n = 256, c = document.createElement('canvas'); c.width = c.height = n; const g = c.getContext('2d'), im = g.createImageData(n, n);
+  let r = 12345; const rnd = () => ((r = (r * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  for (let i = 0; i < n * n; i++) { const v = 205 + rnd() * 40 - (rnd() > 0.985 ? 60 : 0); im.data.set([v, v * 0.93, v * 0.8, 255], i * 4); }
+  g.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function loadSand() {
+  if (sandUniforms.uSandMap.value) return;
+  sandUniforms.uSandMap.value = proceduralSand();
+  const flat = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1); flat.needsUpdate = true; sandUniforms.uSandNormal.value = flat;
+  const L = new THREE.TextureLoader(), base = import.meta.env.BASE_URL + 'assets/textures/ground/';
+  const tryLoad = (name, ok, exts = ['jpg', 'png', 'webp']) => { if (!exts.length) return; L.load(`${base}${name}.${exts[0]}`, ok, undefined, () => tryLoad(name, ok, exts.slice(1))); };
+  tryLoad('sand_color_1k', (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; sandUniforms.uSandMap.value = t; sandUniforms.uSandTint.value.set('#ffffff'); });
+  tryLoad('sand_normal_1k', (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; sandUniforms.uSandNormal.value = t; sandUniforms.uSandHasNormal.value = 1; });
+}
+function sandTerrain(mat) {
+  loadSand();
+  mat.customProgramCacheKey = () => 'everland-sand-terrain';
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, sandUniforms);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 sandW; varying vec2 vSandW; varying vec2 vSandUv;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvSandW = sandW; vSandUv = uv * 2.25;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform sampler2D uSandMap, uSandNormal; uniform vec3 uSandTint; uniform float uSandHasNormal; varying vec2 vSandW; varying vec2 vSandUv;
+        // two rotated scales so the sand never shows a repeating tile
+        vec3 sandAlbedo(vec2 uv) {
+          vec3 a = texture2D(uSandMap, uv).rgb, b = texture2D(uSandMap, mat2(0.8, -0.6, 0.6, 0.8) * uv * 0.37 + 0.31).rgb;
+          vec3 c = mix(a, b, 0.45) * (0.92 + 0.16 * b.g);
+          return mix(vec3(dot(c, vec3(0.3, 0.55, 0.15))), c, 0.72) * 1.06; // a little paler & less orange
+        }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        { vec3 sc = sandAlbedo(vSandUv) * uSandTint * mix(1.0, 0.68, vSandW.y);
+          diffuseColor.rgb = mix(diffuseColor.rgb, sc, vSandW.x); }`)
+      .replace('mapN.xy *= normalScale;', `mapN = normalize(mix(mapN, mix(vec3(0.0, 0.0, 1.0), texture2D(uSandNormal, vSandUv).xyz * 2.0 - 1.0, uSandHasNormal * 0.8), vSandW.x));
+        mapN.xy *= normalScale;`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, mix(0.94, 0.38, vSandW.y * vSandW.y), vSandW.x);`);
+  };
+}
+
 function distSeg(px, pz, ax, az, bx, bz) {
   const dx = bx - ax, dz = bz - az; const l2 = dx * dx + dz * dz;
   const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2));
@@ -106,7 +161,7 @@ export class Ground {
     if (i < 0 || j < 0 || i >= this.w || j >= this.h) return -1;
     return j * this.w + i;
   }
-  classAt(x, z) { const i = this.idx(x, z); return i < 0 ? S.GRASS : this.cls[i]; }
+  classAt(x, z) { const i = this.idx(x, z); return i < 0 ? S.WATER : this.cls[i]; } // beyond the raster: open sea
 
   /** Walkable surface height at (x,z) — used by player, citizens and props. */
   heightAt(x, z) {
@@ -135,6 +190,7 @@ export class Ground {
     const P = FACTORY_PLOTS;
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
       const x = BOUNDS.minX + (i + 0.5) * CELL, z = BOUNDS.minZ + (j + 0.5) * CELL;
+      if (coastFrame(x, z).d > 0.5) { cls[j * w + i] = coastClass(x, z); continue; } // dunes, beach & sea
       let c = S.GRASS;
       // parks
       if (x > -48 && x < 48 && z > 34 && z < 46.5) c = S.PARK;
@@ -179,58 +235,66 @@ export class Ground {
   /** Build terrain + paved surface meshes. */
   build(scene, tex) {
     const group = new THREE.Group(); group.name = 'ground';
-    // --- natural terrain (grass, hill, river bed) ---
+    // --- natural terrain (grass, hill, mountain, river bed, dunes, beach, sea bed) ---
     const W = BOUNDS.maxX - BOUNDS.minX + 260, H = BOUNDS.maxZ - BOUNDS.minZ + 260;
-    const geo = new THREE.PlaneGeometry(W, H, 250, 236); geo.rotateX(-Math.PI / 2);
+    const geo = new THREE.PlaneGeometry(W, H, Math.round(W / 3), Math.round(H / 3)); geo.rotateX(-Math.PI / 2);
     geo.translate((BOUNDS.minX + BOUNDS.maxX) / 2, 0, (BOUNDS.minZ + BOUNDS.maxZ) / 2);
     const pos = geo.attributes.position; const col = new Float32Array(pos.count * 3); const uv = geo.attributes.uv;
-    const cA = new THREE.Color('#8fb85e'), cB = new THREE.Color('#b0cc72'), cBed = new THREE.Color('#a89a78'), cField = new THREE.Color('#9fc06a'), cHill = new THREE.Color('#6f9a4e');
-    const cWood = new THREE.Color('#6a9450'), cFar = new THREE.Color('#7f9f6a'), cRock = new THREE.Color('#8f8a7e'), cHigh = new THREE.Color('#a9ae8c');
+    const sandW = new Float32Array(pos.count * 2);
+    const cA = new THREE.Color('#8fb85e'), cB = new THREE.Color('#b0cc72'), cBed = new THREE.Color('#a89a78'), cDune = new THREE.Color('#a3bd6c'), cHill = new THREE.Color('#6f9a4e');
+    const cRock = new THREE.Color('#8f8a7e'), cHigh = new THREE.Color('#a9ae8c'), cCliff = new THREE.Color('#857d72');
     const tmp = new THREE.Color();
     const paint = (x, z, y) => {
       const n = 0.5 + 0.5 * Math.sin(x * 0.11 + Math.sin(z * 0.07) * 2) * Math.cos(z * 0.09);
       tmp.copy(cA).lerp(cB, n);
-      const out = x < BOUNDS.minX || x > BOUNDS.maxX || z < BOUNDS.minZ || z > BOUNDS.maxZ;
-      if (out) tmp.lerp(cField, 0.35 + 0.2 * Math.sin(Math.floor(x / 14) * 1.7 + Math.floor(z / 22)));
-      const hill = outerHills(x, z);
-      if (hill > 0) tmp.lerp(cWood, smooth(0, 9, hill) * 0.8);
-      const far = Math.max(Math.abs(x) - 460, Math.abs(z) - 460, 0);
-      if (far > 0) tmp.lerp(cFar, smooth(0, 140, far) * 0.6); // aerial perspective toward the horizon
+      const f = coastFrame(x, z), d = f.d, cd = f.w - f.d, rock = smooth(0.3, 0.7, f.head);
+      if (d > 0) tmp.lerp(cDune, smooth(0, 6, d) * 0.55); // salt-bleached dune grass behind the beach
       if (Math.hypot(x - HILL.x, z - HILL.z) < HILL.r) tmp.lerp(cHill, 0.5);
       if (y > 1.5 && Math.hypot(x - MOUNTAIN.x, (z - MOUNTAIN.z) * 0.8) < MOUNTAIN.r) { // rock strata on steep mountain faces
         const e = 1.2, sl = Math.hypot(terrainHeight(x + e, z) - terrainHeight(x - e, z), terrainHeight(x, z + e) - terrainHeight(x, z - e)) / (2 * e);
         tmp.lerp(cRock, smooth(0.45, 1.05, sl) * (0.75 + 0.25 * Math.sin(y * 1.7 + x * 0.05)));
         tmp.lerp(cHigh, smooth(16, 28, y) * 0.35);
       }
-      if (y < -0.25) tmp.lerp(cBed, smooth(-0.25, -1.0, y));
+      if (rock > 0 && d > 4) { // headland: weathered rock on the cliffs and below the water, scrub on top
+        const e = 1.5, sl = Math.hypot(terrainHeight(x + e, z) - terrainHeight(x - e, z), terrainHeight(x, z + e) - terrainHeight(x, z - e)) / (2 * e);
+        tmp.lerp(cCliff, rock * Math.max(smooth(0.35, 0.9, sl), smooth(3, -1, cd)) * (0.8 + 0.2 * Math.sin(y * 2.1 + z * 0.3)));
+        tmp.lerp(cCliff, rock * smooth(1, 3, y) * 0.45 * smooth(0.1, 0.9, 0.5 + 0.5 * Math.sin(x * 0.13 + Math.sin(z * 0.05) * 2) * Math.cos(z * 0.11))); // bare rock patches on the plateau
+      }
+      if (y < -0.25 && d <= 0) tmp.lerp(cBed, smooth(-0.25, -1.0, y));
       return tmp;
+    };
+    const sandAt = (v, x, z) => {
+      const f = coastFrame(x, z), cd = f.w - f.d;
+      sandW[v * 2] = sandCover(x, z); sandW[v * 2 + 1] = cd < 0 ? 1 : 1 - smooth(0, 9, cd);
     };
     for (let v = 0; v < pos.count; v++) {
       const x = pos.getX(v), z = pos.getZ(v); const y = terrainHeight(x, z);
       pos.setY(v, y - 0.01);
       uv.setXY(v, x / 9, z / 9);
-      const c = paint(x, z, y); col.set([c.r, c.g, c.b], v * 3);
+      const c = paint(x, z, y); col.set([c.r, c.g, c.b], v * 3); sandAt(v, x, z);
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('sandW', new THREE.BufferAttribute(sandW, 2));
     geo.computeVertexNormals();
     const grassMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, ...tex.grass, color: '#ffffff' });
     if (grassMat.normalMap) grassMat.normalScale.set(0.6, 0.6);
+    sandTerrain(grassMat);
     patchMaterial(grassMat, { wet: true });
     const terrain = new THREE.Mesh(geo, grassMat); terrain.receiveShadow = true; terrain.name = 'terrain';
     group.add(terrain);
-    // coarse skirt around the detailed terrain so a wide zoom at the map edge never shows the void
-    const tx0 = (BOUNDS.minX + BOUNDS.maxX) / 2 - W / 2, tx1 = tx0 + W, tz0 = (BOUNDS.minZ + BOUNDS.maxZ) / 2 - H / 2, tz1 = tz0 + H, R = 700, ov = 3;
+    // coarse sea-bed skirt around the detailed terrain (deep water: the ocean is opaque there)
+    const tx0 = (BOUNDS.minX + BOUNDS.maxX) / 2 - W / 2, tx1 = tx0 + W, tz0 = (BOUNDS.minZ + BOUNDS.maxZ) / 2 - H / 2, tz1 = tz0 + H, R = 640, ov = 3;
     for (const [x0, x1, z0, z1] of [[-R, R, -R, tz0 + ov], [-R, R, tz1 - ov, R], [-R, tx0 + ov, tz0, tz1], [tx1 - ov, R, tz0, tz1]]) {
-      const sg = new THREE.PlaneGeometry(x1 - x0, z1 - z0, Math.max(1, Math.round((x1 - x0) / 10)), Math.max(1, Math.round((z1 - z0) / 10)));
+      const sg = new THREE.PlaneGeometry(x1 - x0, z1 - z0, Math.max(1, Math.round((x1 - x0) / 20)), Math.max(1, Math.round((z1 - z0) / 20)));
       sg.rotateX(-Math.PI / 2); sg.translate((x0 + x1) / 2, 0, (z0 + z1) / 2);
-      const sp = sg.attributes.position, su = sg.attributes.uv, sc = new Float32Array(sp.count * 3);
+      const sp = sg.attributes.position, su = sg.attributes.uv, sc = new Float32Array(sp.count * 3), sw = new Float32Array(sp.count * 2).fill(1);
       for (let v = 0; v < sp.count; v++) {
         const x = sp.getX(v), z = sp.getZ(v), y = terrainHeight(x, z);
         sp.setY(v, y - 0.08); su.setXY(v, x / 9, z / 9);
         const c = paint(x, z, y); sc.set([c.r, c.g, c.b], v * 3);
       }
-      sg.setAttribute('color', new THREE.BufferAttribute(sc, 3)); sg.computeVertexNormals();
-      const skirt = new THREE.Mesh(sg, grassMat); skirt.receiveShadow = true; skirt.name = 'terrain-skirt';
+      sg.setAttribute('color', new THREE.BufferAttribute(sc, 3)); sg.setAttribute('sandW', new THREE.BufferAttribute(sw, 2)); sg.computeVertexNormals();
+      const skirt = new THREE.Mesh(sg, grassMat); skirt.receiveShadow = false; skirt.name = 'terrain-skirt';
       group.add(skirt);
     }
 

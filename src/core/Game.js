@@ -20,6 +20,7 @@ import { SaveSystem } from '../systems/SaveSystem.js';
 import { UI } from '../ui/UI.js';
 import { DISTRICTS, POND } from '../data/layout.js';
 import { CHARACTER_MODELS } from '../data/citizens.js';
+import { CoastLife, loadOcean } from '../world/CoastLife.js';
 import '../styles/ui.css';
 
 export class Game {
@@ -52,6 +53,7 @@ export class Game {
       A.loadPBR('gravel', 'textures/ground/gravel_concrete_03'), A.loadPBR('concrete', 'textures/materials/concrete_floor_worn_001'),
       A.loadPBR('wood', 'textures/materials/wood_planks'),
       A.loadModels([...MODEL_LIST, ...CHARACTER_MODELS.map((k) => [`characters/${k}`, `models/characters/${k}.glb`])]),
+      loadOcean(A),
     ]);
     const hdr = await Promise.all([A.loadHDR('day', 'hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr'), A.loadHDR('dusk', 'hdri/belfast_sunset_puresky_1k.hdr'), A.loadHDR('night', 'hdri/satara_night_no_lamps_1k.hdr')]);
     this.lighting.setEnvironments({ day: hdr[0], dusk: hdr[1], night: hdr[2] });
@@ -59,6 +61,7 @@ export class Game {
     this.ui.progress(0.8, 'Laying roads, raising roofs…'); await frame();
     this.world = new World(this.scene, this.assets);
     await this.world.build({ grass, asphalt, paving, cobble, gravel, concrete, wood });
+    this.coast = new CoastLife(this); this.coast.build(); // beaches, jetties & reefs (block walkers before the nav grid)
 
     this.ui.progress(0.88, 'Mapping footpaths…'); await frame();
     this.nav = new NavGrid(this.world.ground, this.world.blockers, this.world.crosswalks);
@@ -74,6 +77,7 @@ export class Game {
     this.dayNight.hour = this.save.clock; this.dayNight.day = this.save.day; this.dayNight.timeScale = this.save.settings.timeScale || 1;
     this.agents = new AgentManager({ world: this.world, nav: this.nav, astar: this.astar, views: this.views, transport: this.transport, ground: this.world.ground });
     this.agents.gameTime = (this.dayNight.day - 1) * 24 + this.dayNight.hour;
+    this.coast.attach(); // boats, sea life, beachgoers (before spawning: some citizens start the day on the sand)
     this.agents.spawn(this.r.quality.agents, this.dayNight.hour, this.dayNight.day);
     this.agents.setCaps(this.r.quality.visible);
     this.weather = new Weather();
@@ -200,6 +204,7 @@ export class Game {
     if (!this.paused) {
       this.player.update(dt);
       this.transport.update(simDt, { night, player: null, agents: this.agents.agents });
+      this.coast.update(simDt);
       this.agents.focus.copy(this.camera.target); this.agents.focusRadius = this.camera.view * 1.25 + 10;
       this.agents.update(simDt, this.dayNight.hour, this.dayNight.day);
       for (const f of this.world.factories) { for (const d of f.dynamic) d.update(t); }

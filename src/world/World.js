@@ -3,7 +3,8 @@ import {
   ROADS, ROAD_W, WALK_W, SQUARE, SHOTENGAI, SHOPS, STATION, RAIL, LEVEL_CROSSINGS, TRAM, TRAM_STOPS,
   BRIDGES, riverZ, RIVER, HILL, POND, SHRINE, COMMUNITY_CENTRE, BOUNDS,
 } from '../data/layout.js';
-import { Ground, S, terrainHeight, outerHills, WEIR_X } from './Ground.js';
+import { Ground, S, terrainHeight } from './Ground.js';
+import { PERIMETER, shorePoint, coastFrame, coastDistance, rockiness, riverHalfWidth } from './Coast.js';
 import { Instancer } from './Instancer.js';
 import { buildWater } from './Water.js';
 import { railPath, tramPath, tram3Path } from './railPath.js';
@@ -734,26 +735,20 @@ export class World {
     }
   }
 
-  // ---------------------------------------------------------------- outskirts
+  // ---------------------------------------------------------------- outskirts: the island's coast
   outskirts() {
     const r = this.rand; this.farTrees = true;
-    this.countryside();
-    // wooded hills framing the world + the western mountain (instanced trees, thinned toward the horizon)
-    const kinds = ['tree_pineRoundA', 'tree_pineRoundB', 'tree_default', 'tree_oak', 'tree_pineRoundC', 'tree_cone', 'tree_default'];
     const free = (x, z, m) => [[0, 0], [m, 0], [-m, 0], [0, m], [0, -m]].every(([dx, dz]) => this.ground.classAt(x + dx, z + dz) === S.GRASS)
       && !this.blockers.some((b) => x > b.minX - m && x < b.maxX + m && z > b.minZ - m && z < b.maxZ + m);
-    let placed = 0;
+    const inMtn = (x, z, k = 0.95) => Math.hypot(x - MOUNTAIN.x, (z - MOUNTAIN.z) * 0.8) < MOUNTAIN.r * k;
     this.cheapTrees = true;
-    for (let i = 0; i < 26000 && placed < 3800; i++) {
-      const x = (r() * 2 - 1) * 440, z = (r() * 2 - 1) * 440;
-      const hill = outerHills(x, z), mtn = Math.hypot(x - MOUNTAIN.x, (z - MOUNTAIN.z) * 0.8) < MOUNTAIN.r * 0.95;
-      if (hill < 0.8 && !mtn) continue;
-      if (Math.abs(z - riverZ(x)) < RIVER.halfW + 4 && Math.abs(x) < 300) continue;
-      if (Math.max(Math.abs(x), Math.abs(z)) > 415 && r() < 0.6) continue; // fog does the rest
-      if (mtn && !free(x, z, 3.5)) continue;
-      this.tree(x, z, mtn ? ['tree_pineRoundA', 'tree_pineRoundC', 'tree_cone', 'tree_pineRoundB'][i % 4] : kinds[i % 7], 5.5 + r() * 3.5); placed++;
+    // pines on the western mountain (instanced, clear of cuttings, portals and roads)
+    for (let i = 0, placed = 0; i < 5000 && placed < 520; i++) {
+      const x = MOUNTAIN.x + (r() * 2 - 1) * MOUNTAIN.r, z = MOUNTAIN.z + (r() * 2 - 1) * MOUNTAIN.r / 0.8;
+      if (!inMtn(x, z) || !free(x, z, 3.5)) continue;
+      this.tree(x, z, ['tree_pineRoundA', 'tree_pineRoundC', 'tree_cone', 'tree_pineRoundB'][i % 4], 5.5 + r() * 3.5); placed++;
     }
-    // dense conifers + a few rocks on the western mountain (keeps clear of cuttings, portals and roads)
+    // dense conifers + a few rocks on the western mountain
     for (let i = 0; i < 900; i++) {
       const a = r() * Math.PI * 2, rr = Math.sqrt(r()) * MOUNTAIN.r * 0.95;
       const x = MOUNTAIN.x + Math.cos(a) * rr, z = MOUNTAIN.z + Math.sin(a) * rr / 0.8;
@@ -761,11 +756,53 @@ export class World {
       if (i % 9 === 0) { this.k(`environment/rock_${['largeA', 'largeC', 'largeE'][i % 3]}`, x, z, r() * 6, 4 + r() * 3, { y: this.ground.heightAt(x, z) - 0.4, block: false }); continue; }
       this.tree(x, z, ['tree_pineRoundA', 'tree_pineRoundC', 'tree_cone', 'tree_pineRoundB', 'tree_tall'][i % 5], 5 + r() * 3);
     }
+    this.coastline(free, inMtn);
     this.cheapTrees = false;
-    for (let i = 0; i < 700; i++) {
+    for (let i = 0; i < 1100; i++) {
       const x = BOUNDS.minX + r() * (BOUNDS.maxX - BOUNDS.minX), z = BOUNDS.minZ + r() * (BOUNDS.maxZ - BOUNDS.minZ);
       if (this.ground.classAt(x, z) !== S.GRASS || this.blockers.some((b) => x > b.minX - 1 && x < b.maxX + 1 && z > b.minZ - 1 && z < b.maxZ + 1)) continue;
       this.k(`environment/${['grass', 'grass_large', 'plant_bushSmall', 'flower_yellowC', 'flower_purpleB', 'rock_smallE'][i % 6]}`, x, z, r() * 6, 3.5, { sway: BUSH_SWAY, block: false });
+    }
+  }
+
+  /** Dune strip behind the beaches: pine groves, marram grass at the sand line, rocks on the headland. */
+  coastline(free, inMtn) {
+    const r = this.rand, P = PERIMETER;
+    const nearRiver = (x, z, m) => Math.abs(z - riverZ(x)) < riverHalfWidth(x) + m;
+    // the perimeter parameter is compressed on the inner side of the corners: thin samples to even density
+    const thin = (t, off) => { const a = shorePoint(t, off), b = shorePoint(t + 1 / P, off); return r() > Math.hypot(b.x - a.x, b.z - a.z); };
+    // pine groves (black pines, the classic Japanese coastal windbreak)
+    for (let s = 0; s < P; s += 3.2) {
+      const t = s / P, grove = 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 23 + Math.sin(t * Math.PI * 2 * 7) * 2);
+      if (grove < 0.32 || r() > 0.75) continue;
+      const w = shorePoint(t), f = coastFrame(w.x, w.z), dune = f.dune, ww = f.w;
+      const dT = 3.5 + r() * Math.max(1, dune - 6.5), p = shorePoint(t, -(ww - dT));
+      if (thin(t, -(ww - dT))) continue;
+      const x = p.x + (r() - 0.5) * 2, z = p.z + (r() - 0.5) * 2;
+      if (rockiness(x, z) > 0.4 || inMtn(x, z, 1.05) || nearRiver(x, z, 5) || !free(x, z, 2.2)) continue;
+      this.tree(x, z, ['tree_pineRoundA', 'tree_pineRoundB', 'tree_pineRoundC', 'tree_cone', 'tree_pineRoundA'][Math.floor(r() * 5)], 4.4 + r() * 2.8);
+    }
+    // marram grass & low scrub along the sand line, sparse tufts on the dry sand
+    for (let s = 0; s < P; s += 1.6) {
+      const t = s / P, w = shorePoint(t), f = coastFrame(w.x, w.z);
+      const off = f.w - f.dune + (r() - 0.65) * 5, p = shorePoint(t, -off), x = p.x + (r() - 0.5) * 1.5, z = p.z + (r() - 0.5) * 1.5;
+      if (thin(t, -off)) continue;
+      if (rockiness(x, z) > 0.4 || nearRiver(x, z, 2) || coastDistance(x, z) < 6) continue;
+      if (this.blockers.some((b) => x > b.minX - 1 && x < b.maxX + 1 && z > b.minZ - 1 && z < b.maxZ + 1)) continue;
+      const kind = r() < 0.75 ? (r() < 0.5 ? 'grass_large' : 'grass') : 'plant_bushSmall';
+      this.k(`environment/${kind}`, x, z, r() * 6, 3 + r() * 1.5, { sway: BUSH_SWAY, block: false });
+    }
+    // rocky headland: boulders along the cliff foot and out in the surf, scrub pines on top
+    for (let s = 0; s < P; s += 2.2) {
+      const t = s / P, w = shorePoint(t);
+      if (rockiness(w.x, w.z) < 0.45) continue;
+      const p = shorePoint(t, (r() - 0.35) * 8), x = p.x, z = p.z;
+      const y = terrainHeight(x, z);
+      this.k(`environment/rock_${['largeA', 'largeC', 'largeE', 'smallA', 'smallC'][Math.floor(r() * 5)]}`, x, z, r() * 6, 2.2 + r() * 3, { y: Math.max(y, -3) - 0.5, block: false });
+      if (r() < 0.45) {
+        const q = shorePoint(t, -(8 + r() * 14));
+        if (free(q.x, q.z, 2) && terrainHeight(q.x, q.z) > 2) this.tree(q.x, q.z, ['tree_pineRoundA', 'tree_cone', 'tree_pineRoundC'][Math.floor(r() * 3)], 4 + r() * 2.5);
+      }
     }
   }
 
@@ -829,52 +866,6 @@ export class World {
       }
     }
     console.info('[world] void fillers', JSON.stringify(tally));
-  }
-
-  // ---------------------------------------------------------------- countryside beyond the ring road
-  countryside() {
-    const r = this.rand, P = 18, Q = 14;
-    const flat = (x, z, hw, hd) => [[0, 0], [-hw, -hd], [hw, -hd], [-hw, hd], [hw, hd], [0, -hd], [0, hd], [-hw, 0], [hw, 0]].every(([dx, dz]) => {
-      const px = x + dx, pz = z + dz;
-      return this.ground.classAt(px, pz) === S.GRASS && Math.abs(terrainHeight(px, pz)) < 0.12 && Math.abs(pz - riverZ(px)) > RIVER.halfW + 4;
-    }) && !this.blockers.some((b) => x + hw > b.minX && x - hw < b.maxX && z + hd > b.minZ && z - hd < b.maxZ);
-    // power line marching across the southern fields (pylons stand on the bund crossings)
-    const pyl = [];
-    for (let x = -287 + 18; x <= 290; x += 54) { const z = 265; if (this.ground.classAt(x, z) !== S.GRASS || outerHills(x, z) > 0.1) { pyl.push(null); continue; } const p = A.pylon(); this.put(p, x, z, 0, { block: false }); this.block(x - 1.4, x + 1.4, z - 1.4, z + 1.4); pyl.push(new THREE.Vector3(x, this.ground.heightAt(x, z), z)); }
-    const wires = new THREE.Group(), wm = mat('#3a3a3a');
-    for (let i = 1; i < pyl.length; i++) {
-      const a = pyl[i - 1], b = pyl[i]; if (!a || !b) continue;
-      for (const y of [19, 22.5]) for (const k of [-3.5, 3.5]) {
-        const pts = []; for (let t = 0; t <= 12; t++) { const u = t / 12; pts.push(new THREE.Vector3(a.x + (b.x - a.x) * u, a.y + y - Math.sin(u * Math.PI) * 2.2, a.z + k)); }
-        const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, 0.04, 3), wm); tube.castShadow = false; wires.add(tube);
-      }
-    }
-    this.batch.addObject(wires, { shadow: false });
-    // patchwork of paddies, allotments, orchards and the odd farmhouse
-    let n = 0;
-    for (let x = -296; x <= 296; x += P) for (let z = -286; z <= 292; z += Q) {
-      if (x > RING.minX - 10 && x < RING.maxX + 10 && z > RING.minZ - 10 && z < RING.maxZ + 10) continue;
-      if (!flat(x, z, P / 2, Q / 2)) continue;
-      const roll = r(), seed = n++;
-      if (roll < 0.52) {
-        const p = A.ricePaddy(P - 1.2, Q - 1.2, seed); this.put(p, x, z, 0, { y: 0 });
-        if (seed % 3 === 2 && r() < 0.6) this.put(A.hasaRack(6 + r() * 3), x + (r() - 0.5) * 4, z + Q / 2 - 0.6, 0, { y: 0, block: false });
-      } else if (roll < 0.76) {
-        this.put(A.vegPlot(P - 2, Q - 2.4, seed), x, z, 0, { y: 0 });
-        if (r() < 0.35) this.put(A.farmShed(seed), x + P / 2 - 3, z - Q / 2 + 2.4, Math.PI, { y: 0 });
-      } else if (roll < 0.86) {
-        // farmhouse facing the town, with a shed, a bicycle and a persimmon-ish tree
-        const face = Math.abs(x) > Math.abs(z) * 1.05 ? (x > 0 ? -Math.PI / 2 : Math.PI / 2) : (z > 0 ? Math.PI : 0);
-        const h = A.jpHouse(seed + 7); this.put(h, x - 2, z, face, { y: 0 });
-        this.put(A.farmShed(seed), x + 5.5, z + 3.5, face, { y: 0 });
-        this.put(A.bicycle(seed), x + 3, z - 4.2, face + 1.2, { y: 0, block: false });
-        this.tree(x + 6, z - 4, 'tree_default', 3.6);
-      } else {
-        for (let i = 0; i < 6; i++) this.tree(x - 6 + (i % 3) * 6, z - 3 + Math.floor(i / 3) * 6, 'tree_default', 3.2 + r() * 0.8); // orchard
-      }
-    }
-    // weirs close the river where it leaves the map
-    for (const sx of [-1, 1]) this.put(A.weir(2 * RIVER.halfW + 4), sx * WEIR_X, riverZ(sx * WEIR_X), 0, { y: 0, block: false });
   }
 
   /** Per-frame animation of world parts (clock hands, crossings…). */

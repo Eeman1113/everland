@@ -1,5 +1,11 @@
 // Single source of truth for the city's geography. 1 unit = 1 metre, +x east, +z south.
-export const BOUNDS = { minX: -250, maxX: 250, minZ: -235, maxZ: 240 };
+// World raster (ground classes, nav grid, pixel map): the whole island incl. its beaches + a strip of sea.
+// The waterline itself comes from src/world/Coast.js (≈ 50–75 m beyond the ring road, ±315 / −291..298).
+export const BOUNDS = { minX: -326, maxX: 316, minZ: -302, maxZ: 310 };
+// Camera: the visible ground footprint may glide this far over the sea (the ocean mesh runs to ±900)…
+export const VIEW_BOUNDS = { minX: -520, maxX: 510, minZ: -495, maxZ: 502 }; // ~200 m of sea: the shipping lanes (Marine.js) stay in view
+// …and the look-at point can always reach this box at any zoom, so every corner lot can be centred.
+export const VIEW_REACH = { minX: -236, maxX: 236, minZ: -224, maxZ: 230 };
 // Outer ring road (tram line 2 runs in its centre)
 export const RING = { minX: -230, maxX: 230, minZ: -215, maxZ: 222, r: 8 };
 

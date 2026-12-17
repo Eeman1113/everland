@@ -1,0 +1,3772 @@
+{
+ "_note": "Ocean & beach assets for everland. 1 unit = 1 m. suggestedScale = uniform scale to reach targetSizeMetres. Kenney GLBs reference ./Textures/colormap.png in their folder (ships/boats = Watercraft Kit colormap, reef/beach = Pirate Kit colormap) — do not mix kits between folders.",
+ "textures": [
+  {
+   "path": "assets/textures/ground/sand_color_1k.png",
+   "source": "https://github.com/norio/three-stylized-water/blob/main/public/textures/scene/sand_color.png",
+   "licence": "MIT © 2025 MatrixRex, © 2026 norio",
+   "note": "downscaled 2048→1024"
+  },
+  {
+   "path": "assets/textures/ground/sand_normal_1k.png",
+   "source": "https://github.com/norio/three-stylized-water/blob/main/public/textures/scene/sand_normal.png",
+   "licence": "MIT © 2025 MatrixRex, © 2026 norio",
+   "note": "downscaled 2048→1024"
+  },
+  {
+   "path": "assets/textures/water/normal3.png",
+   "source": "https://github.com/norio/three-stylized-water/blob/main/public/textures/water/normal3.png",
+   "licence": "MIT © 2025 MatrixRex, © 2026 norio",
+   "note": "downscaled 1024→512"
+  },
+  {
+   "path": "assets/textures/water/foam2.png",
+   "source": "https://github.com/norio/three-stylized-water/blob/main/public/textures/water/foam2.png",
+   "licence": "MIT © 2025 MatrixRex, © 2026 norio",
+   "note": "downscaled 1024→512"
+  },
+  {
+   "path": "assets/textures/water/noise2.png",
+   "source": "https://github.com/norio/three-stylized-water/blob/main/public/textures/water/noise2.png",
+   "licence": "MIT © 2025 MatrixRex, © 2026 norio",
+   "note": "downscaled 1024→512"
+  },
+  {
+   "path": "assets/textures/water/noise3.png",
+   "source": "https://github.com/norio/three-stylized-water/blob/main/public/textures/water/noise3.png",
+   "licence": "MIT © 2025 MatrixRex, © 2026 norio",
+   "note": "downscaled 1024→512"
+  },
+  {
+   "path": "assets/textures/water/noise4.png",
+   "source": "https://github.com/norio/three-stylized-water/blob/main/public/textures/water/noise4.png",
+   "licence": "MIT © 2025 MatrixRex, © 2026 norio",
+   "note": "downscaled 1024→512"
+  },
+  {
+   "path": "assets/textures/water/caustic2.png",
+   "source": "https://github.com/norio/three-stylized-water/blob/main/public/textures/water/caustic2.png",
+   "licence": "MIT © 2025 MatrixRex, © 2026 norio",
+   "note": "original 256px (not upscaled)"
+  },
+  {
+   "path": "assets/textures/water/caustic3.png",
+   "source": "https://github.com/norio/three-stylized-water/blob/main/public/textures/water/caustic3.png",
+   "licence": "MIT © 2025 MatrixRex, © 2026 norio",
+   "note": "original 256px (not upscaled)"
+  }
+ ],
+ "models": [
+  {
+   "path": "assets/models/ocean/ships/kenney_ship-cargo-a.glb",
+   "name": "ship-cargo-a",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     3.917,
+     3.38,
+     10.549
+    ],
+    "min": [
+     -1.959,
+     0,
+     -5.274
+    ],
+    "max": [
+     1.959,
+     3.38,
+     5.274
+    ]
+   },
+   "tris": 1060,
+   "animations": [],
+   "skinned": false,
+   "bytes": 98052,
+   "suggestedScale": 5.69,
+   "targetSizeMetres": {
+    "value": 60,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Cargo ship (loaded containers) on distant shipping lane"
+  },
+  {
+   "path": "assets/models/ocean/ships/kenney_ship-cargo-b.glb",
+   "name": "ship-cargo-b",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     3.917,
+     3.301,
+     10.549
+    ],
+    "min": [
+     -1.959,
+     0,
+     -5.274
+    ],
+    "max": [
+     1.959,
+     3.301,
+     5.274
+    ]
+   },
+   "tris": 850,
+   "animations": [],
+   "skinned": false,
+   "bytes": 79844,
+   "suggestedScale": 5.69,
+   "targetSizeMetres": {
+    "value": 60,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Cargo ship variant"
+  },
+  {
+   "path": "assets/models/ocean/ships/kenney_ship-ocean-liner.glb",
+   "name": "ship-ocean-liner",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     4.76,
+     8.934,
+     21.28
+    ],
+    "min": [
+     -2.38,
+     0,
+     -10.64
+    ],
+    "max": [
+     2.38,
+     8.934,
+     10.64
+    ]
+   },
+   "tris": 2796,
+   "animations": [],
+   "skinned": false,
+   "bytes": 228268,
+   "suggestedScale": 3.29,
+   "targetSizeMetres": {
+    "value": 70,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Large cruise liner / ocean liner"
+  },
+  {
+   "path": "assets/models/ocean/ships/kenney_ship-ocean-liner-small.glb",
+   "name": "ship-ocean-liner-small",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     4.76,
+     8.934,
+     15.2
+    ],
+    "min": [
+     -2.38,
+     0,
+     -4.56
+    ],
+    "max": [
+     2.38,
+     8.934,
+     10.64
+    ]
+   },
+   "tris": 1750,
+   "animations": [],
+   "skinned": false,
+   "bytes": 145708,
+   "suggestedScale": 2.63,
+   "targetSizeMetres": {
+    "value": 40,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Passenger ferry (Kenney style)"
+  },
+  {
+   "path": "assets/models/ocean/ships/kenney_boat-tug-a.glb",
+   "name": "boat-tug-a",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     1.785,
+     2.237,
+     3.47
+    ],
+    "min": [
+     -0.892,
+     0,
+     -1.735
+    ],
+    "max": [
+     0.892,
+     2.237,
+     1.735
+    ]
+   },
+   "tris": 471,
+   "animations": [],
+   "skinned": false,
+   "bytes": 41036,
+   "suggestedScale": 3.46,
+   "targetSizeMetres": {
+    "value": 12,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Harbour tugboat"
+  },
+  {
+   "path": "assets/models/ocean/ships/kenney_cargo-container-a.glb",
+   "name": "cargo-container-a",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     1.38,
+     1.104,
+     2.76
+    ],
+    "min": [
+     -0.69,
+     0,
+     -1.38
+    ],
+    "max": [
+     0.69,
+     1.104,
+     1.38
+    ]
+   },
+   "tris": 160,
+   "animations": [],
+   "skinned": false,
+   "bytes": 16696,
+   "suggestedScale": 2.21,
+   "targetSizeMetres": {
+    "value": 6.1,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "20ft container for harbour stacks"
+  },
+  {
+   "path": "assets/models/ocean/ships/kenney_cargo-container-b.glb",
+   "name": "cargo-container-b",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     1.38,
+     1.104,
+     2.76
+    ],
+    "min": [
+     -0.69,
+     0,
+     -1.38
+    ],
+    "max": [
+     0.69,
+     1.104,
+     1.38
+    ]
+   },
+   "tris": 160,
+   "animations": [],
+   "skinned": false,
+   "bytes": 16696,
+   "suggestedScale": 2.21,
+   "targetSizeMetres": {
+    "value": 6.1,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "20ft container variant"
+  },
+  {
+   "path": "assets/models/ocean/ships/kenney_cargo-container-c.glb",
+   "name": "cargo-container-c",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     1.38,
+     1.104,
+     2.76
+    ],
+    "min": [
+     -0.69,
+     0,
+     -1.38
+    ],
+    "max": [
+     0.69,
+     1.104,
+     1.38
+    ]
+   },
+   "tris": 160,
+   "animations": [],
+   "skinned": false,
+   "bytes": 16696,
+   "suggestedScale": 2.21,
+   "targetSizeMetres": {
+    "value": 6.1,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "20ft container variant"
+  },
+  {
+   "path": "assets/models/ocean/ships/kenney_cargo-pile-a.glb",
+   "name": "cargo-pile-a",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     2.54,
+     1.2,
+     2.752
+    ],
+    "min": [
+     -1.27,
+     0,
+     -1.376
+    ],
+    "max": [
+     1.27,
+     1.2,
+     1.376
+    ]
+   },
+   "tris": 176,
+   "animations": [],
+   "skinned": false,
+   "bytes": 18304,
+   "suggestedScale": 2.22,
+   "targetSizeMetres": {
+    "value": 6.1,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Pile of containers for the port (same scale as containers ~2.2)"
+  },
+  {
+   "path": "assets/models/ocean/ships/cruise_ship.glb",
+   "name": "Cruise Ship",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/yq9EKmEmfC",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Cruise Ship\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/yq9EKmEmfC",
+   "bounds": {
+    "size": [
+     4,
+     6.597,
+     18.046
+    ],
+    "min": [
+     -2,
+     -0.001,
+     -8.86
+    ],
+    "max": [
+     2,
+     6.595,
+     9.187
+    ]
+   },
+   "tris": 858,
+   "animations": [],
+   "skinned": false,
+   "bytes": 61856,
+   "suggestedScale": 2.22,
+   "targetSizeMetres": {
+    "value": 40,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Passenger ferry / small cruise ship (Quaternius Ships pack)"
+  },
+  {
+   "path": "assets/models/ocean/ships/container_ship.glb",
+   "name": "Container Ship",
+   "author": "Alex Safayan",
+   "source": "https://poly.pizza/m/3AmDGcCu6Ll",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Container Ship\" by Alex Safayan, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/3AmDGcCu6Ll",
+   "bounds": {
+    "size": [
+     0.21,
+     0.381,
+     0.975
+    ],
+    "min": [
+     -0.115,
+     -0.197,
+     -0.396
+    ],
+    "max": [
+     0.095,
+     0.185,
+     0.579
+    ]
+   },
+   "tris": 1620,
+   "animations": [],
+   "skinned": false,
+   "bytes": 203056,
+   "suggestedScale": 82.1,
+   "targetSizeMetres": {
+    "value": 80,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Container cargo ship (more detailed alternative to Kenney)"
+  },
+  {
+   "path": "assets/models/ocean/ships/yacht.glb",
+   "name": "Yacht",
+   "author": "Alex Safayan",
+   "source": "https://poly.pizza/m/9znU2c-dTSR",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Yacht\" by Alex Safayan, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/9znU2c-dTSR",
+   "bounds": {
+    "size": [
+     6.288,
+     1.924,
+     1.34
+    ],
+    "min": [
+     -2.706,
+     -0.711,
+     -0.67
+    ],
+    "max": [
+     3.582,
+     1.213,
+     0.67
+    ]
+   },
+   "tris": 1206,
+   "animations": [],
+   "skinned": false,
+   "bytes": 70548,
+   "suggestedScale": 2.86,
+   "targetSizeMetres": {
+    "value": 18,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Luxury motor yacht (long axis is X)"
+  },
+  {
+   "path": "assets/models/ocean/boats/kenney_boat-fishing-small.glb",
+   "name": "boat-fishing-small",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     1.785,
+     2.6,
+     3.87
+    ],
+    "min": [
+     -0.892,
+     0,
+     -1.935
+    ],
+    "max": [
+     0.892,
+     2.6,
+     1.935
+    ]
+   },
+   "tris": 237,
+   "animations": [],
+   "skinned": false,
+   "bytes": 22948,
+   "suggestedScale": 2.07,
+   "targetSizeMetres": {
+    "value": 8,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Small fishing boat"
+  },
+  {
+   "path": "assets/models/ocean/boats/kenney_boat-sail-a.glb",
+   "name": "boat-sail-a",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     1.785,
+     4.739,
+     3.77
+    ],
+    "min": [
+     -0.892,
+     0,
+     -1.785
+    ],
+    "max": [
+     0.892,
+     4.739,
+     1.985
+    ]
+   },
+   "tris": 386,
+   "animations": [],
+   "skinned": false,
+   "bytes": 35276,
+   "suggestedScale": 2.39,
+   "targetSizeMetres": {
+    "value": 9,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Sailboat"
+  },
+  {
+   "path": "assets/models/ocean/boats/kenney_boat-sail-b.glb",
+   "name": "boat-sail-b",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     1.785,
+     4.481,
+     4.07
+    ],
+    "min": [
+     -0.892,
+     0,
+     -1.785
+    ],
+    "max": [
+     0.892,
+     4.481,
+     2.285
+    ]
+   },
+   "tris": 426,
+   "animations": [],
+   "skinned": false,
+   "bytes": 38156,
+   "suggestedScale": 2.21,
+   "targetSizeMetres": {
+    "value": 9,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Sailboat variant"
+  },
+  {
+   "path": "assets/models/ocean/boats/kenney_boat-speed-a.glb",
+   "name": "boat-speed-a",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     1.785,
+     1.5,
+     3.37
+    ],
+    "min": [
+     -0.892,
+     0,
+     -1.685
+    ],
+    "max": [
+     0.892,
+     1.5,
+     1.685
+    ]
+   },
+   "tris": 156,
+   "animations": [],
+   "skinned": false,
+   "bytes": 16520,
+   "suggestedScale": 1.78,
+   "targetSizeMetres": {
+    "value": 6,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Speedboat / motorboat"
+  },
+  {
+   "path": "assets/models/ocean/boats/kenney_boat-speed-d.glb",
+   "name": "boat-speed-d",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     1.999,
+     1.2,
+     3.87
+    ],
+    "min": [
+     -0.999,
+     0,
+     -1.935
+    ],
+    "max": [
+     0.999,
+     1.2,
+     1.935
+    ]
+   },
+   "tris": 250,
+   "animations": [],
+   "skinned": false,
+   "bytes": 23536,
+   "suggestedScale": 1.55,
+   "targetSizeMetres": {
+    "value": 6,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Speedboat variant (open bow)"
+  },
+  {
+   "path": "assets/models/ocean/boats/kenney_boat-speed-e.glb",
+   "name": "boat-speed-e",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     1.999,
+     1.459,
+     2.87
+    ],
+    "min": [
+     -0.999,
+     0,
+     -1.435
+    ],
+    "max": [
+     0.999,
+     1.459,
+     1.435
+    ]
+   },
+   "tris": 265,
+   "animations": [],
+   "skinned": false,
+   "bytes": 25116,
+   "suggestedScale": 2.09,
+   "targetSizeMetres": {
+    "value": 6,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Speedboat variant (orange, short) — closest to a jet-ski at scale ~1.0"
+  },
+  {
+   "path": "assets/models/ocean/boats/kenney_boat-speed-g.glb",
+   "name": "boat-speed-g",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     1.785,
+     1.3,
+     3.812
+    ],
+    "min": [
+     -0.892,
+     0,
+     -1.906
+    ],
+    "max": [
+     0.892,
+     1.3,
+     1.906
+    ]
+   },
+   "tris": 136,
+   "animations": [],
+   "skinned": false,
+   "bytes": 14168,
+   "suggestedScale": 1.57,
+   "targetSizeMetres": {
+    "value": 6,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Speedboat variant"
+  },
+  {
+   "path": "assets/models/ocean/boats/kenney_boat-speed-j.glb",
+   "name": "boat-speed-j",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     1.785,
+     1.246,
+     4.27
+    ],
+    "min": [
+     -0.892,
+     0,
+     -2.135
+    ],
+    "max": [
+     0.892,
+     1.246,
+     2.135
+    ]
+   },
+   "tris": 178,
+   "animations": [],
+   "skinned": false,
+   "bytes": 20572,
+   "suggestedScale": 1.64,
+   "targetSizeMetres": {
+    "value": 7,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Long speedboat / runabout"
+  },
+  {
+   "path": "assets/models/ocean/boats/kenney_boat-tow-a.glb",
+   "name": "boat-tow-a",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     2.88,
+     3.327,
+     6.122
+    ],
+    "min": [
+     -1.44,
+     0,
+     -3.315
+    ],
+    "max": [
+     1.44,
+     3.327,
+     2.807
+    ]
+   },
+   "tris": 576,
+   "animations": [],
+   "skinned": false,
+   "bytes": 50924,
+   "suggestedScale": 1.31,
+   "targetSizeMetres": {
+    "value": 8,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Tow boat (with tow tower) — use for towing the parasail"
+  },
+  {
+   "path": "assets/models/ocean/boats/kenney_boat-tow-b.glb",
+   "name": "boat-tow-b",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     2.88,
+     3.055,
+     6.122
+    ],
+    "min": [
+     -1.44,
+     0,
+     -3.315
+    ],
+    "max": [
+     1.44,
+     3.055,
+     2.807
+    ]
+   },
+   "tris": 588,
+   "animations": [],
+   "skinned": false,
+   "bytes": 51476,
+   "suggestedScale": 1.31,
+   "targetSizeMetres": {
+    "value": 8,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Tow boat variant"
+  },
+  {
+   "path": "assets/models/ocean/boats/kenney_boat-row-small.glb",
+   "name": "boat-row-small",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     2.749,
+     0.848,
+     2.372
+    ],
+    "min": [
+     -1.374,
+     0,
+     -1.186
+    ],
+    "max": [
+     1.374,
+     0.848,
+     1.186
+    ]
+   },
+   "tris": 168,
+   "animations": [],
+   "skinned": false,
+   "bytes": 17636,
+   "suggestedScale": 1.16,
+   "targetSizeMetres": {
+    "value": 3.2,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Rowboat with oars (small)"
+  },
+  {
+   "path": "assets/models/ocean/boats/kenney_boat-row-large.glb",
+   "name": "boat-row-large",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     2.749,
+     0.848,
+     2.852
+    ],
+    "min": [
+     -1.374,
+     0,
+     -1.426
+    ],
+    "max": [
+     1.374,
+     0.848,
+     1.426
+    ]
+   },
+   "tris": 174,
+   "animations": [],
+   "skinned": false,
+   "bytes": 15988,
+   "suggestedScale": 1.33,
+   "targetSizeMetres": {
+    "value": 3.8,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Rowboat with oars (large)"
+  },
+  {
+   "path": "assets/models/ocean/boats/kenney_buoy.glb",
+   "name": "buoy",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     0.928,
+     1.844,
+     0.928
+    ],
+    "min": [
+     -0.464,
+     -0.3,
+     -0.464
+    ],
+    "max": [
+     0.464,
+     1.544,
+     0.464
+    ]
+   },
+   "tris": 118,
+   "animations": [],
+   "skinned": false,
+   "bytes": 12112,
+   "suggestedScale": 1.19,
+   "targetSizeMetres": {
+    "value": 2.2,
+    "axis": "height (Y)"
+   },
+   "use": "Navigation buoy (origin at waterline; 0.3 units below)"
+  },
+  {
+   "path": "assets/models/ocean/boats/kenney_buoy-flag.glb",
+   "name": "buoy-flag",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/watercraft-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Watercraft Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     0.928,
+     2.718,
+     1.289
+    ],
+    "min": [
+     -0.464,
+     -0.3,
+     -0.825
+    ],
+    "max": [
+     0.464,
+     2.418,
+     0.464
+    ]
+   },
+   "tris": 218,
+   "animations": [],
+   "skinned": false,
+   "bytes": 21720,
+   "suggestedScale": 1.1,
+   "targetSizeMetres": {
+    "value": 3,
+    "axis": "height (Y)"
+   },
+   "use": "Buoy with flag (swim-zone / race marker)"
+  },
+  {
+   "path": "assets/models/ocean/boats/sailboat.glb",
+   "name": "Sailboat",
+   "author": "Poly by Google",
+   "source": "https://poly.pizza/m/7AOnch2wREC",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Sailboat\" by Poly by Google, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/7AOnch2wREC",
+   "bounds": {
+    "size": [
+     7.778,
+     45.724,
+     31.8
+    ],
+    "min": [
+     -3.889,
+     0.01,
+     -15.9
+    ],
+    "max": [
+     3.889,
+     45.734,
+     15.9
+    ]
+   },
+   "tris": 805,
+   "animations": [],
+   "skinned": false,
+   "bytes": 17844,
+   "suggestedScale": 0.283,
+   "targetSizeMetres": {
+    "value": 9,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Sailing yacht (white, tall mast)"
+  },
+  {
+   "path": "assets/models/ocean/boats/sailboat_wooden.glb",
+   "name": "Sail Boat",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/BgSZXwmm7k",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Sail Boat\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/BgSZXwmm7k",
+   "bounds": {
+    "size": [
+     0.403,
+     0.855,
+     0.989
+    ],
+    "min": [
+     -0.212,
+     -0.005,
+     -0.428
+    ],
+    "max": [
+     0.191,
+     0.85,
+     0.561
+    ]
+   },
+   "tris": 1020,
+   "animations": [],
+   "skinned": false,
+   "bytes": 58132,
+   "suggestedScale": 7.08,
+   "targetSizeMetres": {
+    "value": 7,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Small wooden sailing boat / traditional fishing sailboat"
+  },
+  {
+   "path": "assets/models/ocean/boats/inflatable_lifeboat.glb",
+   "name": "Lifeboat",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/Bkd4KKQA4O",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Lifeboat\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/Bkd4KKQA4O",
+   "bounds": {
+    "size": [
+     0.647,
+     0.209,
+     1.113
+    ],
+    "min": [
+     -0.324,
+     -0.004,
+     -0.534
+    ],
+    "max": [
+     0.324,
+     0.205,
+     0.579
+    ]
+   },
+   "tris": 626,
+   "animations": [],
+   "skinned": false,
+   "bytes": 37112,
+   "suggestedScale": 3.59,
+   "targetSizeMetres": {
+    "value": 4,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Red inflatable dinghy / lifeguard rescue boat"
+  },
+  {
+   "path": "assets/models/ocean/boats/kayak.glb",
+   "name": "Kayak",
+   "author": "Poly by Google",
+   "source": "https://poly.pizza/m/8d-cgFdVEVN",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Kayak\" by Poly by Google, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/8d-cgFdVEVN",
+   "bounds": {
+    "size": [
+     3.943,
+     0.705,
+     2.216
+    ],
+    "min": [
+     -1.972,
+     -0.353,
+     -1.108
+    ],
+    "max": [
+     1.972,
+     0.353,
+     1.108
+    ]
+   },
+   "tris": 546,
+   "animations": [],
+   "skinned": false,
+   "bytes": 277172,
+   "suggestedScale": 1.01,
+   "targetSizeMetres": {
+    "value": 4,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Sea kayak with paddle (long axis X)"
+  },
+  {
+   "path": "assets/models/ocean/boats/rowboat.glb",
+   "name": "Rowboat",
+   "author": "Poly by Google",
+   "source": "https://poly.pizza/m/adoP7kR7S17",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Rowboat\" by Poly by Google, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/adoP7kR7S17",
+   "bounds": {
+    "size": [
+     32.089,
+     17.667,
+     70.027
+    ],
+    "min": [
+     -16.044,
+     0,
+     -35.013
+    ],
+    "max": [
+     16.044,
+     17.667,
+     35.013
+    ]
+   },
+   "tris": 1030,
+   "animations": [],
+   "skinned": false,
+   "bytes": 20152,
+   "suggestedScale": 0.05,
+   "targetSizeMetres": {
+    "value": 3.5,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "White wooden rowboat"
+  },
+  {
+   "path": "assets/models/ocean/marine/whale_humpback.glb",
+   "name": "Whale",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/JGFwp6xWgk",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Whale\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/JGFwp6xWgk",
+   "bounds": {
+    "size": [
+     4.063,
+     3.185,
+     10.194
+    ],
+    "min": [
+     -2.031,
+     -2.094,
+     -6.658
+    ],
+    "max": [
+     2.031,
+     1.091,
+     3.536
+    ]
+   },
+   "tris": 447,
+   "animations": [
+    "Armature|Swim"
+   ],
+   "skinned": true,
+   "bytes": 68764,
+   "suggestedScale": 1.37,
+   "targetSizeMetres": {
+    "value": 14,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Humpback whale (skinned, Swim loop)"
+  },
+  {
+   "path": "assets/models/ocean/marine/dolphin.glb",
+   "name": "Dolphin",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/3LzFgI3GLO",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Dolphin\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/3LzFgI3GLO",
+   "bounds": {
+    "size": [
+     3.294,
+     2.994,
+     9.269
+    ],
+    "min": [
+     -1.647,
+     -0.783,
+     -4.669
+    ],
+    "max": [
+     1.647,
+     2.211,
+     4.599
+    ]
+   },
+   "tris": 440,
+   "animations": [
+    "Armature|Swim"
+   ],
+   "skinned": true,
+   "bytes": 60412,
+   "suggestedScale": 0.281,
+   "targetSizeMetres": {
+    "value": 2.6,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Dolphin (skinned, Swim loop) — pods leaping"
+  },
+  {
+   "path": "assets/models/ocean/marine/manta_ray.glb",
+   "name": "Manta ray",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/yzD8b7ZHZm",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Manta ray\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/yzD8b7ZHZm",
+   "bounds": {
+    "size": [
+     8.389,
+     1.342,
+     11.726
+    ],
+    "min": [
+     -4.194,
+     -0.67,
+     -8.321
+    ],
+    "max": [
+     4.194,
+     0.672,
+     3.405
+    ]
+   },
+   "tris": 696,
+   "animations": [
+    "Armature|Swim"
+   ],
+   "skinned": true,
+   "bytes": 101788,
+   "suggestedScale": 0.426,
+   "targetSizeMetres": {
+    "value": 5,
+    "axis": "largest dimension"
+   },
+   "use": "Manta ray (skinned, Swim loop)"
+  },
+  {
+   "path": "assets/models/ocean/marine/fish_blue_tang.glb",
+   "name": "Blue Tang",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/TQaMo8GTJl",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Blue Tang\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/TQaMo8GTJl",
+   "bounds": {
+    "size": [
+     3.242,
+     2.874,
+     4.8
+    ],
+    "min": [
+     -1.621,
+     -1.356,
+     -2.394
+    ],
+    "max": [
+     1.621,
+     1.518,
+     2.405
+    ]
+   },
+   "tris": 1342,
+   "animations": [
+    "Fish_Armature|Attack",
+    "Fish_Armature|Death",
+    "Fish_Armature|Out_Of_Water",
+    "Fish_Armature|Swimming_Fast",
+    "Fish_Armature|Swimming_Impulse",
+    "Fish_Armature|Swimming_Normal"
+   ],
+   "skinned": true,
+   "bytes": 148440,
+   "suggestedScale": 0.0625,
+   "targetSizeMetres": {
+    "value": 0.3,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Reef fish (Swimming_Normal/Fast loops)"
+  },
+  {
+   "path": "assets/models/ocean/marine/fish_butterfly.glb",
+   "name": "Butterfly Fish",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/s2MkBeSzGy",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Butterfly Fish\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/s2MkBeSzGy",
+   "bounds": {
+    "size": [
+     3.377,
+     2.874,
+     4.8
+    ],
+    "min": [
+     -1.689,
+     -1.356,
+     -2.608
+    ],
+    "max": [
+     1.689,
+     1.518,
+     2.192
+    ]
+   },
+   "tris": 1374,
+   "animations": [
+    "Fish_Armature|Attack",
+    "Fish_Armature|Death",
+    "Fish_Armature|Out_Of_Water",
+    "Fish_Armature|Swimming_Fast",
+    "Fish_Armature|Swimming_Impulse",
+    "Fish_Armature|Swimming_Normal"
+   ],
+   "skinned": true,
+   "bytes": 151748,
+   "suggestedScale": 0.0521,
+   "targetSizeMetres": {
+    "value": 0.25,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Reef fish"
+  },
+  {
+   "path": "assets/models/ocean/marine/fish_clownfish.glb",
+   "name": "Clownfish",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/769fHo3eEB",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Clownfish\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/769fHo3eEB",
+   "bounds": {
+    "size": [
+     4.412,
+     3.043,
+     5.274
+    ],
+    "min": [
+     -2.201,
+     -1.225,
+     -3.457
+    ],
+    "max": [
+     2.21,
+     1.819,
+     1.817
+    ]
+   },
+   "tris": 1530,
+   "animations": [
+    "Fish_Armature|Attack",
+    "Fish_Armature|Death",
+    "Fish_Armature|Out_Of_Water",
+    "Fish_Armature|Swimming_Fast",
+    "Fish_Armature|Swimming_Impulse",
+    "Fish_Armature|Swimming_Normal"
+   ],
+   "skinned": true,
+   "bytes": 166084,
+   "suggestedScale": 0.0284,
+   "targetSizeMetres": {
+    "value": 0.15,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Reef fish (near anemones)"
+  },
+  {
+   "path": "assets/models/ocean/marine/fish_yellow_tang.glb",
+   "name": "Yellow Tang",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/CrDlkPLon0",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Yellow Tang\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/CrDlkPLon0",
+   "bounds": {
+    "size": [
+     3.242,
+     2.874,
+     4.496
+    ],
+    "min": [
+     -1.621,
+     -1.098,
+     -2.523
+    ],
+    "max": [
+     1.621,
+     1.776,
+     1.973
+    ]
+   },
+   "tris": 1342,
+   "animations": [
+    "Fish_Armature|Attack",
+    "Fish_Armature|Death",
+    "Fish_Armature|Out_Of_Water",
+    "Fish_Armature|Swimming_Fast",
+    "Fish_Armature|Swimming_Impulse",
+    "Fish_Armature|Swimming_Normal"
+   ],
+   "skinned": true,
+   "bytes": 146644,
+   "suggestedScale": 0.0556,
+   "targetSizeMetres": {
+    "value": 0.25,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Reef fish"
+  },
+  {
+   "path": "assets/models/ocean/marine/fish_moorish_idol.glb",
+   "name": "Moorish Idol",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/M0UX3rVvNX",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Moorish Idol\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/M0UX3rVvNX",
+   "bounds": {
+    "size": [
+     3.303,
+     2.92,
+     4.339
+    ],
+    "min": [
+     -1.628,
+     -1.344,
+     -2.408
+    ],
+    "max": [
+     1.675,
+     1.576,
+     1.93
+    ]
+   },
+   "tris": 1428,
+   "animations": [
+    "Fish_Armature|Attack",
+    "Fish_Armature|Death",
+    "Fish_Armature|Out_Of_Water",
+    "Fish_Armature|Swimming_Fast",
+    "Fish_Armature|Swimming_Impulse",
+    "Fish_Armature|Swimming_Normal"
+   ],
+   "skinned": true,
+   "bytes": 154404,
+   "suggestedScale": 0.0576,
+   "targetSizeMetres": {
+    "value": 0.25,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Reef fish"
+  },
+  {
+   "path": "assets/models/ocean/marine/fish_tuna.glb",
+   "name": "Tuna",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/1tycAcvSVW",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Tuna\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/1tycAcvSVW",
+   "bounds": {
+    "size": [
+     3.903,
+     3.519,
+     5.632
+    ],
+    "min": [
+     -1.952,
+     -1.644,
+     -3.635
+    ],
+    "max": [
+     1.952,
+     1.875,
+     1.997
+    ]
+   },
+   "tris": 1446,
+   "animations": [
+    "Fish_Armature|Attack",
+    "Fish_Armature|Death",
+    "Fish_Armature|Out_Of_Water",
+    "Fish_Armature|Swimming_Fast",
+    "Fish_Armature|Swimming_Impulse",
+    "Fish_Armature|Swimming_Normal"
+   ],
+   "skinned": true,
+   "bytes": 190904,
+   "suggestedScale": 0.213,
+   "targetSizeMetres": {
+    "value": 1.2,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Open-water fish school"
+  },
+  {
+   "path": "assets/models/ocean/marine/fish_red_snapper.glb",
+   "name": "Red Snapper",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/BRKfDKwPTv",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Red Snapper\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/BRKfDKwPTv",
+   "bounds": {
+    "size": [
+     3.182,
+     2.694,
+     5.281
+    ],
+    "min": [
+     -1.591,
+     -1.117,
+     -3.169
+    ],
+    "max": [
+     1.591,
+     1.577,
+     2.111
+    ]
+   },
+   "tris": 1416,
+   "animations": [
+    "Fish_Armature|Attack",
+    "Fish_Armature|Death",
+    "Fish_Armature|Out_Of_Water",
+    "Fish_Armature|Swimming_Fast",
+    "Fish_Armature|Swimming_Impulse",
+    "Fish_Armature|Swimming_Normal"
+   ],
+   "skinned": true,
+   "bytes": 155068,
+   "suggestedScale": 0.114,
+   "targetSizeMetres": {
+    "value": 0.6,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Reef fish"
+  },
+  {
+   "path": "assets/models/ocean/marine/fish_parrot.glb",
+   "name": "Parrot Fish",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/lj0WFfJkbb",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Parrot Fish\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/lj0WFfJkbb",
+   "bounds": {
+    "size": [
+     3.903,
+     3.046,
+     5.802
+    ],
+    "min": [
+     -1.952,
+     -1.23,
+     -3.561
+    ],
+    "max": [
+     1.952,
+     1.817,
+     2.241
+    ]
+   },
+   "tris": 1352,
+   "animations": [
+    "Fish_Armature|Attack",
+    "Fish_Armature|Death",
+    "Fish_Armature|Out_Of_Water",
+    "Fish_Armature|Swimming_Fast",
+    "Fish_Armature|Swimming_Impulse",
+    "Fish_Armature|Swimming_Normal"
+   ],
+   "skinned": true,
+   "bytes": 149812,
+   "suggestedScale": 0.0862,
+   "targetSizeMetres": {
+    "value": 0.5,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Reef fish"
+  },
+  {
+   "path": "assets/models/ocean/marine/fish_silver.glb",
+   "name": "Fish",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/XWl86YFtpF",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Fish\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/XWl86YFtpF",
+   "bounds": {
+    "size": [
+     1.154,
+     2.666,
+     7.983
+    ],
+    "min": [
+     -0.577,
+     -1.199,
+     -4.958
+    ],
+    "max": [
+     0.577,
+     1.467,
+     3.026
+    ]
+   },
+   "tris": 544,
+   "animations": [
+    "Armature|Swim"
+   ],
+   "skinned": true,
+   "bytes": 70268,
+   "suggestedScale": 0.0438,
+   "targetSizeMetres": {
+    "value": 0.35,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Slim silver fish — best for big instanced schools (544 tris, Swim loop)"
+  },
+  {
+   "path": "assets/models/ocean/marine/fish_swordfish.glb",
+   "name": "Swordfish",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/7hMOlBjln0",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Swordfish\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/7hMOlBjln0",
+   "bounds": {
+    "size": [
+     3.594,
+     3.821,
+     6.448
+    ],
+    "min": [
+     -1.797,
+     -1.219,
+     -3.078
+    ],
+    "max": [
+     1.797,
+     2.602,
+     3.37
+    ]
+   },
+   "tris": 1384,
+   "animations": [
+    "Fish_Armature|Attack",
+    "Fish_Armature|Death",
+    "Fish_Armature|Out_Of_Water",
+    "Fish_Armature|Swimming_Fast",
+    "Fish_Armature|Swimming_Impulse",
+    "Fish_Armature|Swimming_Normal"
+   ],
+   "skinned": true,
+   "bytes": 150640,
+   "suggestedScale": 0.388,
+   "targetSizeMetres": {
+    "value": 2.5,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Swordfish (occasional open-water visitor)"
+  },
+  {
+   "path": "assets/models/ocean/marine/jellyfish_pink.glb",
+   "name": "Jellyfish",
+   "author": "Poly by Google",
+   "source": "https://poly.pizza/m/dA5osnS0Rzj",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Jellyfish\" by Poly by Google, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/dA5osnS0Rzj",
+   "bounds": {
+    "size": [
+     283.432,
+     410.952,
+     223.482
+    ],
+    "min": [
+     -141.716,
+     -312.787,
+     -113.714
+    ],
+    "max": [
+     141.716,
+     98.165,
+     109.768
+    ]
+   },
+   "tris": 3704,
+   "animations": [],
+   "skinned": false,
+   "bytes": 219312,
+   "suggestedScale": 0.00146,
+   "targetSizeMetres": {
+    "value": 0.6,
+    "axis": "height (Y)"
+   },
+   "use": "Pink jellyfish (static; bob/pulse procedurally)"
+  },
+  {
+   "path": "assets/models/ocean/marine/jellyfish_orange.glb",
+   "name": "Jellyfish",
+   "author": "Poly by Google",
+   "source": "https://poly.pizza/m/5PxIqPamrag",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Jellyfish\" by Poly by Google, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/5PxIqPamrag",
+   "bounds": {
+    "size": [
+     57.484,
+     135.992,
+     83.265
+    ],
+    "min": [
+     -28.742,
+     -67.996,
+     -41.633
+    ],
+    "max": [
+     28.742,
+     67.996,
+     41.633
+    ]
+   },
+   "tris": 432,
+   "animations": [],
+   "skinned": false,
+   "bytes": 32944,
+   "suggestedScale": 0.00441,
+   "targetSizeMetres": {
+    "value": 0.6,
+    "axis": "height (Y)"
+   },
+   "use": "Orange jellyfish, low-poly (432 tris) for many instances"
+  },
+  {
+   "path": "assets/models/ocean/marine/sea_turtle.glb",
+   "name": "Turtle",
+   "author": "Poly by Google",
+   "source": "https://poly.pizza/m/fklSEvGm1Q8",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Turtle\" by Poly by Google, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/fklSEvGm1Q8",
+   "bounds": {
+    "size": [
+     676.428,
+     203.91,
+     717.636
+    ],
+    "min": [
+     -338.214,
+     -74.791,
+     -322.569
+    ],
+    "max": [
+     338.214,
+     129.119,
+     395.067
+    ]
+   },
+   "tris": 1788,
+   "animations": [],
+   "skinned": false,
+   "bytes": 101888,
+   "suggestedScale": 0.00153,
+   "targetSizeMetres": {
+    "value": 1.1,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Sea turtle (static; flipper motion procedurally)"
+  },
+  {
+   "path": "assets/models/ocean/marine/crab.glb",
+   "name": "Crab",
+   "author": "jeremy",
+   "source": "https://poly.pizza/m/bmZ6-LnPmp0",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Crab\" by jeremy, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/bmZ6-LnPmp0",
+   "bounds": {
+    "size": [
+     18.207,
+     8.983,
+     19.488
+    ],
+    "min": [
+     -5.029,
+     -2.121,
+     -9.744
+    ],
+    "max": [
+     13.178,
+     6.863,
+     9.744
+    ]
+   },
+   "tris": 824,
+   "animations": [],
+   "skinned": false,
+   "bytes": 45372,
+   "suggestedScale": 0.0128,
+   "targetSizeMetres": {
+    "value": 0.25,
+    "axis": "largest dimension"
+   },
+   "use": "Beach crab"
+  },
+  {
+   "path": "assets/models/ocean/marine/seagull_flying.glb",
+   "name": "Flying seagull",
+   "author": "Poly by Google",
+   "source": "https://poly.pizza/m/6Tpj_vcWP3f",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Flying seagull\" by Poly by Google, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/6Tpj_vcWP3f",
+   "bounds": {
+    "size": [
+     82.163,
+     44.244,
+     88.467
+    ],
+    "min": [
+     -46.503,
+     -10.151,
+     -45.252
+    ],
+    "max": [
+     35.659,
+     34.093,
+     43.215
+    ]
+   },
+   "tris": 410,
+   "animations": [],
+   "skinned": false,
+   "bytes": 55272,
+   "suggestedScale": 0.0136,
+   "targetSizeMetres": {
+    "value": 1.2,
+    "axis": "largest dimension"
+   },
+   "use": "Seagull in flight pose (static; glide/bank procedurally)"
+  },
+  {
+   "path": "assets/models/ocean/marine/seagull_standing.glb",
+   "name": "Gull",
+   "author": "Poly by Google",
+   "source": "https://poly.pizza/m/7sQHkW0ylJy",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Gull\" by Poly by Google, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/7sQHkW0ylJy",
+   "bounds": {
+    "size": [
+     65.378,
+     55.974,
+     24.503
+    ],
+    "min": [
+     -49.007,
+     -0.881,
+     -12.379
+    ],
+    "max": [
+     16.37,
+     55.092,
+     12.124
+    ]
+   },
+   "tris": 478,
+   "animations": [],
+   "skinned": false,
+   "bytes": 94144,
+   "suggestedScale": 0.00804,
+   "targetSizeMetres": {
+    "value": 0.45,
+    "axis": "height (Y)"
+   },
+   "use": "Standing gull for piers/posts"
+  },
+  {
+   "path": "assets/models/ocean/marine/starfish.glb",
+   "name": "Starfish",
+   "author": "Poly by Google",
+   "source": "https://poly.pizza/m/6H-0K9IEr56",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Starfish\" by Poly by Google, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/6H-0K9IEr56",
+   "bounds": {
+    "size": [
+     8.371,
+     0.761,
+     10.307
+    ],
+    "min": [
+     -6.105,
+     0,
+     -7.709
+    ],
+    "max": [
+     2.266,
+     0.761,
+     2.598
+    ]
+   },
+   "tris": 780,
+   "animations": [],
+   "skinned": false,
+   "bytes": 454920,
+   "suggestedScale": 0.0582,
+   "targetSizeMetres": {
+    "value": 0.6,
+    "axis": "largest dimension"
+   },
+   "use": "Group of 3 starfish (textures downscaled to 512px)"
+  },
+  {
+   "path": "assets/models/ocean/reef/coral_reef_set1.glb",
+   "name": "Coral Reef Set",
+   "author": "MiniPoly",
+   "source": "https://poly.pizza/m/74GL45Fvdh",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Coral Reef Set\" by MiniPoly — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/74GL45Fvdh",
+   "bounds": {
+    "size": [
+     7.437,
+     0.652,
+     0.624
+    ],
+    "min": [
+     -3.747,
+     -0.011,
+     -0.45
+    ],
+    "max": [
+     3.69,
+     0.641,
+     0.174
+    ]
+   },
+   "tris": 6080,
+   "animations": [],
+   "skinned": false,
+   "bytes": 395956,
+   "suggestedScale": 0.807,
+   "targetSizeMetres": {
+    "value": 6,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Row of 8 coral pieces (separate nodes A_CoralReef*) — split and scatter"
+  },
+  {
+   "path": "assets/models/ocean/reef/coral_reef_set2.glb",
+   "name": "Coral Reef Set2",
+   "author": "MiniPoly",
+   "source": "https://poly.pizza/m/HdrPoAyuCJ",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Coral Reef Set2\" by MiniPoly, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/HdrPoAyuCJ",
+   "bounds": {
+    "size": [
+     6.658,
+     1.058,
+     0.729
+    ],
+    "min": [
+     -3.416,
+     -0.011,
+     -0.498
+    ],
+    "max": [
+     3.242,
+     1.047,
+     0.232
+    ]
+   },
+   "tris": 942,
+   "animations": [],
+   "skinned": false,
+   "bytes": 195076,
+   "suggestedScale": 0.901,
+   "targetSizeMetres": {
+    "value": 6,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Row of 5 coral pieces (B_CoralReef*)"
+  },
+  {
+   "path": "assets/models/ocean/reef/coral_reef_set3.glb",
+   "name": "Coral Reef Set3",
+   "author": "MiniPoly",
+   "source": "https://poly.pizza/m/UyswwdHFiL",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Coral Reef Set3\" by MiniPoly, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/UyswwdHFiL",
+   "bounds": {
+    "size": [
+     7.633,
+     2.144,
+     4.101
+    ],
+    "min": [
+     -3.85,
+     -0.036,
+     -3.042
+    ],
+    "max": [
+     3.783,
+     2.108,
+     1.06
+    ]
+   },
+   "tris": 3200,
+   "animations": [],
+   "skinned": false,
+   "bytes": 264136,
+   "suggestedScale": 0.786,
+   "targetSizeMetres": {
+    "value": 6,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "8 branching corals (C_CoralReef*)"
+  },
+  {
+   "path": "assets/models/ocean/reef/coral_reef_set4.glb",
+   "name": "Coral Reef Set4",
+   "author": "MiniPoly",
+   "source": "https://poly.pizza/m/1mE2eYsGFD",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Coral Reef Set4\" by MiniPoly, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/1mE2eYsGFD",
+   "bounds": {
+    "size": [
+     6.41,
+     1.095,
+     0.71
+    ],
+    "min": [
+     -3.155,
+     -0.038,
+     -0.355
+    ],
+    "max": [
+     3.255,
+     1.057,
+     0.355
+    ]
+   },
+   "tris": 864,
+   "animations": [],
+   "skinned": false,
+   "bytes": 190436,
+   "suggestedScale": 0.936,
+   "targetSizeMetres": {
+    "value": 6,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "4 round coral/sponge pieces (D_CoralReef*)"
+  },
+  {
+   "path": "assets/models/ocean/reef/coral_reef_set5.glb",
+   "name": "Coral Reef Set5",
+   "author": "MiniPoly",
+   "source": "https://poly.pizza/m/AKpeJtOxNO",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Coral Reef Set5\" by MiniPoly, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/AKpeJtOxNO",
+   "bounds": {
+    "size": [
+     9.745,
+     1.263,
+     1.667
+    ],
+    "min": [
+     -4.824,
+     -0.035,
+     -0.519
+    ],
+    "max": [
+     4.922,
+     1.228,
+     1.148
+    ]
+   },
+   "tris": 4590,
+   "animations": [],
+   "skinned": false,
+   "bytes": 317044,
+   "suggestedScale": 0.718,
+   "targetSizeMetres": {
+    "value": 7,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "5 brain/bubble coral clusters (E_CoralReef*)"
+  },
+  {
+   "path": "assets/models/ocean/reef/coral_branch_red.glb",
+   "name": "Coral",
+   "author": "Poly by Google",
+   "source": "https://poly.pizza/m/4KUXdtDdgHR",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Coral\" by Poly by Google, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/4KUXdtDdgHR",
+   "bounds": {
+    "size": [
+     1.328,
+     1.585,
+     1.609
+    ],
+    "min": [
+     -0.645,
+     -0.554,
+     -0.845
+    ],
+    "max": [
+     0.683,
+     1.031,
+     0.764
+    ]
+   },
+   "tris": 817,
+   "animations": [],
+   "skinned": false,
+   "bytes": 312996,
+   "suggestedScale": 0.757,
+   "targetSizeMetres": {
+    "value": 1.2,
+    "axis": "height (Y)"
+   },
+   "use": "Large red branching coral on rock"
+  },
+  {
+   "path": "assets/models/ocean/reef/coral_anemone_purple.glb",
+   "name": "coral",
+   "author": "Kelli Ray",
+   "source": "https://poly.pizza/m/7Cs3rTEcpcD",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"coral\" by Kelli Ray, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/7Cs3rTEcpcD",
+   "bounds": {
+    "size": [
+     6.325,
+     2.542,
+     5.388
+    ],
+    "min": [
+     -77.652,
+     1.098,
+     -1.942
+    ],
+    "max": [
+     -71.327,
+     3.64,
+     3.446
+    ]
+   },
+   "tris": 1120,
+   "animations": [],
+   "skinned": false,
+   "bytes": 41804,
+   "suggestedScale": 0.19,
+   "targetSizeMetres": {
+    "value": 1.2,
+    "axis": "largest dimension"
+   },
+   "use": "Purple anemone-like coral (mesh offset: min x ~-77, recentre on load)"
+  },
+  {
+   "path": "assets/models/ocean/reef/seaweed_leafy.glb",
+   "name": "Seaweed",
+   "author": "Mohabins",
+   "source": "https://poly.pizza/m/oYxUdpyc4u",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Seaweed\" by Mohabins — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/oYxUdpyc4u",
+   "bounds": {
+    "size": [
+     2.18,
+     5.591,
+     2.136
+    ],
+    "min": [
+     -1.019,
+     -0.016,
+     -1.094
+    ],
+    "max": [
+     1.16,
+     5.575,
+     1.042
+    ]
+   },
+   "tris": 282,
+   "animations": [],
+   "skinned": false,
+   "bytes": 62140,
+   "suggestedScale": 0.447,
+   "targetSizeMetres": {
+    "value": 2.5,
+    "axis": "height (Y)"
+   },
+   "use": "Leafy seaweed stalk"
+  },
+  {
+   "path": "assets/models/ocean/reef/seaweed_ribbon.glb",
+   "name": "Seaweed",
+   "author": "Laney XR Labs",
+   "source": "https://poly.pizza/m/461xlaa6SZW",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Seaweed\" by Laney XR Labs, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/461xlaa6SZW",
+   "bounds": {
+    "size": [
+     0.28,
+     0.817,
+     0.384
+    ],
+    "min": [
+     -0.142,
+     -0.416,
+     -0.242
+    ],
+    "max": [
+     0.138,
+     0.401,
+     0.142
+    ]
+   },
+   "tris": 998,
+   "animations": [],
+   "skinned": false,
+   "bytes": 56632,
+   "suggestedScale": 1.84,
+   "targetSizeMetres": {
+    "value": 1.5,
+    "axis": "height (Y)"
+   },
+   "use": "Ribbon seaweed (origin at centre; lift by half height)"
+  },
+  {
+   "path": "assets/models/ocean/reef/kelp.glb",
+   "name": "Kelp",
+   "author": "Poly by Google",
+   "source": "https://poly.pizza/m/4cFllH6Iazk",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Kelp\" by Poly by Google, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/4cFllH6Iazk",
+   "bounds": {
+    "size": [
+     1.188,
+     2.299,
+     1.076
+    ],
+    "min": [
+     -0.563,
+     -1.115,
+     -0.674
+    ],
+    "max": [
+     0.625,
+     1.184,
+     0.402
+    ]
+   },
+   "tris": 784,
+   "animations": [],
+   "skinned": false,
+   "bytes": 267024,
+   "suggestedScale": 1.3,
+   "targetSizeMetres": {
+    "value": 3,
+    "axis": "height (Y)"
+   },
+   "use": "Kelp fronds (origin at centre)"
+  },
+  {
+   "path": "assets/models/ocean/reef/sea_rock_cluster.glb",
+   "name": "Rock",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/RtLRqYjfMs",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Rock\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/RtLRqYjfMs",
+   "bounds": {
+    "size": [
+     0.619,
+     0.566,
+     0.698
+    ],
+    "min": [
+     -0.262,
+     -0.018,
+     -0.327
+    ],
+    "max": [
+     0.357,
+     0.549,
+     0.37
+    ]
+   },
+   "tris": 632,
+   "animations": [],
+   "skinned": false,
+   "bytes": 30648,
+   "suggestedScale": 4.3,
+   "targetSizeMetres": {
+    "value": 3,
+    "axis": "largest dimension"
+   },
+   "use": "Grey rock cluster / sea stack"
+  },
+  {
+   "path": "assets/models/ocean/reef/sea_rocks_set.glb",
+   "name": "Rocks",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/gYhoEOKItJ",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Rocks\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/gYhoEOKItJ",
+   "bounds": {
+    "size": [
+     7.278,
+     2.153,
+     1.317
+    ],
+    "min": [
+     190.429,
+     -0.21,
+     -0.623
+    ],
+    "max": [
+     197.707,
+     1.943,
+     0.694
+    ]
+   },
+   "tris": 2230,
+   "animations": [],
+   "skinned": false,
+   "bytes": 518008,
+   "suggestedScale": 1.51,
+   "targetSizeMetres": {
+    "value": 11,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Row of 5 dark sea rocks (nodes Rock_1..5, offset x~190 — split & recentre)"
+  },
+  {
+   "path": "assets/models/ocean/reef/kenney_rocks-a.glb",
+   "name": "rocks-a",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     5.113,
+     2.898,
+     4.386
+    ],
+    "min": [
+     -2.696,
+     0,
+     -2.253
+    ],
+    "max": [
+     2.417,
+     2.898,
+     2.133
+    ]
+   },
+   "tris": 264,
+   "animations": [],
+   "skinned": false,
+   "bytes": 27644,
+   "suggestedScale": 0.782,
+   "targetSizeMetres": {
+    "value": 4,
+    "axis": "largest dimension"
+   },
+   "use": "Coastal rocks"
+  },
+  {
+   "path": "assets/models/ocean/reef/kenney_rocks-b.glb",
+   "name": "rocks-b",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     4.437,
+     3.654,
+     4.705
+    ],
+    "min": [
+     -2.389,
+     0,
+     -2.491
+    ],
+    "max": [
+     2.048,
+     3.654,
+     2.213
+    ]
+   },
+   "tris": 300,
+   "animations": [],
+   "skinned": false,
+   "bytes": 31316,
+   "suggestedScale": 0.85,
+   "targetSizeMetres": {
+    "value": 4,
+    "axis": "largest dimension"
+   },
+   "use": "Coastal rocks"
+  },
+  {
+   "path": "assets/models/ocean/reef/kenney_rocks-c.glb",
+   "name": "rocks-c",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     3.643,
+     2.3,
+     3.669
+    ],
+    "min": [
+     -1.624,
+     0,
+     -1.881
+    ],
+    "max": [
+     2.018,
+     2.3,
+     1.788
+    ]
+   },
+   "tris": 232,
+   "animations": [],
+   "skinned": false,
+   "bytes": 24572,
+   "suggestedScale": 0.818,
+   "targetSizeMetres": {
+    "value": 3,
+    "axis": "largest dimension"
+   },
+   "use": "Coastal rocks"
+  },
+  {
+   "path": "assets/models/ocean/reef/kenney_rocks-sand-a.glb",
+   "name": "rocks-sand-a",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     5.113,
+     3.212,
+     4.386
+    ],
+    "min": [
+     -2.696,
+     0,
+     -2.253
+    ],
+    "max": [
+     2.417,
+     3.212,
+     2.133
+    ]
+   },
+   "tris": 552,
+   "animations": [],
+   "skinned": false,
+   "bytes": 57052,
+   "suggestedScale": 0.782,
+   "targetSizeMetres": {
+    "value": 4,
+    "axis": "largest dimension"
+   },
+   "use": "Rocks with sand base (shoreline)"
+  },
+  {
+   "path": "assets/models/ocean/reef/kenney_rocks-sand-b.glb",
+   "name": "rocks-sand-b",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     4.379,
+     3.714,
+     4.71
+    ],
+    "min": [
+     -2.342,
+     0,
+     -2.467
+    ],
+    "max": [
+     2.037,
+     3.714,
+     2.243
+    ]
+   },
+   "tris": 516,
+   "animations": [],
+   "skinned": false,
+   "bytes": 53404,
+   "suggestedScale": 0.849,
+   "targetSizeMetres": {
+    "value": 4,
+    "axis": "largest dimension"
+   },
+   "use": "Rocks with sand base"
+  },
+  {
+   "path": "assets/models/ocean/reef/kenney_rocks-sand-c.glb",
+   "name": "rocks-sand-c",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     3.71,
+     2.614,
+     3.722
+    ],
+    "min": [
+     -1.637,
+     0,
+     -1.936
+    ],
+    "max": [
+     2.074,
+     2.614,
+     1.786
+    ]
+   },
+   "tris": 448,
+   "animations": [],
+   "skinned": false,
+   "bytes": 46624,
+   "suggestedScale": 0.806,
+   "targetSizeMetres": {
+    "value": 3,
+    "axis": "largest dimension"
+   },
+   "use": "Rocks with sand base"
+  },
+  {
+   "path": "assets/models/ocean/beach/umbrella_red.glb",
+   "name": "Red/White Beach Umbrella",
+   "author": "S. Paul Michael",
+   "source": "https://poly.pizza/m/2li3sdSkmCI",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Red/White Beach Umbrella\" by S. Paul Michael, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/2li3sdSkmCI",
+   "bounds": {
+    "size": [
+     0.567,
+     0.673,
+     0.507
+    ],
+    "min": [
+     -0.289,
+     -0.268,
+     -0.241
+    ],
+    "max": [
+     0.279,
+     0.405,
+     0.266
+    ]
+   },
+   "tris": 214,
+   "animations": [],
+   "skinned": false,
+   "bytes": 26100,
+   "suggestedScale": 3.71,
+   "targetSizeMetres": {
+    "value": 2.5,
+    "axis": "height (Y)"
+   },
+   "use": "Beach umbrella (origin at centre; lift by half height)"
+  },
+  {
+   "path": "assets/models/ocean/beach/umbrella_blue.glb",
+   "name": "Blue/White Beach Umbrella",
+   "author": "S. Paul Michael",
+   "source": "https://poly.pizza/m/1BLLDjRdxoa",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Blue/White Beach Umbrella\" by S. Paul Michael, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/1BLLDjRdxoa",
+   "bounds": {
+    "size": [
+     0.567,
+     0.673,
+     0.507
+    ],
+    "min": [
+     -0.289,
+     -0.268,
+     -0.241
+    ],
+    "max": [
+     0.279,
+     0.405,
+     0.266
+    ]
+   },
+   "tris": 214,
+   "animations": [],
+   "skinned": false,
+   "bytes": 26096,
+   "suggestedScale": 3.71,
+   "targetSizeMetres": {
+    "value": 2.5,
+    "axis": "height (Y)"
+   },
+   "use": "Beach umbrella"
+  },
+  {
+   "path": "assets/models/ocean/beach/umbrella_rainbow.glb",
+   "name": "Rainbow Beach Umbrella",
+   "author": "S. Paul Michael",
+   "source": "https://poly.pizza/m/cAna-B5z-45",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Rainbow Beach Umbrella\" by S. Paul Michael, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/cAna-B5z-45",
+   "bounds": {
+    "size": [
+     0.567,
+     0.673,
+     0.507
+    ],
+    "min": [
+     -0.289,
+     -0.268,
+     -0.241
+    ],
+    "max": [
+     0.279,
+     0.405,
+     0.266
+    ]
+   },
+   "tris": 214,
+   "animations": [],
+   "skinned": false,
+   "bytes": 37584,
+   "suggestedScale": 3.71,
+   "targetSizeMetres": {
+    "value": 2.5,
+    "axis": "height (Y)"
+   },
+   "use": "Beach umbrella (15 materials — merge if instancing)"
+  },
+  {
+   "path": "assets/models/ocean/beach/umbrella_lightblue.glb",
+   "name": "Dark/Light Blue Beach Umbrella",
+   "author": "S. Paul Michael",
+   "source": "https://poly.pizza/m/6x1EOUoapv3",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Dark/Light Blue Beach Umbrella\" by S. Paul Michael, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/6x1EOUoapv3",
+   "bounds": {
+    "size": [
+     0.567,
+     0.673,
+     0.507
+    ],
+    "min": [
+     -0.289,
+     -0.268,
+     -0.241
+    ],
+    "max": [
+     0.279,
+     0.405,
+     0.266
+    ]
+   },
+   "tris": 214,
+   "animations": [],
+   "skinned": false,
+   "bytes": 25152,
+   "suggestedScale": 3.71,
+   "targetSizeMetres": {
+    "value": 2.5,
+    "axis": "height (Y)"
+   },
+   "use": "Beach umbrella"
+  },
+  {
+   "path": "assets/models/ocean/beach/lounger_teal.glb",
+   "name": "Teal Chaise Lounge Chair",
+   "author": "S. Paul Michael",
+   "source": "https://poly.pizza/m/7DzApo8dST5",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Teal Chaise Lounge Chair\" by S. Paul Michael, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/7DzApo8dST5",
+   "bounds": {
+    "size": [
+     0.777,
+     0.288,
+     0.403
+    ],
+    "min": [
+     -0.351,
+     -0.098,
+     -0.186
+    ],
+    "max": [
+     0.426,
+     0.19,
+     0.217
+    ]
+   },
+   "tris": 1630,
+   "animations": [],
+   "skinned": false,
+   "bytes": 135708,
+   "suggestedScale": 2.58,
+   "targetSizeMetres": {
+    "value": 2,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Sun lounger"
+  },
+  {
+   "path": "assets/models/ocean/beach/lounger_orange.glb",
+   "name": "Orange Chaise Lounge Chair",
+   "author": "S. Paul Michael",
+   "source": "https://poly.pizza/m/8ir-Gw1ZObm",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Orange Chaise Lounge Chair\" by S. Paul Michael, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/8ir-Gw1ZObm",
+   "bounds": {
+    "size": [
+     0.188,
+     0.069,
+     0.097
+    ],
+    "min": [
+     -0.085,
+     -0.024,
+     -0.045
+    ],
+    "max": [
+     0.103,
+     0.046,
+     0.052
+    ]
+   },
+   "tris": 1630,
+   "animations": [],
+   "skinned": false,
+   "bytes": 120280,
+   "suggestedScale": 10.7,
+   "targetSizeMetres": {
+    "value": 2,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Sun lounger"
+  },
+  {
+   "path": "assets/models/ocean/beach/beach_chair.glb",
+   "name": "Beach chair",
+   "author": "Poly by Google",
+   "source": "https://poly.pizza/m/9TN4PyhWvz1",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Beach chair\" by Poly by Google, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/9TN4PyhWvz1",
+   "bounds": {
+    "size": [
+     130,
+     157.39,
+     215.494
+    ],
+    "min": [
+     -56.239,
+     -78.676,
+     -113.73
+    ],
+    "max": [
+     73.761,
+     78.714,
+     101.765
+    ]
+   },
+   "tris": 264,
+   "animations": [],
+   "skinned": false,
+   "bytes": 15320,
+   "suggestedScale": 0.00464,
+   "targetSizeMetres": {
+    "value": 1,
+    "axis": "largest dimension"
+   },
+   "use": "White folding deck chair"
+  },
+  {
+   "path": "assets/models/ocean/beach/beach_ball.glb",
+   "name": "beach ball",
+   "author": "the_ normalgamer",
+   "source": "https://poly.pizza/m/4IwPTeOmq6c",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"beach ball\" by the_ normalgamer, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/4IwPTeOmq6c",
+   "bounds": {
+    "size": [
+     0.502,
+     0.505,
+     0.5
+    ],
+    "min": [
+     -0.251,
+     -0.252,
+     -0.25
+    ],
+    "max": [
+     0.251,
+     0.252,
+     0.25
+    ]
+   },
+   "tris": 192,
+   "animations": [],
+   "skinned": false,
+   "bytes": 19388,
+   "suggestedScale": 0.991,
+   "targetSizeMetres": {
+    "value": 0.5,
+    "axis": "largest dimension"
+   },
+   "use": "Beach ball (already ~0.5 m)"
+  },
+  {
+   "path": "assets/models/ocean/beach/lifeguard_tower.glb",
+   "name": "Lifeguard Tower",
+   "author": "Daniel Doran",
+   "source": "https://poly.pizza/m/eTXK45QuLQT",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Lifeguard Tower\" by Daniel Doran, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/eTXK45QuLQT",
+   "bounds": {
+    "size": [
+     2.511,
+     2.548,
+     3.059
+    ],
+    "min": [
+     -1.261,
+     -1.029,
+     -1.52
+    ],
+    "max": [
+     1.25,
+     1.519,
+     1.54
+    ]
+   },
+   "tris": 4562,
+   "animations": [],
+   "skinned": false,
+   "bytes": 288584,
+   "suggestedScale": 1.57,
+   "targetSizeMetres": {
+    "value": 4,
+    "axis": "height (Y)"
+   },
+   "use": "Lifeguard tower (origin ~1 unit above base)"
+  },
+  {
+   "path": "assets/models/ocean/beach/dock_long.glb",
+   "name": "Dock Long",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/bN9Oz3niNm",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Dock Long\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/bN9Oz3niNm",
+   "bounds": {
+    "size": [
+     9.213,
+     7.803,
+     21.688
+    ],
+    "min": [
+     -4.628,
+     -0.214,
+     -10.751
+    ],
+    "max": [
+     4.585,
+     7.589,
+     10.937
+    ]
+   },
+   "tris": 1688,
+   "animations": [],
+   "skinned": false,
+   "bytes": 93012,
+   "suggestedScale": 0.461,
+   "targetSizeMetres": {
+    "value": 10,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Long wooden jetty with rope posts"
+  },
+  {
+   "path": "assets/models/ocean/beach/dock_wide.glb",
+   "name": "Dock Wide",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/XndOrGa7rN",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Dock Wide\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/XndOrGa7rN",
+   "bounds": {
+    "size": [
+     14.626,
+     7.68,
+     21.688
+    ],
+    "min": [
+     -7.313,
+     -0.228,
+     -10.844
+    ],
+    "max": [
+     7.313,
+     7.452,
+     10.844
+    ]
+   },
+   "tris": 1688,
+   "animations": [],
+   "skinned": false,
+   "bytes": 93012,
+   "suggestedScale": 0.461,
+   "targetSizeMetres": {
+    "value": 10,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Wide wooden jetty (same scale as dock_long)"
+  },
+  {
+   "path": "assets/models/ocean/beach/dock_stairs.glb",
+   "name": "Dock Stairs",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/IaUtCxMAxg",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Dock Stairs\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/IaUtCxMAxg",
+   "bounds": {
+    "size": [
+     8.696,
+     7.625,
+     9.474
+    ],
+    "min": [
+     -4.201,
+     -0.449,
+     -4.658
+    ],
+    "max": [
+     4.495,
+     7.177,
+     4.816
+    ]
+   },
+   "tris": 628,
+   "animations": [],
+   "skinned": false,
+   "bytes": 35792,
+   "suggestedScale": 0.461,
+   "targetSizeMetres": {
+    "value": 4.37,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Jetty stairs down to water (use dock_long scale 0.461)"
+  },
+  {
+   "path": "assets/models/ocean/beach/dock.glb",
+   "name": "Dock",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/XViKoBh2UN",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Dock\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/XViKoBh2UN",
+   "bounds": {
+    "size": [
+     0.524,
+     0.466,
+     1.219
+    ],
+    "min": [
+     -0.261,
+     -0.354,
+     -0.609
+    ],
+    "max": [
+     0.263,
+     0.112,
+     0.609
+    ]
+   },
+   "tris": 388,
+   "animations": [],
+   "skinned": false,
+   "bytes": 18520,
+   "suggestedScale": 3.28,
+   "targetSizeMetres": {
+    "value": 4,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Small square dock platform"
+  },
+  {
+   "path": "assets/models/ocean/beach/shack.glb",
+   "name": "Shack",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/dlMcSexDWI",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Shack\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/dlMcSexDWI",
+   "bounds": {
+    "size": [
+     0.911,
+     0.768,
+     1.175
+    ],
+    "min": [
+     -0.435,
+     -0.002,
+     -0.587
+    ],
+    "max": [
+     0.476,
+     0.766,
+     0.587
+    ]
+   },
+   "tris": 804,
+   "animations": [],
+   "skinned": false,
+   "bytes": 44508,
+   "suggestedScale": 3.4,
+   "targetSizeMetres": {
+    "value": 4,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Wooden beach shack / hut"
+  },
+  {
+   "path": "assets/models/ocean/beach/kiosk_market_stand.glb",
+   "name": "Market Stand",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/DGIM5HGISb",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Market Stand\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/DGIM5HGISb",
+   "bounds": {
+    "size": [
+     0.951,
+     1.049,
+     1.19
+    ],
+    "min": [
+     -0.475,
+     -0.005,
+     -0.597
+    ],
+    "max": [
+     0.475,
+     1.044,
+     0.593
+    ]
+   },
+   "tris": 1548,
+   "animations": [],
+   "skinned": false,
+   "bytes": 84992,
+   "suggestedScale": 2.67,
+   "targetSizeMetres": {
+    "value": 2.8,
+    "axis": "height (Y)"
+   },
+   "use": "Striped-awning stand — beach kiosk / ice-cream stall"
+  },
+  {
+   "path": "assets/models/ocean/beach/beach_hut_striped.glb",
+   "name": "Carnival Booth",
+   "author": "sirkitree",
+   "source": "https://poly.pizza/m/4NizXJZsuO2",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Carnival Booth\" by sirkitree, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/4NizXJZsuO2",
+   "bounds": {
+    "size": [
+     0.53,
+     0.48,
+     0.28
+    ],
+    "min": [
+     -0.265,
+     -0.2,
+     -0.14
+    ],
+    "max": [
+     0.265,
+     0.28,
+     0.14
+    ]
+   },
+   "tris": 768,
+   "animations": [],
+   "skinned": false,
+   "bytes": 51448,
+   "suggestedScale": 5.42,
+   "targetSizeMetres": {
+    "value": 2.6,
+    "axis": "height (Y)"
+   },
+   "use": "Red/white striped beach hut / changing cabin"
+  },
+  {
+   "path": "assets/models/ocean/beach/sand_castle.glb",
+   "name": "Sand castle",
+   "author": "Poly by Google",
+   "source": "https://poly.pizza/m/8PJfF1Q0B7T",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Sand castle\" by Poly by Google, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/8PJfF1Q0B7T",
+   "bounds": {
+    "size": [
+     1.654,
+     1.589,
+     1.958
+    ],
+    "min": [
+     -0.84,
+     -1.237,
+     -0.978
+    ],
+    "max": [
+     0.814,
+     0.352,
+     0.98
+    ]
+   },
+   "tris": 612,
+   "animations": [],
+   "skinned": false,
+   "bytes": 39800,
+   "suggestedScale": 0.306,
+   "targetSizeMetres": {
+    "value": 0.6,
+    "axis": "largest dimension"
+   },
+   "use": "Sand castle decoration"
+  },
+  {
+   "path": "assets/models/ocean/beach/surfboard.glb",
+   "name": "Surfboard",
+   "author": "jeremy",
+   "source": "https://poly.pizza/m/3js4cQ-O-p2",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Surfboard\" by jeremy, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/3js4cQ-O-p2",
+   "bounds": {
+    "size": [
+     3.753,
+     43.04,
+     8.621
+    ],
+    "min": [
+     -3.293,
+     -18.279,
+     -4.31
+    ],
+    "max": [
+     0.46,
+     24.761,
+     4.31
+    ]
+   },
+   "tris": 424,
+   "animations": [],
+   "skinned": false,
+   "bytes": 21884,
+   "suggestedScale": 0.0488,
+   "targetSizeMetres": {
+    "value": 2.1,
+    "axis": "height (Y)"
+   },
+   "use": "Surfboard (modelled upright along Y)"
+  },
+  {
+   "path": "assets/models/ocean/beach/palm_tree_a.glb",
+   "name": "Palm Tree",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/A6cKJYFsIb",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Palm Tree\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/A6cKJYFsIb",
+   "bounds": {
+    "size": [
+     2.863,
+     2.689,
+     2.753
+    ],
+    "min": [
+     -1.2,
+     0.003,
+     -1.619
+    ],
+    "max": [
+     1.663,
+     2.692,
+     1.134
+    ]
+   },
+   "tris": 3134,
+   "animations": [],
+   "skinned": false,
+   "bytes": 118032,
+   "suggestedScale": 2.6,
+   "targetSizeMetres": {
+    "value": 7,
+    "axis": "height (Y)"
+   },
+   "use": "Palm tree (bent, coconuts)"
+  },
+  {
+   "path": "assets/models/ocean/beach/palm_tree_b.glb",
+   "name": "Palm Tree",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/DsrrAYmucG",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Palm Tree\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/DsrrAYmucG",
+   "bounds": {
+    "size": [
+     2.61,
+     3.587,
+     2.518
+    ],
+    "min": [
+     -0.942,
+     0.005,
+     -1.399
+    ],
+    "max": [
+     1.668,
+     3.593,
+     1.119
+    ]
+   },
+   "tris": 3208,
+   "animations": [],
+   "skinned": false,
+   "bytes": 115980,
+   "suggestedScale": 2.23,
+   "targetSizeMetres": {
+    "value": 8,
+    "axis": "height (Y)"
+   },
+   "use": "Palm tree (tall)"
+  },
+  {
+   "path": "assets/models/ocean/beach/palm_trees_set.glb",
+   "name": "Palm Trees",
+   "author": "Quaternius",
+   "source": "https://poly.pizza/m/VYslw9DEi6",
+   "licence": "CC0 1.0 (Public Domain)",
+   "attribution": "\"Palm Trees\" by Quaternius — CC0 / Public Domain (no attribution required), via Poly Pizza https://poly.pizza/m/VYslw9DEi6",
+   "bounds": {
+    "size": [
+     25.908,
+     5.28,
+     5.237
+    ],
+    "min": [
+     100.175,
+     -0.04,
+     -2.814
+    ],
+    "max": [
+     126.084,
+     5.24,
+     2.422
+    ]
+   },
+   "tris": 1920,
+   "animations": [],
+   "skinned": false,
+   "bytes": 491336,
+   "suggestedScale": 1.52,
+   "targetSizeMetres": {
+    "value": 8,
+    "axis": "height (Y)"
+   },
+   "use": "5 palm trees in a row (nodes PalmTree_1..5, offset x~100 — split & recentre)"
+  },
+  {
+   "path": "assets/models/ocean/beach/parasail_canopy.glb",
+   "name": "Parachute",
+   "author": "Poly by Google",
+   "source": "https://poly.pizza/m/3Z7vJ96JIEB",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Parachute\" by Poly by Google, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/3Z7vJ96JIEB",
+   "bounds": {
+    "size": [
+     9.114,
+     6.83,
+     5.218
+    ],
+    "min": [
+     -4.557,
+     0,
+     -2.609
+    ],
+    "max": [
+     4.557,
+     6.83,
+     2.609
+    ]
+   },
+   "tris": 1304,
+   "animations": [],
+   "skinned": false,
+   "bytes": 239244,
+   "suggestedScale": 0.987,
+   "targetSizeMetres": {
+    "value": 9,
+    "axis": "largest dimension"
+   },
+   "use": "Ram-air canopy with lines — use as parasail (textures downscaled to 512px)"
+  },
+  {
+   "path": "assets/models/ocean/beach/life_ring.glb",
+   "name": "Life preserver",
+   "author": "Poly by Google",
+   "source": "https://poly.pizza/m/7n1vrlFN0GH",
+   "licence": "CC-BY 3.0",
+   "attribution": "\"Life preserver\" by Poly by Google, licensed under CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/), via Poly Pizza https://poly.pizza/m/7n1vrlFN0GH",
+   "bounds": {
+    "size": [
+     285.191,
+     52.106,
+     285.191
+    ],
+    "min": [
+     -142.595,
+     -26.053,
+     -142.595
+    ],
+    "max": [
+     142.595,
+     26.053,
+     142.595
+    ]
+   },
+   "tris": 3744,
+   "animations": [],
+   "skinned": false,
+   "bytes": 70460,
+   "suggestedScale": 0.00263,
+   "targetSizeMetres": {
+    "value": 0.75,
+    "axis": "largest dimension"
+   },
+   "use": "Life ring for piers/lifeguard tower"
+  },
+  {
+   "path": "assets/models/ocean/beach/kenney_palm-straight.glb",
+   "name": "palm-straight",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     2.489,
+     4.213,
+     2.489
+    ],
+    "min": [
+     -1.244,
+     0,
+     -1.244
+    ],
+    "max": [
+     1.244,
+     4.213,
+     1.244
+    ]
+   },
+   "tris": 338,
+   "animations": [],
+   "skinned": false,
+   "bytes": 36524,
+   "suggestedScale": 1.78,
+   "targetSizeMetres": {
+    "value": 7.5,
+    "axis": "height (Y)"
+   },
+   "use": "Palm tree (Kenney, matches city style)"
+  },
+  {
+   "path": "assets/models/ocean/beach/kenney_palm-bend.glb",
+   "name": "palm-bend",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     2.88,
+     4.251,
+     3.216
+    ],
+    "min": [
+     -2.174,
+     0,
+     -1.608
+    ],
+    "max": [
+     0.707,
+     4.251,
+     1.608
+    ]
+   },
+   "tris": 338,
+   "animations": [],
+   "skinned": false,
+   "bytes": 36528,
+   "suggestedScale": 1.76,
+   "targetSizeMetres": {
+    "value": 7.5,
+    "axis": "height (Y)"
+   },
+   "use": "Bent palm tree"
+  },
+  {
+   "path": "assets/models/ocean/beach/kenney_palm-detailed-straight.glb",
+   "name": "palm-detailed-straight",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     3.216,
+     4.213,
+     3.216
+    ],
+    "min": [
+     -1.608,
+     0,
+     -1.608
+    ],
+    "max": [
+     1.608,
+     4.213,
+     1.608
+    ]
+   },
+   "tris": 482,
+   "animations": [],
+   "skinned": false,
+   "bytes": 51916,
+   "suggestedScale": 1.78,
+   "targetSizeMetres": {
+    "value": 7.5,
+    "axis": "height (Y)"
+   },
+   "use": "Palm tree, detailed"
+  },
+  {
+   "path": "assets/models/ocean/beach/kenney_palm-detailed-bend.glb",
+   "name": "palm-detailed-bend",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     2.88,
+     4.251,
+     3.216
+    ],
+    "min": [
+     -2.174,
+     0,
+     -1.608
+    ],
+    "max": [
+     0.707,
+     4.251,
+     1.608
+    ]
+   },
+   "tris": 482,
+   "animations": [],
+   "skinned": false,
+   "bytes": 52012,
+   "suggestedScale": 1.76,
+   "targetSizeMetres": {
+    "value": 7.5,
+    "axis": "height (Y)"
+   },
+   "use": "Bent palm, detailed"
+  },
+  {
+   "path": "assets/models/ocean/beach/kenney_structure-platform-dock.glb",
+   "name": "structure-platform-dock",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     2.5,
+     1.312,
+     2.513
+    ],
+    "min": [
+     -1.25,
+     0,
+     -1.256
+    ],
+    "max": [
+     1.25,
+     1.312,
+     1.256
+    ]
+   },
+   "tris": 324,
+   "animations": [],
+   "skinned": false,
+   "bytes": 33336,
+   "suggestedScale": 1.19,
+   "targetSizeMetres": {
+    "value": 3,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Modular pier section with posts into water"
+  },
+  {
+   "path": "assets/models/ocean/beach/kenney_structure-platform-dock-small.glb",
+   "name": "structure-platform-dock-small",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     1.9,
+     1.312,
+     2.512
+    ],
+    "min": [
+     -0.95,
+     0,
+     -1.256
+    ],
+    "max": [
+     0.95,
+     1.312,
+     1.256
+    ]
+   },
+   "tris": 312,
+   "animations": [],
+   "skinned": false,
+   "bytes": 32156,
+   "suggestedScale": 1.19,
+   "targetSizeMetres": {
+    "value": 3,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Narrow pier section (use same scale 1.2 as dock piece)"
+  },
+  {
+   "path": "assets/models/ocean/beach/kenney_structure-platform.glb",
+   "name": "structure-platform",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     2.5,
+     0.928,
+     2.513
+    ],
+    "min": [
+     -1.25,
+     0,
+     -1.256
+    ],
+    "max": [
+     1.25,
+     0.928,
+     1.256
+    ]
+   },
+   "tris": 220,
+   "animations": [],
+   "skinned": false,
+   "bytes": 24248,
+   "suggestedScale": 1.19,
+   "targetSizeMetres": {
+    "value": 3,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Pier deck section (no stilts)"
+  },
+  {
+   "path": "assets/models/ocean/beach/kenney_platform-planks.glb",
+   "name": "platform-planks",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     1.894,
+     0.428,
+     2.702
+    ],
+    "min": [
+     -0.947,
+     0,
+     -1.351
+    ],
+    "max": [
+     0.947,
+     0.428,
+     1.351
+    ]
+   },
+   "tris": 48,
+   "animations": [],
+   "skinned": false,
+   "bytes": 6524,
+   "suggestedScale": 1.2,
+   "targetSizeMetres": {
+    "value": 3.24,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Loose plank walkway (scale 1.2)"
+  },
+  {
+   "path": "assets/models/ocean/beach/kenney_barrel.glb",
+   "name": "barrel",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     1.336,
+     1.229,
+     1.336
+    ],
+    "min": [
+     -0.668,
+     0,
+     -0.668
+    ],
+    "max": [
+     0.668,
+     1.229,
+     0.668
+    ]
+   },
+   "tris": 148,
+   "animations": [],
+   "skinned": false,
+   "bytes": 14092,
+   "suggestedScale": 0.732,
+   "targetSizeMetres": {
+    "value": 0.9,
+    "axis": "height (Y)"
+   },
+   "use": "Barrel prop for piers"
+  },
+  {
+   "path": "assets/models/ocean/beach/kenney_crate.glb",
+   "name": "crate",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     1.078,
+     0.77,
+     1.309
+    ],
+    "min": [
+     -0.539,
+     0,
+     -0.655
+    ],
+    "max": [
+     0.539,
+     0.77,
+     0.655
+    ]
+   },
+   "tris": 76,
+   "animations": [],
+   "skinned": false,
+   "bytes": 9232,
+   "suggestedScale": 0.535,
+   "targetSizeMetres": {
+    "value": 0.7,
+    "axis": "largest dimension"
+   },
+   "use": "Crate prop"
+  },
+  {
+   "path": "assets/models/ocean/beach/kenney_patch-sand.glb",
+   "name": "patch-sand",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     7.736,
+     0.25,
+     6.036
+    ],
+    "min": [
+     -3.868,
+     0,
+     -3.018
+    ],
+    "max": [
+     3.868,
+     0.25,
+     3.018
+    ]
+   },
+   "tris": 108,
+   "animations": [],
+   "skinned": false,
+   "bytes": 10212,
+   "suggestedScale": 1.55,
+   "targetSizeMetres": {
+    "value": 12,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Small sandbar islet"
+  },
+  {
+   "path": "assets/models/ocean/beach/kenney_patch-sand-foliage.glb",
+   "name": "patch-sand-foliage",
+   "author": "Kenney",
+   "source": "https://kenney.nl/assets/pirate-kit",
+   "licence": "CC0 1.0",
+   "attribution": "Pirate Kit by Kenney (www.kenney.nl), CC0 1.0 — no attribution required.",
+   "bounds": {
+    "size": [
+     7.736,
+     0.564,
+     6.036
+    ],
+    "min": [
+     -3.868,
+     0,
+     -3.018
+    ],
+    "max": [
+     3.868,
+     0.564,
+     3.018
+    ]
+   },
+   "tris": 636,
+   "animations": [],
+   "skinned": false,
+   "bytes": 63008,
+   "suggestedScale": 1.55,
+   "targetSizeMetres": {
+    "value": 12,
+    "axis": "length (max of X/Z)"
+   },
+   "use": "Sandbar islet with grass"
+  }
+ ]
+}

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import gsap from 'gsap';
-import { BOUNDS } from '../data/layout.js';
+import { VIEW_BOUNDS } from '../data/layout.js';
 
 // Orthographic 3/4 "diorama" camera.
 // - Pitch follows zoom on a log curve: low and cinematic up close, high and map-like when wide.
@@ -85,8 +85,8 @@ export class IsoCamera {
 
   update(dt) {
     // soft safety bounds (the observer controller does the rubber-banding; this only stops runaways)
-    this.goal.x = THREE.MathUtils.clamp(this.goal.x, BOUNDS.minX - 20, BOUNDS.maxX + 20);
-    this.goal.z = THREE.MathUtils.clamp(this.goal.z, BOUNDS.minZ - 20, BOUNDS.maxZ + 20);
+    this.goal.x = THREE.MathUtils.clamp(this.goal.x, VIEW_BOUNDS.minX, VIEW_BOUNDS.maxX);
+    this.goal.z = THREE.MathUtils.clamp(this.goal.z, VIEW_BOUNDS.minZ, VIEW_BOUNDS.maxZ);
 
     // zoom: critically damped spring in log space (zooming feels equally gentle at every scale)
     const oldView = this.view, oldElev = this.elev;

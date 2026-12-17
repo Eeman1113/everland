@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BOUNDS } from '../data/layout.js';
+import { VIEW_BOUNDS, VIEW_REACH } from '../data/layout.js';
 
 // Observer controller: there is no avatar. WASD / arrows / mouse-drag glide the camera focus over the
 // city; speed scales with zoom so wide views move faster. `pos` is the point the camera looks at.
@@ -64,13 +64,15 @@ export class Player {
     canvas.style.cursor = 'grab';
   }
 
-  /** Allowed range for the look-at point: the visible ground footprint (a 45°-rotated rectangle)
-   *  stays inside the world, so wide views never look out over empty field. */
+  /** Allowed range for the look-at point: the visible ground footprint (a 45°-rotated rectangle) stays
+   *  over the island's sea (VIEW_BOUNDS, far inside the ocean mesh), and the reach box (every corner lot)
+   *  is always allowed so any project can be centred at any zoom. */
   limits() {
     const cam = this.camera, hw = (cam.view * cam.aspect) / 2, hf = cam.view / 2 / Math.sin(cam.elev);
     const ext = Math.max(EDGE, Math.SQRT1_2 * (hw + hf) * 0.9);
-    const lim = (lo, hi) => (hi - lo > 2 * ext ? [lo + ext, hi - ext] : [(lo + hi) / 2, (lo + hi) / 2]);
-    const [x0, x1] = lim(BOUNDS.minX, BOUNDS.maxX), [z0, z1] = lim(BOUNDS.minZ, BOUNDS.maxZ);
+    const lim = (lo, hi, rlo, rhi) => (hi - lo > 2 * ext ? [Math.min(rlo, lo + ext), Math.max(rhi, hi - ext)] : [rlo, rhi]);
+    const B = VIEW_BOUNDS, Q = VIEW_REACH;
+    const [x0, x1] = lim(B.minX, B.maxX, Q.minX, Q.maxX), [z0, z1] = lim(B.minZ, B.maxZ, Q.minZ, Q.maxZ);
     return _lim.set(x0, x1, z0, z1);
   }
 
