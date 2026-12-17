@@ -21,6 +21,7 @@ import { UI } from '../ui/UI.js';
 import { DISTRICTS, POND } from '../data/layout.js';
 import { CHARACTER_MODELS } from '../data/citizens.js';
 import { CoastLife, loadOcean } from '../world/CoastLife.js';
+import { brainAvailable } from '../mind/llm.js';
 import '../styles/ui.css';
 
 export class Game {
@@ -75,11 +76,24 @@ export class Game {
     this.transport = new TransportManager(this.world, this.scene);
     this.dayNight = new DayNight({ lighting: this.lighting, scene: this.scene, renderer: this.r.renderer, grade: this.r.grade });
     this.dayNight.hour = this.save.clock; this.dayNight.day = this.save.day; this.dayNight.timeScale = this.save.settings.timeScale || 1;
+    // The resident (local only): with the brain server running, one citizen is driven by a Mind, and the town's
+    // clock moves on by the real time since they were last saved — their life went on while the tab was closed.
+    let brain = null, gap = 0;
+    if (await brainAvailable()) {
+      const { Resident } = await import('../mind/Body.js');
+      brain = { Resident, ...(await Resident.probe()) };
+      const sb = brain.saved?.body;
+      if (sb && Number.isFinite(sb.gameTime)) {
+        gap = Resident.gapHours(brain.saved, this.dayNight.secondsPerHour, this.dayNight.timeScale);
+        const t = sb.gameTime + gap; this.dayNight.day = Math.floor(t / 24) + 1; this.dayNight.hour = t - Math.floor(t / 24) * 24;
+      }
+    }
     this.agents = new AgentManager({ world: this.world, nav: this.nav, astar: this.astar, views: this.views, transport: this.transport, ground: this.world.ground });
     this.agents.gameTime = (this.dayNight.day - 1) * 24 + this.dayNight.hour;
     this.coast.attach(); // boats, sea life, beachgoers (before spawning: some citizens start the day on the sand)
     this.agents.spawn(this.r.quality.agents, this.dayNight.hour, this.dayNight.day);
     this.agents.setCaps(this.r.quality.visible);
+    if (brain) { this.resident = new brain.Resident(this, brain.saved); this.resident.spawn(gap); }
     this.weather = new Weather();
     const sakuraSpots = [];
     for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2 + 0.3; sakuraSpots.push(new THREE.Vector3(Math.cos(a) * 15, 0, Math.sin(a) * 15)); }
@@ -94,6 +108,7 @@ export class Game {
     this.camera.goal.set(-10, 0, -20); this.camera.viewGoal = 64;
     this.r.renderer.setAnimationLoop(() => this.frame());
     setInterval(() => this.persist(), 10000);
+    addEventListener('pagehide', () => this.persist());
     bus.on('ui', () => {});
   }
 

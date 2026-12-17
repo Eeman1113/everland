@@ -20,6 +20,7 @@ export const ACTIVITY = {
   stroll: { anim: 'idle', visible: true, need: 'fun' },
   centre: { indoors: true },
   station: { anim: 'interact-left', visible: true },
+  think: { anim: 'idle', visible: true }, // the resident pausing a beat while their mind decides (src/mind/Body.js)
   platform: { anim: 'idle', visible: true },
   // the beach (BeachLife.js picks the spot & poses the body)
   sunbathe: { anim: 'idle', visible: true, need: 'fun' },
@@ -141,7 +142,7 @@ function prefToKind(p) {
 
 export const ACTIVITY_LABEL = {
   sleep: 'At home', home: 'At home', work: 'Working', break: 'On a break', commute: 'Commuting', eat: 'Eating out', cafe: 'At a café', shop: 'Shopping', yatai: 'Grabbing street food',
-  bench: 'Resting on a bench', square: 'Hanging out in the square', park: 'Strolling in the park', shrine: 'Visiting the shrine',
+  bench: 'Resting on a bench', think: 'Lost in thought', square: 'Hanging out in the square', park: 'Strolling in the park', shrine: 'Visiting the shrine',
   garden: 'Admiring the koi', stroll: 'Strolling around the neighbourhood', river: 'By the river', platform: 'Waiting for the train', tram: 'Waiting for the tram', riding: 'On the tram',
   away: 'Out of town (commuting)', sunbathe: 'Sunbathing on the beach', beachchair: 'Relaxing under a beach umbrella', swim: 'Swimming in the sea',
   beachball: 'Playing beach ball', sandcastle: 'Building a sand castle', beachwalk: 'Walking along the waterline', kiosk: 'Buying an ice cream at the beach kiosk', beach: 'Off to the beach', chat: 'Chatting', walking: 'Walking', boarding: 'Boarding',

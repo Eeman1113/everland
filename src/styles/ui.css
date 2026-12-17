@@ -143,6 +143,10 @@
 .bubble::after { content: ''; position: absolute; left: 50%; bottom: -5px; margin-left: -5px; border: 5px solid transparent; border-top-color: var(--paper-hi); border-bottom: 0; }
 .bubble.lifted::after { display: none; }
 .bubble.off { visibility: hidden; }
+.bubble.long { white-space: normal; width: max-content; max-width: 230px; text-align: center; }
+.resident-mark { position: absolute; left: 0; top: 0; font-size: 11px; line-height: 1; color: #ffcf4a; opacity: .92; pointer-events: none;
+  -webkit-text-stroke: .6px rgba(70, 45, 10, .75); text-shadow: 0 0 4px rgba(255, 200, 90, .75); will-change: transform; }
+.resident-mark.off { visibility: hidden; }
 @keyframes pop { from { opacity: 0; } to { opacity: 1; } }
 
 /* ---------- paper sheets ---------- */

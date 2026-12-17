@@ -2,3 +2,7 @@ node_modules/
 dist/
 .raw/
 .DS_Store
+# local-only: Groq keys and the living character's mind
+.env
+.env.*
+.everland-brain/

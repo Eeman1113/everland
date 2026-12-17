@@ -49,6 +49,27 @@ live along the coast, and every few hours a humpback whale surfaces offshore.
   and tram moving on it.
 - **Original lo-fi soundtrack** and ambience, synthesised in code.
 
+## The resident (local only)
+When everland runs on a local dev server with Groq API keys, one citizen is not rule-based. A *Mind* (an LLM)
+lives their life: on first boot it invents who they are, and from then on they plan each day, go to work,
+eat, ride the trams, wander into project buildings, chat with townspeople, earn and spend money, keep
+relationships and personal goals, and reflect each night. Nobody prompts them, and they believe it's an ordinary town. When you
+close the tab their life carries on: on the next visit the clock has moved on and they remember what they did.
+You only see their speech bubbles. A tiny ★ over their head lets you find them.
+
+```bash
+echo 'GROQ_API_KEYS=gsk_...,gsk_...' > .env    # gitignored; one or more keys
+npm run dev                                     # the resident appears; their mind is saved in .everland-brain/
+```
+- `server/brainPlugin.js`: a Vite dev/preview plugin that proxies Groq. It rotates the key × model pairs on their rate limits,
+  and the keys never reach the browser. It also stores the mind in `.everland-brain/` (gitignored) and writes a readable `life.log` there.
+- `src/mind/Mind.js` (+ `memory.js`, `prompts.js`): identity, memory stream, daily plan, decisions, conversations,
+  nightly reflection, catch-up after a gap. It stays within ~10 calls per game day and falls back to habit when quota runs out.
+- `src/mind/Body.js`: the adapter to the simulation (options, perception, travel, wages, conversations, persistence).
+- The static GitHub Pages build has no `/api/brain`, so there is no resident there and nothing changes.
+- `node scripts/mind-sim.mjs --dry` runs the mind against a mock town; `node scripts/brain-smoke.mjs` checks a running dev server.
+- To start a new life, stop the server and delete `.everland-brain/state.json` and `state.prev.json`.
+
 ## Controls
 WASD / arrows or drag — glide · Mouse wheel — zoom (toward the cursor) · Click — open a building or follow a citizen ·
 E — inspect what's under the centre · M — city map · I — journal · Esc — pause / close

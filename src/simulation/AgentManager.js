@@ -82,13 +82,16 @@ export class AgentManager {
       }
     };
     const totalW = OCCUPATIONS.reduce((s, o) => s + o.weight, 0);
+    // who each citizen is (name, job, temperament, look) comes from its own generator, so citizen #i is the same
+    // person at every boot whatever the hour or weather (the resident remembers people by id across sessions)
+    const ri = rng(1913);
     for (let i = 0; i < count; i++) {
-      let k = r() * totalW, occ = OCCUPATIONS[0]; for (const o of OCCUPATIONS) { k -= o.weight; if (k <= 0) { occ = o; break; } }
+      let k = ri() * totalW, occ = OCCUPATIONS[0]; for (const o of OCCUPATIONS) { k -= o.weight; if (k <= 0) { occ = o; break; } }
       const [wp, ws, swap] = workPoi(occ); if (swap) occ = swap;
       const a = new Agent(i, {
-        name: `${GIVEN[Math.floor(r() * GIVEN.length)]} ${FAMILY[Math.floor(r() * FAMILY.length)]}`,
-        occupation: occ, personality: PERSONALITIES[Math.floor(r() * PERSONALITIES.length)],
-        model: occ.model && r() < 0.6 ? occ.model : CHARACTER_MODELS[Math.floor(r() * CHARACTER_MODELS.length)],
+        name: `${GIVEN[Math.floor(ri() * GIVEN.length)]} ${FAMILY[Math.floor(ri() * FAMILY.length)]}`,
+        occupation: occ, personality: PERSONALITIES[Math.floor(ri() * PERSONALITIES.length)],
+        model: occ.model && ri() < 0.6 ? occ.model : CHARACTER_MODELS[Math.floor(ri() * CHARACTER_MODELS.length)],
         home: homeFor(occ.work === 'commute' ? { pos: this.world.stationGate } : wp), workPoi: wp, workSpot: ws ? ws.clone() : null,
         sleepAt: 22.5 + r() * 1.5, wakeAt: 5.5 + r() * 1.5 + (occ.id === 'retiree' ? 1 : 0), homeBy: 20.5 + r() * 2,
         lunchAt: 11.8 + r() * 1.1, size: (occ.id === 'student' ? 0.86 : 0.95) + r() * 0.1, umbrellaColor: Math.floor(r() * 8),
@@ -98,6 +101,15 @@ export class AgentManager {
       this.agents.push(a);
       this.placeInitial(a, hour);
     }
+  }
+
+  /** The resident (src/mind/Body.js): one extra citizen whose goals come from a Mind instead of Schedule.decide. */
+  addResident(data, resident) {
+    const a = new Agent(this.agents.reduce((m, b) => Math.max(m, b.id), -1) + 1, data);
+    a.resident = true; a.day = this.day; this.resident = resident;
+    this.agents.push(a);
+    this.placeInitial(a, this.hour);
+    return a;
   }
 
   /** Where a shopkeeper stands: just outside the door, on the street side, facing passers-by. */
@@ -111,6 +123,15 @@ export class AgentManager {
   }
 
   choose(a, hour) {
+    if (a.resident) {
+      const rg = this.resident?.goal(a, hour); if (rg) return rg;
+      // habit, briefly: the resident's own mind gets the next say within the game hour
+      const hg = this.chooseHabit(a, hour); hg.duration = Math.min(hg.duration ?? 0.5, 0.75); return hg;
+    }
+    return this.chooseHabit(a, hour);
+  }
+
+  chooseHabit(a, hour) {
     const g = decide(a, hour, this.world, this.rnd, { rain: this.rain, dow: this.day % 7, weather: this.weatherName, now: this.gameTime });
     if (g.kind === 'beach') { // BeachLife reserves a towel / chair / swim / court… (a full beach → a stroll in the park)
       const b = this.beachLife?.goal(a, g, this);
@@ -238,6 +259,7 @@ export class AgentManager {
     }
     a.sitting = !!g.seat;
     a.state = this.isIndoors(a, g) ? 'indoors' : 'activity';
+    if (a.resident) this.resident?.onBegin(a, g);
     if (a.state === 'indoors') { a.slot = null; return; }
     a.yaw = this.restYaw(a, g);
   }
@@ -331,7 +353,7 @@ export class AgentManager {
     }
     if (then === 'hanaBoard') {
       const leg = a.legs[0], t = this.skyAt(leg.A, leg.dir);
-      if (t) { a.state = 'riding'; a.sky = t; a.slot = null; a.alightT = undefined; return; }
+      if (t) { a.state = 'riding'; a.sky = t; a.slot = null; a.alightT = undefined; if (a.resident) this.resident?.event({ type: 'boarded', line: 'Hana Line', from: leg.A.st.name, to: leg.B.st.name, text: `boarded the Hana Line at ${leg.A.st.name}` }); return; }
       return this.onArrive(a, 'hanaEnter'); // missed it: back to a waiting spot
     }
     if (then === 'hanaExit') {
@@ -341,7 +363,11 @@ export class AgentManager {
     if (then === 'tramwait') { const leg = a.legs.shift(); a.state = 'waiting'; a.activity = 'tram'; a.waitFor = leg; a.boardT = undefined; a.yaw = this.trackYaw(a, leg.from); return; }
     if (then === 'board') {
       const tram = this.transport?.tramAt(a.waitFor.from.id);
-      if (tram) { a.state = 'riding'; a.tram = tram; a.rideTo = a.waitFor.to; a.slot = null; a.alightT = undefined; return; }
+      if (tram) {
+        a.state = 'riding'; a.tram = tram; a.rideTo = a.waitFor.to; a.slot = null; a.alightT = undefined;
+        if (a.resident) this.resident?.event({ type: 'boarded', line: `tram ${a.waitFor.from.line || 1}`, from: a.waitFor.from.name, to: a.waitFor.to.name, cost: 180, text: `took the tram from ${a.waitFor.from.name} to ${a.waitFor.to.name} (¥180)` });
+        return;
+      }
       // doors closed in our face: step back to the shelter and wait for the next one
       const w = this.claim(a, a.waitFor.from.pos.x, a.waitFor.from.pos.z, 'tram') || a.waitFor.from.pos;
       a.legs.unshift(a.waitFor); this.requestPath(a, w.x, w.z, 'tramwait'); return;
@@ -354,6 +380,7 @@ export class AgentManager {
     if (then === 'platform') { a.state = 'waiting'; a.activity = 'platform'; a.yaw = Math.PI + (this.rnd() - 0.5) * 0.6; a.boardT = undefined; return; }
     if (then === 'leg') { const leg = a.legs.shift(); if (leg) this.requestPath(a, leg.dest.x, leg.dest.z, 'arrive'); return; }
     if (a.goal?.kind === 'commute') return this.onArrive(a, 'platform');
+    if (a.resident) this.resident?.onArrived(a);
     this.beginActivity(a, a.goal);
   }
 
@@ -468,7 +495,7 @@ export class AgentManager {
         case 'activity': case 'indoors':
           a.satisfy(a.activity, dh);
           if (a.chatWith) a.satisfy('chat', dh);
-          if (this.gameTime >= a.until) this.nextActivity(a, hour);
+          if (this.gameTime >= a.until && !a.llmChat) this.nextActivity(a, hour);
           break;
         case 'waiting':
           if (a.activity === 'platform') {
@@ -518,6 +545,7 @@ export class AgentManager {
               const side = ((a.id % 5) - 2) * 0.7;
               a.pos.set(t.pos.x + (dx / l) * 1.6 - (dz / l) * side, 0, t.pos.z + (dz / l) * 1.6 + (dx / l) * side); a.prev.copy(a.pos);
               a.yaw = Math.atan2(dx, dz); a.tram = null; a.state = 'idle'; a.alightT = undefined;
+              if (a.resident) this.resident?.event({ type: 'alighted', at: a.rideTo.name, text: `got off the tram at ${a.rideTo.name}` });
               a.legs = [];
               const d = this.destFor(a, a.goal); this.requestPath(a, d.x, d.z, 'arrive');
             }
@@ -541,6 +569,7 @@ export class AgentManager {
       }
     }
     this.separate(dt);
+    if (this.resident) this.resident.tick(dt, dh);
     for (const a of this.agents) {
       a.vel = Math.hypot(a.pos.x - a.prev.x, a.pos.z - a.prev.z) / dt;
       // hemmed in (narrow kerb, someone standing in the way)? after a moment, squeeze past instead of jamming
@@ -566,6 +595,7 @@ export class AgentManager {
   }
 
   nextActivity(a, hour) {
+    if (a.resident) this.resident?.onEnd(a);
     if (a.activity === 'work' && a.occupation.shift && hour >= a.occupation.shift[1] - 0.05) a.doneWork = true;
     const g = this.choose(a, hour), cur = a.goal;
     const wasIn = a.state === 'indoors', willIn = this.isIndoors(a, g);
@@ -681,7 +711,7 @@ export class AgentManager {
 
   social(dt) {
     const t = this.gameTime;
-    const can = (a) => (a.state === 'activity' || a.state === 'waiting') && !a.chatWith && a.ghost <= 0 && SOCIAL.has(a.activity);
+    const can = (a) => (a.state === 'activity' || a.state === 'waiting') && !a.chatWith && !a.resident && a.ghost <= 0 && SOCIAL.has(a.activity);
     for (let i = 0; i < 6; i++) {
       const a = this.agents[Math.floor(this.rnd() * this.agents.length)];
       if (!can(a) || this.rnd() > a.needs.social + 0.2) continue;
@@ -704,7 +734,7 @@ export class AgentManager {
       }
     }
     for (const a of this.agents) {
-      if (!a.chatWith) continue;
+      if (!a.chatWith || a.llmChat) continue; // the resident's conversations are paced by Body.js
       if (t > a.chatUntil) { this.endChat(a); continue; }
       if (a.speaking) { // take turns: one speaks, the other listens and nods
         a.turnT -= dt;

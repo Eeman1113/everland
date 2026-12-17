@@ -726,7 +726,7 @@ export class UI {
     }
     for (const a of g.agents.agents) {
       if (!a.view || !a.chatText || this.open) continue;
-      const p = a.view.root.position.clone(); p.y += 2.3; p.project(cam);
+      const p = a.view.root.position.clone(); p.y += a.resident ? 2.55 : 2.3; p.project(cam);
       if (Math.abs(p.x) > 0.98 || Math.abs(p.y) > 0.98 || p.z > 1) continue;
       list.push([a, (p.x * 0.5 + 0.5) * vw, (-p.y * 0.5 + 0.5) * vh]);
     }
@@ -734,7 +734,8 @@ export class UI {
     for (const [a, x, y0] of list) {
       let b = this.bubbles.get(a.id);
       if (!b) { b = h('div', 'bubble'); layer.appendChild(b); this.bubbles.set(a.id, b); }
-      if (b.textContent !== a.chatText) { b.textContent = a.chatText; b._w = b.offsetWidth; b._h = b.offsetHeight; }
+      if (b._long !== !!a.mindBubble) { b._long = !!a.mindBubble; b.classList.toggle('long', b._long); b._w = 0; } // the resident's (and their partners') lines wrap
+      if (b.textContent !== a.chatText || !b._w) { b.textContent = a.chatText; b._w = b.offsetWidth; b._h = b.offsetHeight; }
       const bw = b._w || 80, bh = b._h || 22; let y = y0, ok = true;
       // boxes are centred on (x, y - bh/2) since the bubble hangs above its anchor
       const clash = (yy) => placed.find((q) => Math.abs(q.x - x) < (q.w + bw) / 2 + 4 && Math.abs(q.y - (yy - bh / 2)) < (q.h + bh) / 2 + 2);
@@ -747,6 +748,22 @@ export class UI {
       live.add(a.id);
     }
     for (const [id, b] of this.bubbles) if (!live.has(id)) { b.remove(); this.bubbles.delete(id); }
+    this.updateResidentMark(layer, cam, vw, vh);
+  }
+
+  /** A tiny pale star over the resident's head (local brain only) — easy to find if you know to look. */
+  updateResidentMark(layer, cam, vw, vh) {
+    const a = this.game.resident?.agent;
+    let m = this.residentMark;
+    if (!a) { if (m) { m.remove(); this.residentMark = null; } return; }
+    if (!m) { m = this.residentMark = h('div', 'resident-mark'); m.textContent = '★'; layer.appendChild(m); }
+    const v = a.view; let show = !!v && !this.open && !v.leaving;
+    if (show) {
+      const p = v.root.position.clone(); p.y += 2.05 * (a.size || 1); p.project(cam);
+      show = Math.abs(p.x) < 0.98 && Math.abs(p.y) < 0.98 && p.z <= 1;
+      if (show) m.style.transform = `translate(${((p.x * 0.5 + 0.5) * vw).toFixed(1)}px, ${((-p.y * 0.5 + 0.5) * vh).toFixed(1)}px) translate(-50%, -100%)`;
+    }
+    m.classList.toggle('off', !show);
   }
 }
 
