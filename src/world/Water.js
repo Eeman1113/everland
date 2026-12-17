@@ -122,7 +122,7 @@ function waterMaterial(flow, flowDir) {
 
 const SURFACE_Y = -0.55;
 
-export function buildWater(scene) {
+export function buildWater(scene, coastData = null) { // coastData: coastTextureData() from the boot worker
   loadWaterTextures(import.meta.env.BASE_URL + 'assets/textures/water/');
   const group = new THREE.Group(); group.name = 'water';
   // River strip following the meander
@@ -158,7 +158,7 @@ export function buildWater(scene) {
   pg.setAttribute('edge', new THREE.BufferAttribute(e, 2)); pg.setAttribute('depth', new THREE.BufferAttribute(dp, 1));
   const pond = new THREE.Mesh(pg, waterMaterial(0.15, new THREE.Vector2(0.6, 0.8))); pond.renderOrder = 2; pond.receiveShadow = true;
   group.add(pond);
-  group.add(buildOcean());
+  group.add(buildOcean(coastData));
   scene.add(group);
   return group;
 }
@@ -175,7 +175,7 @@ export function buildWater(scene) {
 const COAST_TEX = { nx: 512, nz: 600, minX: -576, minZ: -600, spanX: 1152, spanZ: 1350 };
 
 /** RGBA half-float: R = coastDistance (±60 m), G = bed height, B = rockiness, A = sand cover. */
-function coastTexture() {
+export function coastTextureData() {
   const { nx, nz, minX, minZ, spanX, spanZ } = COAST_TEX, data = new Uint16Array(nx * nz * 4), h = THREE.DataUtils.toHalfFloat;
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
     const x = minX + ((i + 0.5) / nx) * spanX, z = minZ + ((j + 0.5) / nz) * spanZ, cd = coastDistance(x, z), k = (j * nx + i) * 4;
@@ -184,7 +184,10 @@ function coastTexture() {
     data[k] = h(Math.max(-60, Math.min(60, cd))); data[k + 1] = h(Math.max(-14, Math.min(8, bed)));
     data[k + 2] = h(skip ? 0 : rockiness(x, z)); data[k + 3] = h(skip ? 0 : sandCover(x, z));
   }
-  const t = new THREE.DataTexture(data, nx, nz, THREE.RGBAFormat, THREE.HalfFloatType);
+  return data;
+}
+function coastTexture(data) {
+  const t = new THREE.DataTexture(data, COAST_TEX.nx, COAST_TEX.nz, THREE.RGBAFormat, THREE.HalfFloatType);
   t.magFilter = t.minFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true;
   return t;
 }
@@ -208,7 +211,7 @@ function loadOceanExtras(base) {
   }
 }
 
-export function buildOcean() {
+export function buildOcean(coastData = null) {
   loadOceanExtras(import.meta.env.BASE_URL + 'assets/textures/water/');
   const xs = gridLines(), zs = gridLines(560, 3.5, 900, -480), nx = xs.length, nzl = zs.length, idxOf = new Int32Array(nx * nzl).fill(-1), pos = [], idx = []; // z: fine grid reaches the reclaimed south coast
   const land = new Uint8Array(nx * nzl);
@@ -222,7 +225,7 @@ export function buildOcean() {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1300);
-  const coast = coastTexture();
+  const coast = coastTexture(coastData?.length === COAST_TEX.nx * COAST_TEX.nz * 4 ? coastData : coastTextureData());
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, fog: true, lights: true,
     uniforms: {

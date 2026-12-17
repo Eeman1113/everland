@@ -135,11 +135,28 @@ export function coastFrame(x, z, out = _f) {
   return widths(sl, out.bx, out.bz, out);
 }
 
+/** coastFrame(x, z).d alone (metres outside the LAND kerb) — same arithmetic, without the along-shore width terms. */
+export function coastKerbOffset(x, z) {
+  const qx = x - CX, qz = z - CZ;
+  const ox = qx > HX ? 1 : qx < -HX ? -1 : 0, oz = qz > HZ ? 1 : qz < -HZ ? -1 : 0;
+  let sd;
+  if (ox && oz) sd = Math.hypot(qx - ox * HX, qz - oz * HZ);
+  else {
+    let e;
+    if (oz < 0) e = 0; else if (ox > 0) e = 2; else if (oz > 0) e = 4; else if (ox < 0) e = 6;
+    else {
+      const dn = qz + HZ, de = HX - qx, ds = HZ - qz, dw = qx + HX, m = Math.min(dn, de, ds, dw);
+      e = m === dn ? 0 : m === de ? 2 : m === ds ? 4 : 6;
+    }
+    sd = e === 0 ? -HZ - qz : e === 2 ? qx - HX : e === 4 ? qz - HZ : -HX - qx;
+  }
+  return sd - KERB;
+}
 export function coastDistance(x, z) { const f = coastFrame(x, z); return f.w - f.d; }
 export function isSea(x, z) { return coastDistance(x, z) < 0; }
 export function rockiness(x, z) { return smooth(0.3, 0.7, coastFrame(x, z).head); }
 
-function sandCoverF(f) { return smooth(f.dune - 2, f.dune + 2, f.d) * (1 - smooth(0.3, 0.7, f.head)) * (1 - smooth(0.15, 0.6, f.hb)); }
+export function sandCoverF(f) { return smooth(f.dune - 2, f.dune + 2, f.d) * (1 - smooth(0.3, 0.7, f.head)) * (1 - smooth(0.15, 0.6, f.hb)); }
 /** 0..1 — paved harbour quay (south-east coast): 1 on the apron and its deep berths, 0 on natural coast. */
 export function harbourWeight(x, z) { return coastFrame(x, z).hb; }
 /** Legacy perimeter parameter t of the coast nearest to (x, z) (inverse of shorePoint). */
@@ -149,9 +166,9 @@ export function beachBand(x, z) { const f = coastFrame(x, z); return sandCoverF(
 export function waterDepth(x, z) { return Math.max(0, SEA_LEVEL - terrainHeight(x, z)); }
 
 /** Natural height of the coastal belt (0 inside the ring). */
-export function coastHeight(x, z) {
+export function coastHeight(x, z, frame) {
   if (Math.abs(x - CX) < HX && Math.abs(z - CZ) < HZ) return 0; // inside the ring: no coast term
-  const f = coastFrame(x, z);
+  const f = frame || coastFrame(x, z); // (callers may pass coastFrame(x, z) they already have)
   if (f.d <= 0) return 0;
   const cd = f.w - f.d, rock = smooth(0.3, 0.7, f.head);
   if (cd >= 0) {

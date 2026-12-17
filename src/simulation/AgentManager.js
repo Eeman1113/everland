@@ -653,7 +653,7 @@ export class AgentManager {
           if (lateNight && !a.view && !a.scripted && a.then === 'arrive' && ((a.hopChk = (a.hopChk || 0) + 1) % 20) === 0) {
             const e = a.path[a.path.length - 1]; if (Math.hypot(e[0] - a.pos.x, e[1] - a.pos.z) > 25) { this.lod.hop(a, e[0], e[1], 'arrive', true); break; }
           }
-          a.blocked = !a.scripted && this.crossingBlocks(a);
+          a.blocked = !a.scripted && (this.crossingBlocks(a) || !!this.transport?.traffic?.walkerHold(a, a.then)); // + walk signals / gaps (TrafficControl)
           if (a.blocked) break;
           // out of everyone's sight walkers make up time (the town's clock runs faster than legs do)
           // ... and keep pace when the clock is sped up (on-screen walkers always move at real walking speed)

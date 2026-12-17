@@ -246,9 +246,9 @@ export class RoadNetwork {
     // same edge, already heading the right way
     if (se === ee) {
       const fwd = end.t >= start.t ? 1 : -1;
-      if (dir === 0 || dir === fwd) return { cl: [[start.x, start.z], [end.x, end.z]], cost: Math.abs(end.t - start.t) };
+      if ((dir === 0 || dir === fwd) && (!end.dir || end.dir === fwd)) return { cl: [[start.x, start.z], [end.x, end.z]], cost: Math.abs(end.t - start.t) };
     }
-    const direct = se === ee ? { cl: [[start.x - se.dx * dir * 0.6, start.z - se.dz * dir * 0.6], [start.x, start.z], [end.x, end.z]], cost: Math.abs(end.t - start.t) + UT } : null;
+    const direct = se === ee && (!end.dir || end.dir === (end.t >= start.t ? 1 : -1)) ? { cl: [[start.x - se.dx * dir * 0.6, start.z - se.dz * dir * 0.6], [start.x, start.z], [end.x, end.z]], cost: Math.abs(end.t - start.t) + UT } : null;
     const N = this.nodes.length;
     // state = (node reached, edge it came in on, direction travelled)
     const dist = new Map(), prev = new Map(), heap = new Heap();
@@ -262,7 +262,7 @@ export class RoadNetwork {
       if (!inE) return 0;
       const id = at === inE.b ? [inE.dx, inE.dz] : [-inE.dx, -inE.dz], od = at === outE.a ? [outE.dx, outE.dz] : [-outE.dx, -outE.dz];
       const dot = id[0] * od[0] + id[1] * od[1]; if (dot > 0.95) return 0;
-      if (inE === outE) return at.edges.length <= 1 ? 18 : 80; // U-turn: fine at a dead end, a last resort at a junction
+      if (inE === outE) return at.edges.length <= 1 ? 18 : 400; // U-turn: fine at a dead end, never mid-junction unless nothing else works
       const left = od[0] * id[1] - od[1] * id[0] > 0; // od · leftNormal(id)
       return left ? 3 : 9;
     };
@@ -272,7 +272,7 @@ export class RoadNetwork {
       const k = key(n, inE); if (c > (dist.get(k) ?? 1e18)) continue;
       if (c >= bestCost) break;
       // finish onto the destination edge
-      if (n === ee.a || n === ee.b) {
+      if ((n === ee.a && end.dir !== -1) || (n === ee.b && end.dir !== 1)) { // end.dir (optional): arrive travelling a→b (+1) / b→a (-1)
         const tc = turnCost(inE, n, ee), rest = n === ee.a ? end.t : ee.len - end.t;
         if (c + tc + rest < bestCost) { bestCost = c + tc + rest; bestKey = k; bestEndFrom = n; }
       }

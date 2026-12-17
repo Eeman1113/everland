@@ -61,15 +61,16 @@ export class CharacterViews {
     const img = cx.getImageData(0, 0, W, H), d = img.data;
     const p = new THREE.Color(u.color), q = new THREE.Color(u.secondary || u.color).multiplyScalar(u.secondary ? 1 : 0.55);
     const toS = (c) => Math.round(Math.min(1, Math.max(0, c)) * 255);
+    // colormap is sRGB; tint in sRGB space too (getStyle colours are linear in three → convert back) — once, not per pixel
+    const ps = p.clone().convertLinearToSRGB(), qs = q.clone().convertLinearToSRGB();
     // the palette: skin tones live in the left half of the third band (rows 256–384, columns 0–256 of 512)
     const skinY0 = H * 0.5, skinY1 = H * 0.75;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = (y * W + x) * 4, r = d[i] / 255, gg = d[i + 1] / 255, b = d[i + 2] / 255;
       if (y >= skinY0 && y < skinY1 && x < W * 0.5) continue;
       const L = 0.3 * r + 0.59 * gg + 0.11 * b; if (L < 0.02) continue;
-      const c = L < 0.36 ? q : p, shade = Math.min(1.12, Math.max(0.5, 0.78 + (L - 0.55) * 0.6));
-      // colormap is sRGB; tint in sRGB space too (getStyle colours are linear in three → convert back)
-      const cs = c.clone().convertLinearToSRGB();
+      const shade = Math.min(1.12, Math.max(0.5, 0.78 + (L - 0.55) * 0.6));
+      const cs = L < 0.36 ? qs : ps;
       d[i] = toS(cs.r * shade); d[i + 1] = toS(cs.g * shade); d[i + 2] = toS(cs.b * shade);
     }
     cx.putImageData(img, 0, 0);

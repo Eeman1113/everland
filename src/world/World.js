@@ -22,6 +22,7 @@ import REPOS from '../data/repos.json';
 // Tree & foliage generator from norio/tokyo-platform (MIT © 2026 norio) — see src/vendor/tokyo-platform/LICENSE
 import { woodland } from '../vendor/tokyo-platform/wildTrees.ts';
 import { patchMaterial } from '../renderer/shaderPatch.js';
+import { pmark } from '../core/prof.js';
 
 // Kenney models used in the city (key → path under public/assets/models/)
 const K = (dir, names) => names.map((n) => [`${dir.split('/').pop()}/${n}`, `models/${dir}/${n}.glb`]);
@@ -41,11 +42,15 @@ export const MODEL_LIST = [
 ];
 
 const TREE_SWAY = 0.012, BUSH_SWAY = 0.12;
+/** Next animation frame (so the loading screen repaints), or a short timeout when the tab is hidden (no rAF). */
+const yieldFrame = () => new Promise((r) => { const t = setTimeout(r, 40); requestAnimationFrame(() => { clearTimeout(t); r(); }); });
 
 export class World {
-  constructor(scene, assets) {
+  constructor(scene, assets, groundRaster = null) {
     this.scene = scene; this.assets = assets;
-    this.ground = new Ground();
+    this.ground = new Ground(groundRaster); // (raster pre-classified by the boot workers when available)
+    this.coastData = groundRaster?.coast || null; // ocean coast texture, baked by a boot worker
+    this.groundGeometry = groundRaster?.geometry || null; // (promise) terrain + paved-layer arrays from a boot worker
     this.inst = new Instancer(assets);
     this.batch = new StaticBatch();
     this.blockers = []; // {minX,maxX,minZ,maxZ}
@@ -56,53 +61,102 @@ export class World {
     this.clockFaces = [];
     this.projectBuildings = [];
     this.treePts = []; // [x, z, kind 0 broadleaf | 1 sakura | 2 pine] for the pixel map
-    this.woods = new THREE.Group(); this.wl = woodland(this.woods); this.wlSakura = woodland(this.woods, { blossom: true }); // generated 2000 m east, shifted back before batching
+    // wild trees are generated 2000 m east (clear of the generator's platform test) and shifted back when batched; the
+    // sink keeps only (geometry, material, local matrix) per part — no Mesh objects survive until the batch
+    this.woods = { parts: [], m: [], add(o) { o.updateMatrix(); this.parts.push(o.geometry, o.material); this.m.push(...o.matrix.elements); } };
+    this.wl = woodland(this.woods); this.wlSakura = woodland(this.woods, { blossom: true });
     const featured = new Set(FEATURED_PROJECTS.map((p) => p.repo.toLowerCase()));
     this.repoQueue = REPOS.filter((r) => !featured.has(r.name.toLowerCase()));
   }
 
-  async build(tex) {
+  async build(tex, onStep, gpu = null, focus = null) {
     const t0 = performance.now();
+    // between groups of steps: report progress and let the browser paint the loading bar
+    const step = (f, msg) => { onStep?.(f, msg); return yieldFrame(); };
     this.tex = tex;
-    this.ground.build(this.scene, tex);
-    this.water = buildWater(this.scene);
+    this.ground.build(this.scene, tex, await this.groundGeometry); this.groundGeometry = null;
+    pmark('ground.build');
+    this.water = buildWater(this.scene, this.coastData); this.coastData = null;
+    pmark('water');
+    await step(0.1, 'Paving streets and laying the railway…');
     this.roadMarkings();
+    pmark('roadMarkings');
     this.railway(tex);
+    pmark('railway');
     this.bridges();
+    pmark('bridges');
     this.square();
+    pmark('square');
     this.shotengai();
+    pmark('shotengai');
+    await step(0.25, 'Raising the project districts…');
     this.projectDistricts();
+    pmark('projectDistricts');
+    await step(0.45, 'Building homes, factories and the shrine…');
     this.marketBlocks();
+    pmark('marketBlocks');
     this.residentialNorth();
+    pmark('residentialNorth');
     this.residentialSouth();
+    pmark('residentialSouth');
     this.factories = buildFactories({ instancer: this.inst, batch: this.batch, scene: this.scene });
+    pmark('factories');
     for (const f of this.factories) {
       this.block(f.footprint.x - f.footprint.hx + 0.8, f.footprint.x + f.footprint.hx - 0.8, f.footprint.z - f.footprint.hz + 0.8, f.footprint.z + f.footprint.hz - 0.8);
       this.pois.factory.push({ id: f.project.id, pos: f.gate.clone(), spots: f.workSpots, factory: f });
     }
     this.industrialExtras();
+    pmark('industrialExtras');
     this.communityCentre();
+    pmark('communityCentre');
     this.park();
+    pmark('park');
     this.shrineHill();
+    pmark('shrineHill');
     this.tex = this.tex || null;
     this.sky = buildSkyLine(this);
+    pmark('skyline');
     for (const c of this.sky.crossings) { // Hana gates: one per approach, on the kerb left of inbound traffic
       crossingGates(this, c, { E: 5.4, hw: ROAD_W / 2 });
       this.crossings.push(Object.assign(c, { closed: 0, axis: 'none' }));
     }
     this.crossingArms = buildCrossingArms(this.scene, this.crossings);
+    pmark('crossings');
+    await step(0.6, 'Opening hospitals, schools and the harbour…');
     await buildInfrastructure(this); // public services, utilities, port & new housing (plots reserved before lamps / fillers / nav)
+    pmark('infrastructure');
+    await step(0.75, 'Planting trees, lamps and benches…');
     this.streetFurniture();
+    pmark('streetFurniture');
     this.fillVoids();
+    pmark('fillVoids');
     this.outskirts();
+    pmark('outskirts');
     this.farTrees = false;
-    this.woods.position.x = -2000;
-    this.woods.traverse((o) => { if (o.isMesh && !o.material.userData.lalaPatched) { patchMaterial(o.material); o.castShadow = true; } });
-    this.batch.addObject(this.woods);
-    const nb = this.batch.build(this.scene);
+    this.flushWoods();
+    pmark('woods.add');
+    await step(0.9, 'Merging the town into the scene…');
+    const nb = this.batch.build(this.scene, gpu, focus);
+    pmark('batch.build');
     const ni = this.inst.build(this.scene);
+    pmark('inst.build');
     for (const fp of this.inst.footprints) if (fp.box.max.y - fp.box.min.y > 0.6) this.block(fp.box.min.x + fp.pad, fp.box.max.x - fp.pad, fp.box.min.z + fp.pad, fp.box.max.z - fp.pad);
     console.info(`[world] built in ${(performance.now() - t0).toFixed(0)} ms — ${nb} batched meshes, ${ni.draws} instanced draws (${ni.count} instances)`);
+  }
+
+  /** Wild trees → static batch, in generation order, with the -2000 m shift (same maths as a parent Group at x = -2000). */
+  flushWoods() {
+    const P = this.woods.parts, M = this.woods.m, shift = new THREE.Matrix4().compose(new THREE.Vector3(-2000, 0, 0), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1));
+    const local = new THREE.Matrix4(), world = new THREE.Matrix4();
+    for (let i = 0, j = 0; i < P.length; i += 2, j += 16) {
+      const material = P[i + 1];
+      // (as before: only the first part of each material casts a shadow — the patch flag short-circuited the rest)
+      const first = !material.userData.lalaPatched;
+      if (first) patchMaterial(material);
+      world.multiplyMatrices(shift, local.fromArray(M, j));
+      this.batch.add(P[i], material, world, { shadow: first, receive: true });
+    }
+    this.woods.parts = []; this.woods.m = [];
   }
 
   block(minX, maxX, minZ, maxZ) { if (maxX > minX && maxZ > minZ) this.blockers.push({ minX, maxX, minZ, maxZ }); }
@@ -715,11 +769,9 @@ export class World {
       }
     }
     // traffic lights at main junctions
-    for (const [x, z, r2] of [[5.8, -24.5, Math.PI], [-5.8, -35.5, 0], [44.2, -24.5, Math.PI / 2], [55.8, 24.5, -Math.PI / 2], [-44.2, 24.5, Math.PI / 2], [5.8, 35.5, Math.PI]]) {
-      if (this.ground.classAt(x, z) === S.WALK) this.k('street/traffic-light', x, z, r2, 9, { pad: 0 });
-    }
-    // parked cars
-    for (const [x, z, rot, key] of [[-88.5, -10, 0, 'van'], [-88.5, 12, Math.PI, 'sedan'], [83.5, -40, 0, 'truck'], [76.5, 30, Math.PI, 'suv'], [-3.0, 80, 0, 'hatchback-sports'], [96, 84.5, Math.PI / 2, 'sedan']]) this.k(`vehicles/${key}`, x, z, rot, 1.8);
+    // (the old decorative Kenney traffic lights here are replaced by live signals: world/procedural/TrafficProps.js)
+    // parked cars (none within a junction: the Kōjō-dōri one moved up the kerb, the one on the Minami avenue tram street removed)
+    for (const [x, z, rot, key] of [[-88.5, -10, 0, 'van'], [-88.5, 12, Math.PI, 'sedan'], [83.5, -40, 0, 'truck'], [76.5, 8, Math.PI, 'suv'], [96, 84.5, Math.PI / 2, 'sedan']]) this.k(`vehicles/${key}`, x, z, rot, 1.8);
     // tram stop shelters
     for (const [line, tp, stops] of [[1, tramPath(), TRAM_STOPS], [3, tram3Path(), TRAM3_STOPS]]) for (const st of stops) {
       // slide the stop along the line until the shelter stands wholly on sidewalk (not across a side street)

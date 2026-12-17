@@ -4,9 +4,11 @@ import { IsoCamera } from '../renderer/Camera.js';
 import { Lighting } from '../renderer/Lighting.js';
 import { G } from '../renderer/shaderPatch.js';
 import { tileLargeMeshes } from '../renderer/tileMesh.js';
+import { GPUUploader } from '../renderer/gpuUpload.js';
 import { AssetManager } from './AssetManager.js';
 import { bus } from './EventBus.js';
 import { World, MODEL_LIST } from '../world/World.js';
+import { Ground } from '../world/Ground.js';
 import { NavGrid } from '../navigation/NavGrid.js';
 import { AStar } from '../navigation/AStar.js';
 import { CharacterViews } from '../simulation/CharacterViews.js';
@@ -23,6 +25,7 @@ import { DISTRICTS, POND } from '../data/layout.js';
 import { CHARACTER_MODELS } from '../data/citizens.js';
 import { CoastLife, loadOcean } from '../world/CoastLife.js';
 import '../styles/ui.css';
+import { pmark } from './prof.js';
 
 export class Game {
   constructor(canvas, uiRoot) {
@@ -36,6 +39,7 @@ export class Game {
   }
 
   async boot() {
+    const groundRaster = Ground.classifyAsync(); // ground raster, coast texture & ground meshes: boot workers, while the assets load
     const mark = (k) => { (this.bootTimes ||= {})[k] = Math.round(performance.now()); }; // boot phase timeline (ms since navigation)
     this.ui = new UI(this.uiRoot, this);
     this.ui.progress(0.02, 'Preparing the renderer…');
@@ -50,9 +54,11 @@ export class Game {
     this.r.setup(this.scene, this.camera.cam, this.save.settings.quality || auto);
     this.r.onResize = (w, h) => this.camera.resize(w, h);
     this.lighting.setShadowSize(this.r.quality.shadow);
+    pmark('renderer');
 
     this.assets = new AssetManager((p, url) => this.ui.progress(0.05 + p * 0.7, `Loading ${url.split('/').pop()}`));
     const A = this.assets;
+    const hdrLoads = Promise.all([A.loadHDR('day', 'hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr'), A.loadHDR('dusk', 'hdri/belfast_sunset_puresky_1k.hdr'), A.loadHDR('night', 'hdri/satara_night_no_lamps_1k.hdr')]); // (in parallel with the rest)
     const [grass, asphalt, paving, cobble, gravel, concrete, wood] = await Promise.all([
       A.loadPBR('grass', 'textures/ground/aerial_grass_rock'), A.loadPBR('asphalt', 'textures/ground/asphalt_02'),
       A.loadPBR('paving', 'textures/ground/rectangular_paving'), A.loadPBR('cobble', 'textures/ground/cobblestone_floor_04'),
@@ -61,39 +67,48 @@ export class Game {
       A.loadModels([...MODEL_LIST, ...CHARACTER_MODELS.map((k) => [`characters/${k}`, `models/characters/${k}.glb`])]),
       loadOcean(A),
     ]);
-    const hdr = await Promise.all([A.loadHDR('day', 'hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr'), A.loadHDR('dusk', 'hdri/belfast_sunset_puresky_1k.hdr'), A.loadHDR('night', 'hdri/satara_night_no_lamps_1k.hdr')]);
+    pmark('assets.main');
+    const hdr = await hdrLoads;
     this.lighting.setEnvironments({ day: hdr[0], dusk: hdr[1], night: hdr[2] });
-    mark('assets');
+    mark('assets'); pmark('assets');
 
     this.ui.progress(0.8, 'Laying roads, raising roofs…'); await frame();
-    this.world = new World(this.scene, this.assets);
-    await this.world.build({ grass, asphalt, paving, cobble, gravel, concrete, wood });
+    pmark('frame0');
+    this.world = new World(this.scene, this.assets, await groundRaster);
+    pmark('world.ctor');
+    // static geometry goes GPU-only (no JS copies kept): now for what the start screen sees, the rest after boot
+    const gpu = new GPUUploader(this.r.renderer), focus = { x: -10, z: -20, r: 220 }; // around the menu camera (see below)
+    await this.world.build({ grass, asphalt, paving, cobble, gravel, concrete, wood }, (f, msg) => this.ui.progress(0.8 + f * 0.08, msg), gpu, focus);
     mark('world');
-    this.coast = new CoastLife(this); this.coast.build(); // beaches, jetties & reefs (block walkers before the nav grid)
+    this.coast = new CoastLife(this); this.coast.build(); pmark('coast.build'); // beaches, jetties & reefs (block walkers before the nav grid)
     // the whole-island terrain / ground / ocean meshes → culling tiles (shared vertex buffers; nothing rendered yet)
-    this.tiled = tileLargeMeshes(this.scene);
+    this.tiled = tileLargeMeshes(this.scene); pmark('tileLarge');
+    this.scene.traverse((o) => { if (o.isMesh && o.geometry.userData.dropOnUpload) gpu.upload(o.geometry); }); gpu.finish(); // ground layers (after tiling)
     mark('coast');
 
     this.ui.progress(0.88, 'Mapping footpaths…'); await frame();
-    this.nav = new NavGrid(this.world.ground, this.world.blockers, this.world.crosswalks);
-    this.astar = new AStar(this.nav);
+    pmark('frame1');
+    this.nav = new NavGrid(this.world.ground, this.world.blockers, this.world.crosswalks); pmark('navgrid');
+    this.astar = new AStar(this.nav); pmark('astar');
     this.world.infra?.verify(this.nav); // facility doors & work spots onto the walkable network
+    pmark('infra.verify');
     mark('nav');
 
     this.ui.progress(0.92, 'Waking the citizens…'); await frame();
-    this.views = new CharacterViews(this.scene, this.assets, CHARACTER_MODELS);
+    pmark('frame2');
+    this.views = new CharacterViews(this.scene, this.assets, CHARACTER_MODELS); pmark('views');
     this.player = new Player({ camera: this.camera, input: this.keys, canvas: this.canvas });
     this.player.onClick = (p) => this.pickAt(p);
     this.camera.onZoomShift = (g) => this.player.pos.set(g.x, 0, g.z);
-    this.transport = new TransportManager(this.world, this.scene);
+    this.transport = new TransportManager(this.world, this.scene); pmark('transport');
     this.dayNight = new DayNight({ lighting: this.lighting, scene: this.scene, renderer: this.r.renderer, grade: this.r.grade });
     this.dayNight.hour = this.save.clock; this.dayNight.day = this.save.day; this.dayNight.timeScale = this.save.settings.timeScale || 1;
     this.agents = new AgentManager({ world: this.world, nav: this.nav, astar: this.astar, views: this.views, transport: this.transport, ground: this.world.ground });
     this.agents.gameTime = (this.dayNight.day - 1) * 24 + this.dayNight.hour;
-    this.coast.attach(); // boats, sea life, beachgoers (before spawning: some citizens start the day on the sand)
+    pmark('agents.ctor'); this.coast.attach(); pmark('coast.attach'); // boats, sea life, beachgoers (before spawning: some citizens start the day on the sand)
     this.agents.spawn(this.r.quality.agents, this.dayNight.hour, this.dayNight.day);
     this.agents.setCaps(this.r.quality.visible);
-    mark('agents');
+    mark('agents'); pmark('agents.spawn');
     this.weather = new Weather();
     const sakuraSpots = [];
     for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2 + 0.3; sakuraSpots.push(new THREE.Vector3(Math.cos(a) * 15, 0, Math.sin(a) * 15)); }
@@ -101,10 +116,12 @@ export class Game {
     this.particles = new Particles(this.scene, { emitters: [...this.world.factories.flatMap((f) => f.emitters), ...this.world.chimneys.map((pos) => ({ pos, kind: 'smoke' }))], sakuraSpots, lamps: this.world.lamps, pond: POND });
     this.audio = new Audio(this.save.settings);
     this.particles.extraLights = [this.transport.train.headlight];
+    pmark('particles+audio');
     this.facilityAnims = this.collectFacilityAnims();
     this.applyQuality();
     this.prewarm();
 
+    pmark('prewarm');
     this.bindInput();
     mark('ready');
     this.ui.progress(1, 'Ready.');
@@ -264,6 +281,7 @@ export class Game {
     gu.uRain.value = w.rain;
     this.r.updateTilt(this.camera, !!this.save.settings.tiltShift); // depth-aware miniature focus, scaled by zoom
     this.ui.update(dt);
+    if (this.world.batch.pending) this.world.batch.drain(4); // far static chunks, a few ms per frame (nearest first)
     this.r.render();
   }
 

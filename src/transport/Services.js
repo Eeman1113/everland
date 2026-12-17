@@ -42,10 +42,11 @@ const FLEET = {
   port: [{ type: 'container', key: 'truck-flat', role: 'truckDriver', n: 2 }, { type: 'reefer', key: 'delivery-flat', role: 'deliveryDriver', n: 1 }],
   'port:fish': [{ type: 'reefer', key: 'delivery-flat', role: 'deliveryDriver', n: 1 }],
   'port:ferry': [],
+  municipalWorks: [{ type: 'tow', key: 'truck-flat', role: 'towTruckDriver', n: 1 }], // clears wrecks / impounded cars (Enforcement.js)
 };
 const fleetOf = (p) => (p.kind === 'port' ? FLEET[`port:${p.variant || (/fish/.test(p.id) ? 'fish' : /ferry/.test(p.id) ? 'ferry' : 'cargo')}`] || FLEET.port : FLEET[p.kind]);
 // which vehicleBays (POI bay.kind) each vehicle type may use, best first; '' = untyped bay
-const BAY_KINDS = { ambulance: ['ambulance', 'car'], fireEngine: ['fireEngine', 'fire'], patrol: ['police', 'car'], refuse: ['garbageTruck', 'garbage', 'works'], reefer: ['reefer', 'delivery', 'truck', ''], container: ['truck', 'container', ''], freight: ['truck', 'delivery', ''], delivery: ['delivery', 'truck', ''] };
+const BAY_KINDS = { ambulance: ['ambulance', 'car'], fireEngine: ['fireEngine', 'fire'], patrol: ['police', 'car'], refuse: ['garbageTruck', 'garbage', 'works'], reefer: ['reefer', 'delivery', 'truck', ''], container: ['truck', 'container', ''], freight: ['truck', 'delivery', ''], delivery: ['delivery', 'truck', ''], tow: ['truck', 'works', 'delivery', ''] };
 function bayFor(dep, v) {
   const want = BAY_KINDS[v.type] || [''];
   for (const k of want) { const b = dep.bays.find((q) => q.busy === v && q.kind === k) || dep.bays.find((q) => !q.busy && q.kind === k); if (b) return b; }
@@ -176,7 +177,7 @@ export class ServiceVehicle {
     if (this.far) { this.acc += dt; if (this.acc < 0.2) return; dt = this.acc; this.acc = 0; }
     const r = this.route, remain = r.length - this.s;
     let lim = Math.min(stop, remain);
-    let vt = lim <= 0 ? 0 : Math.min(this.vmax * (r.reverse ? 0.22 : 1), r.speedAt(this.s), Math.sqrt(2 * 3.0 * lim));
+    let vt = lim <= 0 ? 0 : Math.min(this.vmax * (r.reverse ? 0.22 : 1), this.vcap ?? 1e9, r.speedAt(this.s), Math.sqrt(2 * 3.0 * lim));
     if (Math.abs(this.shift - this.shiftGoal) > 0.4) vt = Math.min(vt, 1.6);
     this.v = vt < this.v ? Math.max(vt, this.v - 7 * dt) : Math.min(vt, this.v + (this.emergency && this.lights ? 2.6 : 1.9) * dt);
     this.s = Math.min(r.length, this.s + Math.max(0, Math.min(this.v * dt, lim > 0 ? lim : 0)));

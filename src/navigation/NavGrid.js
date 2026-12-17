@@ -5,6 +5,8 @@ import { S } from '../world/Ground.js';
 export const NAV_CELL = 1;
 const COST = { [S.WALK]: 1, [S.PLAZA]: 1, [S.COBBLE]: 1, [S.PLATFORM]: 1, [S.BRIDGE]: 1, [S.GRAVEL]: 1.3, [S.PARK]: 1.6, [S.GRASS]: 2.2, [S.ROAD]: 7, [S.BALLAST]: 0, [S.WATER]: 0, [S.HANA]: 0 };
 
+const QUARTER = [-0.25, 0.25];
+
 export class NavGrid {
   constructor(ground, blockers, crosswalks = []) {
     this.w = Math.ceil((BOUNDS.maxX - BOUNDS.minX) / NAV_CELL);
@@ -14,8 +16,8 @@ export class NavGrid {
       const x = BOUNDS.minX + (i + 0.5) * NAV_CELL, z = BOUNDS.minZ + (j + 0.5) * NAV_CELL;
       // a cell is as good as its worst quarter (keeps paths off water/rail edges)
       let c = 1e9, blocked = false;
-      for (const [ox, oz] of [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]]) {
-        const k = COST[ground.classAt(x + ox, z + oz)] ?? 2;
+      for (let q = 0; q < 4; q++) { // quarters (-,-) (+,-) (-,+) (+,+) — no per-cell arrays (this loop runs 2 M times)
+        const k = COST[ground.classAt(x + QUARTER[q & 1], z + QUARTER[q >> 1])] ?? 2;
         if (k === 0) blocked = true; c = Math.min(c, k);
       }
       this.cost[j * this.w + i] = blocked ? 0 : c;
@@ -23,7 +25,7 @@ export class NavGrid {
     // level crossings & platform steps are carved as walkable by the ground classes; crosswalks are cheap road
     for (const [x, z] of crosswalks) this.paint(x - 3, x + 3, z - 3, z + 3, (c) => (c > 0 ? Math.min(c, 1.15) : c));
     for (const b of blockers) this.paint(b.minX - 0.35, b.maxX + 0.35, b.minZ - 0.35, b.maxZ + 0.35, () => 0);
-    this.blockedStatic = Float32Array.from(this.cost);
+    this.blockedStatic = new Float32Array(this.cost); // (copy constructor: Float32Array.from walks an iterator)
     this.labelComponents();
   }
 

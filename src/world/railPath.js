@@ -83,9 +83,16 @@ export class SplinePath {
       this.samples.push([p.x, p.z, t.x, t.z]);
     }
     this.ds = this.length / n;
-    // coarse spatial grid for fast distance queries
-    this.cell = 16; this.grid = new Map();
-    this.samples.forEach((s, i) => { const k = `${Math.floor(s[0] / this.cell)},${Math.floor(s[1] / this.cell)}`; if (!this.grid.has(k)) this.grid.set(k, []); this.grid.get(k).push(i); });
+    // coarse spatial grid for fast distance queries: integer cell keys → packed sample coordinates (this is called
+    // millions of times while the ground is classified, so no string keys / per-call allocations)
+    this.cell = 16; const cells = new Map();
+    this.samples.forEach((s, i) => { const k = cellKey(Math.floor(s[0] / this.cell), Math.floor(s[1] / this.cell)); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(i); });
+    this.grid = new Map();
+    for (const [k, list] of cells) { const xz = new Float64Array(list.length * 2); list.forEach((i, j) => { xz[j * 2] = this.samples[i][0]; xz[j * 2 + 1] = this.samples[i][1]; }); this.grid.set(k, xz); }
+    // cell range holding samples: a query whose 3×3 neighbourhood misses it finds nothing (same result, no lookups)
+    let i0 = Infinity, i1 = -Infinity, j0 = Infinity, j1 = -Infinity;
+    for (const s of this.samples) { const i = Math.floor(s[0] / this.cell), j = Math.floor(s[1] / this.cell); i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j); }
+    this.cellBox = [i0 - 1, i1 + 1, j0 - 1, j1 + 1];
   }
 
   at(s) {
@@ -99,10 +106,11 @@ export class SplinePath {
   }
 
   distanceTo(x, z) {
-    const cx = Math.floor(x / this.cell), cz = Math.floor(z / this.cell); let best = 1e9;
+    const cx = Math.floor(x / this.cell), cz = Math.floor(z / this.cell), G = this.grid, B = this.cellBox; let best = 1e9;
+    if (cx < B[0] || cx > B[1] || cz < B[2] || cz > B[3]) return Math.sqrt(best);
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
-      const list = this.grid.get(`${cx + a},${cz + b}`); if (!list) continue;
-      for (const i of list) { const s = this.samples[i]; const d = (s[0] - x) ** 2 + (s[1] - z) ** 2; if (d < best) best = d; }
+      const xz = G.get(cellKey(cx + a, cz + b)); if (xz === undefined) continue;
+      for (let j = 0; j < xz.length; j += 2) { const dx = xz[j] - x, dz = xz[j + 1] - z, d = dx * dx + dz * dz; if (d < best) best = d; }
     }
     return Math.sqrt(best);
   }
@@ -113,5 +121,6 @@ export class SplinePath {
     return bi * this.ds;
   }
 }
+const cellKey = (i, j) => (i + 32768) * 65536 + (j + 32768);
 let _tram3;
 export const tram3Path = () => (_tram3 ??= new SplinePath(TRAM3_POINTS, { closed: false }));

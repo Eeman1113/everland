@@ -45,7 +45,7 @@ export function tileMesh(mesh, size = 96, margin = 0) {
 export function tileLargeMeshes(root, { size = 96, minTris = 40000, minSpan = 250 } = {}) {
   const list = [];
   root.traverse((o) => {
-    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || !o.geometry?.index || o.userData.tileOf) return;
+    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || !o.geometry?.index || o.userData.tileOf || o.userData.staticBatch) return; // batch chunks are already tiled
     if (o.geometry.index.count / 3 < minTris) return;
     o.geometry.computeBoundingBox(); const b = o.geometry.boundingBox;
     if (Math.max(b.max.x - b.min.x, b.max.z - b.min.z) < minSpan) return;

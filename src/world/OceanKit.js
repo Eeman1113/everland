@@ -244,7 +244,7 @@ function foamTexture() {
   const blobs = Array.from({ length: 26 }, () => [S / 2 + (rnd() - 0.5) * S * 0.6, S / 2 + (rnd() - 0.5) * S * 0.6, 6 + rnd() * 16]);
   for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
     const r = Math.hypot(i - S / 2, j - S / 2) / (S / 2);
-    let v = 0; for (const [bx, by, br] of blobs) v = Math.max(v, 1 - Math.hypot(i - bx, j - by) / br);
+    let v = 0; for (let q = 0; q < blobs.length; q++) { const b = blobs[q]; v = Math.max(v, 1 - Math.hypot(i - b[0], j - b[1]) / b[2]); } // (indexed: no iterator per pixel × blob)
     const a = Math.max(0, Math.min(1, v * 1.6 - 0.15)) * Math.max(0, 1 - r * r) ;
     const k = (j * S + i) * 4; img.data[k] = img.data[k + 1] = img.data[k + 2] = 255; img.data[k + 3] = a * 255;
   }

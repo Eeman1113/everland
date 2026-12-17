@@ -6,7 +6,7 @@ import {
 import { patchMaterial } from '../renderer/shaderPatch.js';
 import { railPath, SplinePath } from './railPath.js';
 import { SKYLINE_POINTS, SKY_DEPOT, SKY_STATIONS } from '../data/layout.js';
-import { SEA_LEVEL, coastFrame, coastHeight, coastDistance, sandCover, riverHalfWidth, harbourWeight } from './Coast.js';
+import { SEA_LEVEL, coastFrame, coastHeight, coastDistance, sandCover, sandCoverF, coastKerbOffset, riverHalfWidth, harbourWeight } from './Coast.js';
 
 // Surface classes (also used by the nav grid)
 export const S = { GRASS: 0, ROAD: 1, WALK: 2, PLAZA: 3, GRAVEL: 4, WATER: 5, BALLAST: 6, PARK: 7, PLATFORM: 8, COBBLE: 9, BRIDGE: 10, HANA: 11, SAND: 12 };
@@ -141,6 +141,27 @@ function sandTerrain(mat) {
   };
 }
 
+/** Paved classes drawn as greedy-merged quads (the old `mats[k]` truthiness: PARK had no material). */
+const PAVED = { [S.ROAD]: 1, [S.WALK]: 1, [S.PLAZA]: 1, [S.COBBLE]: 1, [S.GRAVEL]: 1, [S.BALLAST]: 1, [S.PLATFORM]: 1 };
+const GEO_ATTRS = [['position', 3], ['normal', 3], ['uv', 2], ['color', 3], ['sandW', 2]];
+/** Transferable arrays of a terrain-style geometry (position, normal, uv, color, sandW + index). */
+function geoArrays(g) { const o = { index: g.index.array }; for (const [k] of GEO_ATTRS) o[k] = g.attributes[k].array; return o; }
+function fromArrays(o) {
+  const g = new THREE.BufferGeometry();
+  for (const [k, n] of GEO_ATTRS) g.setAttribute(k, new THREE.BufferAttribute(o[k], n));
+  g.setIndex(new THREE.BufferAttribute(o.index, 1));
+  return g;
+}
+/** All transferable buffers of buildTerrain() / buildPaved() / buildGeometry() output. */
+export function groundGeometryBuffers(G) {
+  const b = []; for (const a of [G.terrain, ...(G.skirts || [])]) if (a) for (const k in a) b.push(a[k].buffer);
+  for (const [, p, n, u] of G.layers || []) b.push(p.buffer, n.buffer, u.buffer);
+  return b;
+}
+
+/** Which of n classification workers owns raster row j (interleaved 8-row blocks: the coast rows are cheap, the town rows dear). */
+const rowOwner = (j, n) => (j >> 3) % n;
+
 function distSeg(px, pz, ax, az, bx, bz) {
   const dx = bx - ax, dz = bz - az; const l2 = dx * dx + dz * dz;
   const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2));
@@ -148,14 +169,45 @@ function distSeg(px, pz, ax, az, bx, bz) {
 }
 
 export class Ground {
-  constructor() {
+  constructor(pre = null) {
     this.w = Math.round((BOUNDS.maxX - BOUNDS.minX) / CELL);
     this.h = Math.round((BOUNDS.maxZ - BOUNDS.minZ) / CELL);
     this.cls = new Uint8Array(this.w * this.h);
     this.prom = new Uint8Array(this.w * this.h); // riverside promenade cells (drawn as a smooth ribbon)
     this.rail = railPath();
     this.hana = new SplinePath(SKYLINE_POINTS, { closed: true }); this.hanaDepot = new SplinePath(SKY_DEPOT, { closed: false });
-    this.classify();
+    if (pre?.cls?.length === this.cls.length && pre.prom?.length === this.prom.length) { this.cls = pre.cls; this.prom = pre.prom; } // classified by the workers
+    else if (pre?.part) this.classify(pre.part); // a worker's share of the rows
+    else if (!pre?.empty) this.classify(); // (empty: a worker that only builds the terrain mesh)
+  }
+
+  /** Starts classifying in Web Workers; resolves to { cls, prom, coast, geometry } for `new Ground(pre)` (+ the coast
+   *  texture data for buildWater, + a promise of buildGeometry() for build()), or null / { coast } when workers are
+   *  unavailable (everything then runs inline). */
+  static classifyAsync() {
+    const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)); // leave the main thread a core for the asset decode
+    const job = (msg, transfer = []) => new Promise((resolve) => {
+      let w;
+      try { w = new Worker(new URL('./ground.worker.js', import.meta.url), { type: 'module' }); } catch { resolve(null); return; }
+      const done = (v) => { resolve(v); w.terminate(); };
+      w.onmessage = (e) => done(e.data);
+      w.onerror = (e) => { e.preventDefault?.(); done(null); };
+      w.postMessage(msg, transfer);
+    });
+    const coast = job({ coast: true }); // the ocean's coast texture (Water.coastTextureData) rides along
+    const terrain = job({ terrain: true }); // terrain + skirt arrays need no raster: start now too
+    return Promise.all([...Array.from({ length: n }, (_, k) => job({ part: { k, n } })), coast]).then((parts) => {
+      const coastData = parts.pop()?.coast;
+      if (parts.some((p) => !p)) return coastData ? { coast: coastData } : null;
+      const out = parts[0], W = Math.round((BOUNDS.maxX - BOUNDS.minX) / CELL), H = out.cls.length / W;
+      for (let j = 0; j < H; j++) { const k = rowOwner(j, n); if (k) { const a = j * W, b = a + W; out.cls.set(parts[k].cls.subarray(a, b), a); out.prom.set(parts[k].prom.subarray(a, b), a); } }
+      out.coast = coastData;
+      // then the paved-layer arrays from the finished raster; with the terrain's, Ground.build awaits them
+      const cls = out.cls.slice(), prom = out.prom.slice();
+      const paved = job({ paved: { cls, prom } }, [cls.buffer, prom.buffer]);
+      out.geometry = Promise.all([terrain, paved]).then(([t, p]) => (t?.terrain && p?.layers ? { ...t.terrain, layers: p.layers } : null));
+      return out;
+    });
   }
 
   idx(x, z) {
@@ -186,59 +238,134 @@ export class Ground {
     return CURB_H;
   }
 
-  classify() {
-    const { w, h, cls } = this;
+  /**
+   * Surface class of every 0.5 m cell (2.1 M cells on the grown island — this was the slowest step of the boot).
+   * Same decisions in the same order as the straightforward per-cell version; the speed comes from cheap early tests:
+   * the coast frame's kerb offset without its width noise, one coast frame per beach cell, x-only terms cached per
+   * column and the bounding-box rejection of the road / rail / Hana distance tests.
+   */
+  classify(part = null) {
+    const { w, h, cls, prom } = this;
     const rw = ROAD_W / 2, sw = ROAD_W / 2 + WALK_W;
-    const P = FACTORY_PLOTS;
+    const P = Object.values(FACTORY_PLOTS);
     // road bounding boxes (padded by the sidewalk) — skip the exact distance test for far roads
     const rb = ROADS.map((r) => [Math.min(r.a[0], r.b[0]) - sw - 1, Math.max(r.a[0], r.b[0]) + sw + 1, Math.min(r.a[1], r.b[1]) - sw - 1, Math.max(r.a[1], r.b[1]) + sw + 1]);
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-      const x = BOUNDS.minX + (i + 0.5) * CELL, z = BOUNDS.minZ + (j + 0.5) * CELL;
-      if (coastFrame(x, z).d > 0.5) { cls[j * w + i] = coastClass(x, z); continue; } // dunes, beach & sea
-      let c = S.GRASS;
-      // parks
-      if (x > -48 && x < 48 && z > 34 && z < 46.5) c = S.PARK;
-      // roads & sidewalks
-      let dRoad = 1e9;
-      for (let k = 0; k < ROADS.length; k++) { const b = rb[k]; if (x < b[0] || x > b[1] || z < b[2] || z > b[3]) continue; const r = ROADS[k]; dRoad = Math.min(dRoad, distSeg(x, z, r.a[0], r.a[1], r.b[0], r.b[1])); }
-      if (dRoad < sw) c = S.WALK;
-      // plazas
-      if (Math.hypot(x - SQUARE.x, z - SQUARE.z) < SQUARE.r + 3) c = S.COBBLE;
-      if (x > STATION_PLAZA.minX && x < STATION_PLAZA.maxX && z > STATION_PLAZA.minZ && z < STATION_PLAZA.maxZ) c = S.PLAZA;
-      if (x > STATION.building.minX - 6 && x < STATION.building.maxX + 6 && z > -76 && z < STATION_PLAZA.maxZ) c = S.PLAZA;
-      if (x > SHOTENGAI.minX && x < SHOTENGAI.maxX && Math.abs(z - SHOTENGAI.z) < SHOTENGAI.halfW) c = S.COBBLE;
-      if (Math.abs(x - COMMUNITY_CENTRE.x) < 13 && Math.abs(z - COMMUNITY_CENTRE.z) < 13) c = S.PLAZA;
-      for (const k in P) { const p = P[k]; if (Math.abs(x - p.x) < p.w / 2 + 1 && Math.abs(z - p.z) < p.d / 2 + 1) c = S.GRAVEL; }
-      if (dRoad < rw) c = S.ROAD;
-      // railway ballast
-      const dr = this.rail.distanceTo(x, z);
-      if (dr < 2.8) c = S.BALLAST;
-      for (const lc of LEVEL_CROSSINGS) { const a = lc.axis === 'x' ? z - lc.z : x - lc.x, b = lc.axis === 'x' ? x - lc.x : z - lc.z; if (Math.abs(a) < lc.w / 2 && Math.abs(b) < 3.4) c = lc.road && Math.abs(a) < rw ? S.ROAD : S.WALK; }
-      // footpaths from the park to the pedestrian crossings
-      for (const lc of LEVEL_CROSSINGS) if (!lc.road && lc.axis === 'z' && Math.abs(x - lc.x) < lc.w / 2 && z > 44 && z < 56 && c === S.GRASS) c = S.WALK;
-      // Hana Line corridor: street-running on roads, ballast elsewhere, a bridge deck over water
-      const dh = Math.min(this.hana.distanceTo(x, z), this.hanaDepot.distanceTo(x, z));
-      const nearSt = SKY_STATIONS.some((st) => Math.hypot(x - st.x, z - st.z) < 30);
-      if (dh < (nearSt ? 8.6 : 5.8) && ((c !== S.ROAD && c !== S.WALK) || roadEndOnly(x, z, sw))) c = S.HANA; // reserved corridor (bed drawn as a smooth mesh); dead-end road tips stop at the line
-      if (nearSt && (c === S.HANA || c === S.GRASS || c === S.PARK) && (this.hanaPaths ??= hanaFootpaths(this.hana)).some(([ax, az, bx, bz]) => distSeg(x, z, ax, az, bx, bz) < 1.2)) c = S.WALK; // footpaths from platform ramps to the street
-      // platform (south of the north straight)
-      if (Math.abs(x - STATION.x) < STATION.platformHalfLen && z > RAIL.minZ + 2.3 && z < STATION.platformZ + 2.4) c = S.PLATFORM;
-      // water
-      const dz = Math.abs(z - riverZ(x));
-      if (dz < RIVER.halfW) c = S.WATER;
-      else if (dz < RIVER.halfW + 2.2 && c === S.GRASS) { c = S.WALK; this.prom[j * w + i] = 1; } // riverside promenade
-      const pe = ((x - POND.x) / POND.rx) ** 2 + ((z - POND.z) / POND.rz) ** 2;
-      if (pe < 1) c = S.WATER;
-      // bridges over the river
-      for (const b of BRIDGES) if (Math.abs(x - b.x) < b.w / 2 && dz < RIVER.halfW + 2.3) c = S.BRIDGE;
-      if (dh < 5.8 && dz < RIVER.halfW + 1) c = S.HANA; // Hana Line rail bridge (not walkable)
-      cls[j * w + i] = c;
+    const nR = ROADS.length, RA = ROADS.map((r) => r.a), RB = ROADS.map((r) => r.b);
+    // per-column caches (x-only terms)
+    const colX = new Float64Array(w), colRiverZ = new Float64Array(w), colHalfW = new Float64Array(w).fill(NaN);
+    for (let i = 0; i < w; i++) { colX[i] = BOUNDS.minX + (i + 0.5) * CELL; colRiverZ[i] = riverZ(colX[i]); }
+    const halfW = (i) => { let v = colHalfW[i]; if (v !== v) v = colHalfW[i] = riverHalfWidth(colX[i]); return v; };
+    const stations = SKY_STATIONS.map((st) => [st.x, st.z]);
+    const LC = LEVEL_CROSSINGS;
+    const hanaPaths = (this.hanaPaths ??= hanaFootpaths(this.hana));
+    for (let j = 0; j < h; j++) {
+      if (part && rowOwner(j, part.n) !== part.k) continue;
+      const z = BOUNDS.minZ + (j + 0.5) * CELL;
+      for (let i = 0; i < w; i++) {
+        const x = colX[i], at = j * w + i;
+        if (coastKerbOffset(x, z) > 0.5) { // dunes, beach & sea (= coastClass)
+          const dzr = Math.abs(z - colRiverZ[i]);
+          if (dzr < RIVER.halfW + 7 && dzr < halfW(i)) { cls[at] = S.WATER; continue; }
+          const f = coastFrame(x, z);
+          if (f.hb > 0.5) { cls[at] = f.d < f.w - 0.25 ? S.PLAZA : S.WATER; continue; }
+          if (coastHeight(x, z, f) < SEA_LEVEL - 0.3) { cls[at] = S.WATER; continue; } // shallow surf (< 0.3 m) stays walkable sand
+          cls[at] = sandCoverF(f) > 0.5 ? S.SAND : S.GRASS; continue;
+        }
+        let c = S.GRASS;
+        // parks
+        if (x > -48 && x < 48 && z > 34 && z < 46.5) c = S.PARK;
+        // roads & sidewalks
+        let dRoad = 1e9;
+        for (let k = 0; k < nR; k++) { const b = rb[k]; if (x < b[0] || x > b[1] || z < b[2] || z > b[3]) continue; const a = RA[k], e = RB[k]; dRoad = Math.min(dRoad, distSeg(x, z, a[0], a[1], e[0], e[1])); }
+        if (dRoad < sw) c = S.WALK;
+        // plazas
+        if (Math.hypot(x - SQUARE.x, z - SQUARE.z) < SQUARE.r + 3) c = S.COBBLE;
+        if (x > STATION_PLAZA.minX && x < STATION_PLAZA.maxX && z > STATION_PLAZA.minZ && z < STATION_PLAZA.maxZ) c = S.PLAZA;
+        if (x > STATION.building.minX - 6 && x < STATION.building.maxX + 6 && z > -76 && z < STATION_PLAZA.maxZ) c = S.PLAZA;
+        if (x > SHOTENGAI.minX && x < SHOTENGAI.maxX && Math.abs(z - SHOTENGAI.z) < SHOTENGAI.halfW) c = S.COBBLE;
+        if (Math.abs(x - COMMUNITY_CENTRE.x) < 13 && Math.abs(z - COMMUNITY_CENTRE.z) < 13) c = S.PLAZA;
+        for (let k = 0; k < P.length; k++) { const p = P[k]; if (Math.abs(x - p.x) < p.w / 2 + 1 && Math.abs(z - p.z) < p.d / 2 + 1) c = S.GRAVEL; }
+        if (dRoad < rw) c = S.ROAD;
+        // railway ballast
+        const dr = this.rail.distanceTo(x, z);
+        if (dr < 2.8) c = S.BALLAST;
+        for (let k = 0; k < LC.length; k++) { const lc = LC[k]; const a = lc.axis === 'x' ? z - lc.z : x - lc.x, b = lc.axis === 'x' ? x - lc.x : z - lc.z; if (Math.abs(a) < lc.w / 2 && Math.abs(b) < 3.4) c = lc.road && Math.abs(a) < rw ? S.ROAD : S.WALK; }
+        // footpaths from the park to the pedestrian crossings
+        if (z > 44 && z < 56) for (let k = 0; k < LC.length; k++) { const lc = LC[k]; if (!lc.road && lc.axis === 'z' && Math.abs(x - lc.x) < lc.w / 2 && c === S.GRASS) c = S.WALK; }
+        // Hana Line corridor: street-running on roads, ballast elsewhere, a bridge deck over water
+        const dh = Math.min(this.hana.distanceTo(x, z), this.hanaDepot.distanceTo(x, z));
+        let nearSt = false; for (let k = 0; k < stations.length; k++) if (Math.hypot(x - stations[k][0], z - stations[k][1]) < 30) { nearSt = true; break; }
+        if (dh < (nearSt ? 8.6 : 5.8) && ((c !== S.ROAD && c !== S.WALK) || roadEndOnly(x, z, sw))) c = S.HANA; // reserved corridor (bed drawn as a smooth mesh); dead-end road tips stop at the line
+        if (nearSt && (c === S.HANA || c === S.GRASS || c === S.PARK) && hanaPaths.some(([ax, az, bx, bz]) => distSeg(x, z, ax, az, bx, bz) < 1.2)) c = S.WALK; // footpaths from platform ramps to the street
+        // platform (south of the north straight)
+        if (Math.abs(x - STATION.x) < STATION.platformHalfLen && z > RAIL.minZ + 2.3 && z < STATION.platformZ + 2.4) c = S.PLATFORM;
+        // water
+        const dz = Math.abs(z - colRiverZ[i]);
+        if (dz < RIVER.halfW) c = S.WATER;
+        else if (dz < RIVER.halfW + 2.2 && c === S.GRASS) { c = S.WALK; prom[at] = 1; } // riverside promenade
+        const pe = ((x - POND.x) / POND.rx) ** 2 + ((z - POND.z) / POND.rz) ** 2;
+        if (pe < 1) c = S.WATER;
+        // bridges over the river
+        if (dz < RIVER.halfW + 2.3) for (const b of BRIDGES) if (Math.abs(x - b.x) < b.w / 2) c = S.BRIDGE;
+        if (dh < 5.8 && dz < RIVER.halfW + 1) c = S.HANA; // Hana Line rail bridge (not walkable)
+        cls[at] = c;
+      }
     }
   }
 
-  /** Build terrain + paved surface meshes. */
-  build(scene, tex) {
+  /** Build terrain + paved surface meshes (`pre`: buildGeometry() output from the boot worker, else computed here). */
+  build(scene, tex, pre = null) {
+    const G = pre?.terrain ? pre : this.buildGeometry();
     const group = new THREE.Group(); group.name = 'ground';
+    // --- natural terrain (grass, hill, mountain, river bed, dunes, beach, sea bed) ---
+    const grassMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, ...tex.grass, color: '#ffffff' });
+    if (grassMat.normalMap) grassMat.normalScale.set(0.6, 0.6);
+    sandTerrain(grassMat);
+    patchMaterial(grassMat, { wet: true });
+    const terrain = new THREE.Mesh(fromArrays(G.terrain), grassMat); terrain.receiveShadow = true; terrain.name = 'terrain';
+    group.add(terrain);
+    // coarse sea-bed skirt around the detailed terrain (deep water: the ocean is opaque there)
+    for (const a of G.skirts) {
+      const skirt = new THREE.Mesh(fromArrays(a), grassMat); skirt.receiveShadow = false; skirt.name = 'terrain-skirt';
+      group.add(skirt);
+    }
+    // --- paved layers from the class raster (greedy row/column merge) ---
+    const mats = {
+      [S.ROAD]: this.pbrMat(tex.asphalt, '#8d8e92', 0.9),
+      [S.WALK]: this.pbrMat(tex.paving, '#f0ede6', 0.85),
+      [S.PLAZA]: this.pbrMat(tex.paving, '#f7f2e8', 0.85),
+      [S.COBBLE]: this.pbrMat(tex.cobble, '#f3ebde', 0.9),
+      [S.GRAVEL]: this.pbrMat(tex.gravel, '#b9b2a6', 0.95),
+      [S.BALLAST]: this.pbrMat(tex.gravel, '#8f877c', 1),
+      [S.PLATFORM]: this.pbrMat(tex.concrete, '#cfc8bb', 0.85),
+      [S.PARK]: null,
+    };
+    const curbMat = this.pbrMat(tex.concrete, '#bdb6aa', 0.9);
+    for (const [k, p, n, u] of G.layers) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(u, 2));
+      g.computeBoundingSphere();
+      const m = new THREE.Mesh(g, k === 'curb' ? curbMat : mats[k]);
+      m.receiveShadow = true; m.castShadow = k === 'curb' || +k === S.PLATFORM;
+      group.add(m);
+    }
+    // nothing reads these meshes on the CPU after boot (heights are analytic): their buffers go GPU-only
+    group.traverse((o) => { if (o.isMesh) o.geometry.userData.dropOnUpload = true; });
+    scene.add(group);
+    this.group = group;
+    return group;
+  }
+
+  /**
+   * Pure part of build(): vertex arrays of the terrain, its sea-bed skirts and the paved layers (no materials, no
+   * DOM — runs in a boot worker when available). Returns { terrain, skirts: [...], layers: [[key, position, normal, uv]] }.
+   */
+  buildGeometry() { return { ...this.buildTerrain(), layers: this.buildPaved() }; }
+
+  /** Terrain + sea-bed skirt arrays (analytic heights & colours — needs no class raster). */
+  buildTerrain() {
     // --- natural terrain (grass, hill, mountain, river bed, dunes, beach, sea bed) ---
     const W = BOUNDS.maxX - BOUNDS.minX + 260, H = BOUNDS.maxZ - BOUNDS.minZ + 260;
     const geo = new THREE.PlaneGeometry(W, H, Math.round(W / 3), Math.round(H / 3)); geo.rotateX(-Math.PI / 2);
@@ -275,17 +402,12 @@ export class Ground {
       const x = pos.getX(v), z = pos.getZ(v); const y = terrainHeight(x, z);
       pos.setY(v, y - 0.01);
       uv.setXY(v, x / 9, z / 9);
-      const c = paint(x, z, y); col.set([c.r, c.g, c.b], v * 3); sandAt(v, x, z);
+      const c = paint(x, z, y); col[v * 3] = c.r; col[v * 3 + 1] = c.g; col[v * 3 + 2] = c.b; sandAt(v, x, z);
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.setAttribute('sandW', new THREE.BufferAttribute(sandW, 2));
     geo.computeVertexNormals();
-    const grassMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, ...tex.grass, color: '#ffffff' });
-    if (grassMat.normalMap) grassMat.normalScale.set(0.6, 0.6);
-    sandTerrain(grassMat);
-    patchMaterial(grassMat, { wet: true });
-    const terrain = new THREE.Mesh(geo, grassMat); terrain.receiveShadow = true; terrain.name = 'terrain';
-    group.add(terrain);
+    const out = { terrain: geoArrays(geo), skirts: [] };
     // coarse sea-bed skirt around the detailed terrain (deep water: the ocean is opaque there)
     const tx0 = (BOUNDS.minX + BOUNDS.maxX) / 2 - W / 2, tx1 = tx0 + W, tz0 = (BOUNDS.minZ + BOUNDS.maxZ) / 2 - H / 2, tz1 = tz0 + H, R = 640, RS = 840, ov = 3; // RS: the reclaimed south runs further out
     for (const [x0, x1, z0, z1] of [[-R, R, -R, tz0 + ov], [-R, R, tz1 - ov, RS], [-R, tx0 + ov, tz0, tz1], [tx1 - ov, R, tz0, tz1]]) {
@@ -295,25 +417,18 @@ export class Ground {
       for (let v = 0; v < sp.count; v++) {
         const x = sp.getX(v), z = sp.getZ(v), y = terrainHeight(x, z);
         sp.setY(v, y - 0.08); su.setXY(v, x / 9, z / 9);
-        const c = paint(x, z, y); sc.set([c.r, c.g, c.b], v * 3);
+        const c = paint(x, z, y); sc[v * 3] = c.r; sc[v * 3 + 1] = c.g; sc[v * 3 + 2] = c.b;
       }
       sg.setAttribute('color', new THREE.BufferAttribute(sc, 3)); sg.setAttribute('sandW', new THREE.BufferAttribute(sw, 2)); sg.computeVertexNormals();
-      const skirt = new THREE.Mesh(sg, grassMat); skirt.receiveShadow = false; skirt.name = 'terrain-skirt';
-      group.add(skirt);
+      out.skirts.push(geoArrays(sg));
     }
+    return out;
+  }
+
+  /** Paved layers from the class raster (greedy row/column merge) + curbs + the smooth curved edges: [[key, p, n, u]]. */
+  buildPaved() {
 
     // --- paved layers from the class raster (greedy row/column merge) ---
-    const mats = {
-      [S.ROAD]: this.pbrMat(tex.asphalt, '#8d8e92', 0.9),
-      [S.WALK]: this.pbrMat(tex.paving, '#f0ede6', 0.85),
-      [S.PLAZA]: this.pbrMat(tex.paving, '#f7f2e8', 0.85),
-      [S.COBBLE]: this.pbrMat(tex.cobble, '#f3ebde', 0.9),
-      [S.GRAVEL]: this.pbrMat(tex.gravel, '#b9b2a6', 0.95),
-      [S.BALLAST]: this.pbrMat(tex.gravel, '#8f877c', 1),
-      [S.PLATFORM]: this.pbrMat(tex.concrete, '#cfc8bb', 0.85),
-      [S.PARK]: null,
-    };
-    const curbMat = this.pbrMat(tex.concrete, '#bdb6aa', 0.9);
     const builders = {};
     const quad = (k, x0, z0, x1, z1, y) => {
       const b = (builders[k] ??= { p: [], n: [], u: [] });
@@ -339,7 +454,7 @@ export class Ground {
     }
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
       const k = cls[j * w + i];
-      if (done[j * w + i] || !mats[k]) continue;
+      if (done[j * w + i] || !PAVED[k]) continue;
       let i2 = i; while (i2 + 1 < w && cls[j * w + i2 + 1] === k && !done[j * w + i2 + 1]) i2++;
       let j2 = j; outer: while (j2 + 1 < h) { for (let ii = i; ii <= i2; ii++) if (cls[(j2 + 1) * w + ii] !== k || done[(j2 + 1) * w + ii]) break outer; j2++; }
       for (let jj = j; jj <= j2; jj++) for (let ii = i; ii <= i2; ii++) done[jj * w + ii] = 1;
@@ -351,9 +466,12 @@ export class Ground {
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
       const c = cls[j * w + i]; if (c === S.BRIDGE || skip[j * w + i]) continue; const hc = hOf(c); if (hc < 0.05) continue;
       const x0 = BOUNDS.minX + i * CELL, z0 = BOUNDS.minZ + j * CELL, x1 = x0 + CELL, z1 = z0 + CELL;
-      const nb = [[i + 1, j, x1, z0, x1, z1, 1, 0], [i - 1, j, x0, z1, x0, z0, -1, 0], [i, j + 1, x1, z1, x0, z1, 0, 1], [i, j - 1, x0, z0, x1, z0, 0, -1]];
-      for (const [ni, nj, ax, az, bx, bz, nx, nz] of nb) {
+      for (let q = 0; q < 4; q++) { // east, west, south, north neighbour (no per-cell arrays: this visits ~1 M cells)
+        const ni = q === 0 ? i + 1 : q === 1 ? i - 1 : i, nj = q === 2 ? j + 1 : q === 3 ? j - 1 : j;
         if (ni < 0 || nj < 0 || ni >= w || nj >= h) continue;
+        const ax = q === 0 ? x1 : q === 1 ? x0 : q === 2 ? x1 : x0, az = q === 0 ? z0 : q === 1 ? z1 : q === 2 ? z1 : z0;
+        const bx = q === 0 ? x1 : q === 1 ? x0 : q === 2 ? x0 : x1, bz = q === 0 ? z1 : q === 1 ? z0 : q === 2 ? z1 : z0;
+        const nx = q === 0 ? 1 : q === 1 ? -1 : 0, nz = q === 2 ? 1 : q === 3 ? -1 : 0;
         const nc = cls[nj * w + ni]; if (nc === S.BRIDGE) continue;
         let hn = nc === S.WATER ? -1.6 : hOf(nc);
         if (nc === S.WATER && c === S.PLAZA && harbourWeight((ax + bx) / 2, (az + bz) / 2) > 0.5) hn = -7.2; // harbour quay wall down to the berth floor
@@ -397,19 +515,7 @@ export class Ground {
         if (low(this.classAt(xm, riverZ(xm) + sd * (RIVER.halfW + 2.5)))) vwall(x, zo0, x + dx, zo1, Math.min(0, terrainHeight(xm, (zo0 + zo1) / 2)) - 0.02, y, 0, sd);
       }
     }
-    for (const [k, b] of Object.entries(builders)) {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(b.p, 3));
-      g.setAttribute('normal', new THREE.Float32BufferAttribute(b.n, 3));
-      g.setAttribute('uv', new THREE.Float32BufferAttribute(b.u, 2));
-      g.computeBoundingSphere();
-      const m = new THREE.Mesh(g, k === 'curb' ? curbMat : mats[k]);
-      m.receiveShadow = true; m.castShadow = k === 'curb' || +k === S.PLATFORM;
-      group.add(m);
-    }
-    scene.add(group);
-    this.group = group;
-    return group;
+    return Object.entries(builders).map(([k, b]) => [k, new Float32Array(b.p), new Float32Array(b.n), new Float32Array(b.u)]);
   }
 
   pbrMat(t, color, rough) {

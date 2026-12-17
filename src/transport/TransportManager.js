@@ -7,6 +7,8 @@ import { tramModel } from '../world/procedural/TransportModels.js';
 import { bus } from '../core/EventBus.js';
 import { RoadNetwork } from './RoadNetwork.js';
 import { Services } from './Services.js';
+import { TrafficControl } from './TrafficControl.js';
+import { Enforcement } from './Enforcement.js';
 
 // Vehicles run on predefined routes independently of the player.
 // Speed profiles: accelerate → cruise → brake on a constant-deceleration curve to an exact stop → dwell.
@@ -279,11 +281,11 @@ class Car {
   }
   /** stop: distance the car centre may still travel before it must be stationary. */
   update(dt, stop) {
-    let target = stop <= 0 ? 0 : Math.min(this.max, Math.sqrt(2 * 3.2 * stop));
+    let target = stop <= 0 ? 0 : Math.min(this.max, this.vcap ?? 1e9, Math.sqrt(2 * 3.2 * stop));
     if (Math.abs(this.shift - this.shiftGoal) > 0.4) target = Math.min(target, 1.6);
     this.shift += Math.sign(this.shiftGoal - this.shift) * Math.min(Math.abs(this.shiftGoal - this.shift), 1.3 * dt);
     this.v = target < this.v ? Math.max(target, this.v - 7.5 * dt) : Math.min(target, this.v + 2.2 * dt);
-    this.s = (this.s + this.dir * this.v * dt + this.loop.length) % this.loop.length;
+    this.s = (this.s + this.dir * Math.min(this.v * dt, Math.max(0, stop)) + this.loop.length) % this.loop.length; // never past the stop point
     const p = this.loop.at(this.s), q = this.loop.at(this.s + this.dir);
     const dx = (q.x - p.x), dz = (q.z - p.z), l = Math.hypot(dx, dz) || 1;
     const lx = dz / l, lz = -dx / l;
@@ -319,6 +321,11 @@ export class TransportManager {
       this.roads = new RoadNetwork(world);
       this.services = new Services({ world, scene, network: this.roads, transport: this });
     } catch (e) { console.error('[services] disabled:', e); this.services = null; }
+    // junction control, signals & traffic law (TrafficControl.js) · law-breakers, pursuits, accidents (Enforcement.js)
+    try {
+      if (this.roads) this.traffic = new TrafficControl({ world, scene, network: this.roads, transport: this });
+      if (this.traffic) this.enforcement = new Enforcement({ world, scene, transport: this, traffic: this.traffic });
+    } catch (e) { console.error('[traffic] disabled:', e); this.traffic = null; this.enforcement = null; }
   }
 
   get trains() { return [this.train, ...(this.skyTrains || [])]; }
@@ -358,8 +365,10 @@ export class TransportManager {
       t.update(dt, blocked);
     }
     const len = (v) => v.size?.z ?? 4.4, wid = (v) => v.size?.x ?? 2.1, rank = (v) => (v.lights ? 2 : 1);
+    const tc = this.traffic;
+    if (tc) { try { tc.begin(dt, road, { hour, trams: this.trams }); } catch (e) { console.error('[traffic]', e); this.traffic = null; } }
     for (const c of road) {
-      let stop = 1e9;
+      let stop = 1e9, onc = false;
       if (c.static || (c.service && c.state !== 'drive')) continue; // parked / waiting service vehicles stand still
       if (c.pos) {
         let oncoming = false, passing = c.passing || null, conflict = null;
@@ -372,8 +381,8 @@ export class TransportManager {
           const dot = o.fwd.dot(c.fwd), gap = (len(c) + len(o)) / 2 + 1.6;
           if (dot > 0.3 && along > 0 && along < 40) { // same direction: follow — but a vehicle parked at the kerb can be passed
             const lat = Math.abs(latS + ((c.shiftGoal || 0) - (c.shift || 0))), thr = Math.max(1.8, (wid(c) + wid(o)) / 2 + 0.15);
-            const passingIt = o.parked && (c.shiftGoal || 0) > 0 && lat > thr;
-            if (!passingIt && Math.abs(latS) < thr) { stop = Math.min(stop, along - gap); if (o.parked && along < 16 && !passing) passing = o; }
+            const pass = o.parked || (c.lights && o.yieldT > 0), passingIt = pass && (c.shiftGoal || 0) > 0 && lat > thr && (o.parked || Math.abs(latS) > thr - 0.9); // pulled over for an emergency vehicle: passable too
+            if (!passingIt && Math.abs(latS) < thr) { stop = Math.min(stop, along - gap); if (pass && along < 16 && !passing) passing = o; }
             if (passingIt) continue;
           }
           if (dot < 0.9) { // not straight ahead in our lane: oncoming, crossing or mid-turn
@@ -414,8 +423,8 @@ export class TransportManager {
         // overtaking a parked service vehicle: swing out when the oncoming lane is clear, back in once past it
         if (passing) {
           const rx = passing.pos.x - c.pos.x, rz = passing.pos.z - c.pos.z, along = rx * c.fwd.x + rz * c.fwd.z;
-          if (!passing.parked || along < -(len(c) + len(passing)) / 2 - 1.5 || along > 20) { c.passing = null; c.shiftGoal = 0; }
-          else if ((c.shiftGoal || 0) === 0 && !oncoming && c.v < 3.5) { c.passing = passing; c.shiftGoal = 3.0; }
+          if (!(passing.parked || passing.yieldT > 0) || along < -(len(c) + len(passing)) / 2 - 1.5 || along > 20) { c.passing = null; c.shiftGoal = 0; }
+          else if ((c.shiftGoal || 0) === 0 && (!oncoming || (c.lights && passing.yieldT > 0)) && c.v < (c.lights ? 4.5 : 3.5)) { c.passing = passing; c.shiftGoal = 3.0; }
           else if (c.shiftGoal > 0) c.passing = passing;
         } else if (c.shiftGoal) c.shiftGoal = 0;
         // obstacles (people, trams): routed vehicles test them against the curve they will actually drive
@@ -432,6 +441,7 @@ export class TransportManager {
         for (const a of agents) if (a.view) check(a.pos, 3.6, a.state === 'activity' ? hw + 0.05 : Math.max(1.45, hw + 0.35));
         // trams: test points along the whole body (12 m long), not just its centre
         for (const t of this.trams) if (t.pos && t.fwd) { const h = t.half ?? 6.6; for (const k of [-h, -h / 2, 0, h / 2, h]) check({ x: t.pos.x + t.fwd.x * k, z: t.pos.z + t.fwd.z * k }, 3.6, 2.4, 24); }
+        onc = oncoming;
       }
       // last line of defence against clipping: never move into another vehicle's footprint (service traffic pairs)
       if (c.pos && stop > 0) {
@@ -469,8 +479,11 @@ export class TransportManager {
           if (toStop > -1.2) stop = Math.min(stop, Math.max(0, toStop));
         }
       }
+      if (this.traffic) stop = this.traffic.rules(c, dt, stop, onc); // signals, give way, don't block the box, speed limits
       c.update(dt, stop);
     }
+    if (this.enforcement) this.enforcement.update(dt, { gameHours });
+    if (this.traffic) this.traffic.end(dt);
     if (this.services) this.services.sync(performance.now() / 1000);
   }
 }
