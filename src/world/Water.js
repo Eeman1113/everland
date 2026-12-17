@@ -171,27 +171,29 @@ export function buildWater(scene) {
 // reflection, parallax caustics on the sea bed, refraction-like distortion of the (shader-drawn) sand bed,
 // intersection foam, shoreline wave bands rolling in, swash running up the beach, and sparkles.
 // =====================================================================================================
-const COAST_TEX = { size: 512, min: -576, span: 1152 }; // 2.25 m / texel
+// covers the island + ~250 m of sea (the reclaimed south coast reaches z ≈ 500): ≈ 2.25 m / texel
+const COAST_TEX = { nx: 512, nz: 600, minX: -576, minZ: -600, spanX: 1152, spanZ: 1350 };
 
 /** RGBA half-float: R = coastDistance (±60 m), G = bed height, B = rockiness, A = sand cover. */
 function coastTexture() {
-  const { size, min, span } = COAST_TEX, data = new Uint16Array(size * size * 4), h = THREE.DataUtils.toHalfFloat;
-  for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
-    const x = min + ((i + 0.5) / size) * span, z = min + ((j + 0.5) / size) * span, cd = coastDistance(x, z), k = (j * size + i) * 4;
+  const { nx, nz, minX, minZ, spanX, spanZ } = COAST_TEX, data = new Uint16Array(nx * nz * 4), h = THREE.DataUtils.toHalfFloat;
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const x = minX + ((i + 0.5) / nx) * spanX, z = minZ + ((j + 0.5) / nz) * spanZ, cd = coastDistance(x, z), k = (j * nx + i) * 4;
     const skip = cd > (Math.abs(z - riverZ(x)) < RIVER.halfW + 9 ? 44 : 16); // island interior (but keep the estuaries)
     const bed = skip ? 1 : terrainHeight(x, z);
     data[k] = h(Math.max(-60, Math.min(60, cd))); data[k + 1] = h(Math.max(-14, Math.min(8, bed)));
     data[k + 2] = h(skip ? 0 : rockiness(x, z)); data[k + 3] = h(skip ? 0 : sandCover(x, z));
   }
-  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.HalfFloatType);
+  const t = new THREE.DataTexture(data, nx, nz, THREE.RGBAFormat, THREE.HalfFloatType);
   t.magFilter = t.minFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true;
   return t;
 }
 
 /** Tensor-product grid lines: 3.5 m near the island, growing geometrically to the horizon (no T-junctions). */
-function gridLines(inner = 480, step = 3.5, outer = 900) {
-  const v = []; for (let x = -inner; x <= inner + 1e-6; x += step) v.push(x);
-  let s = step, x = inner; while (x < outer) { s *= 1.22; x = Math.min(outer, x + s); v.push(x); v.unshift(-x); }
+function gridLines(inner = 480, step = 3.5, outer = 900, lo = -inner) {
+  const v = []; for (let x = lo; x <= inner + 1e-6; x += step) v.push(x);
+  let s = step, x = inner; while (x < outer) { s *= 1.22; x = Math.min(outer, x + s); v.push(x); }
+  s = step; x = lo; while (x > -outer) { s *= 1.22; x = Math.max(-outer, x - s); v.unshift(x); }
   return v;
 }
 
@@ -208,11 +210,11 @@ function loadOceanExtras(base) {
 
 export function buildOcean() {
   loadOceanExtras(import.meta.env.BASE_URL + 'assets/textures/water/');
-  const xs = gridLines(), nx = xs.length, idxOf = new Int32Array(nx * nx).fill(-1), pos = [], idx = [];
-  const land = new Uint8Array(nx * nx);
-  for (let j = 0; j < nx; j++) for (let i = 0; i < nx; i++) land[j * nx + i] = coastDistance(xs[i], xs[j]) > (Math.abs(xs[j] - riverZ(xs[i])) < RIVER.halfW + 9 ? 40 : 14) ? 1 : 0; // keep the estuaries
-  const vid = (i, j) => { const k = j * nx + i; if (idxOf[k] < 0) { idxOf[k] = pos.length / 3; pos.push(xs[i], SEA_LEVEL, xs[j]); } return idxOf[k]; };
-  for (let j = 0; j < nx - 1; j++) for (let i = 0; i < nx - 1; i++) {
+  const xs = gridLines(), zs = gridLines(560, 3.5, 900, -480), nx = xs.length, nzl = zs.length, idxOf = new Int32Array(nx * nzl).fill(-1), pos = [], idx = []; // z: fine grid reaches the reclaimed south coast
+  const land = new Uint8Array(nx * nzl);
+  for (let j = 0; j < nzl; j++) for (let i = 0; i < nx; i++) land[j * nx + i] = coastDistance(xs[i], zs[j]) > (Math.abs(zs[j] - riverZ(xs[i])) < RIVER.halfW + 9 ? 40 : 14) ? 1 : 0; // keep the estuaries
+  const vid = (i, j) => { const k = j * nx + i; if (idxOf[k] < 0) { idxOf[k] = pos.length / 3; pos.push(xs[i], SEA_LEVEL, zs[j]); } return idxOf[k]; };
+  for (let j = 0; j < nzl - 1; j++) for (let i = 0; i < nx - 1; i++) {
     if (land[j * nx + i] && land[j * nx + i + 1] && land[(j + 1) * nx + i] && land[(j + 1) * nx + i + 1]) continue; // island interior
     const a = vid(i, j), b = vid(i + 1, j), c = vid(i, j + 1), d = vid(i + 1, j + 1);
     idx.push(a, c, b, b, c, d);
@@ -224,7 +226,7 @@ export function buildOcean() {
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, fog: true, lights: true,
     uniforms: {
-      ...waterUniforms, ...oceanTex, uTime: G.uTime, uCoast: { value: coast }, uCoastRect: { value: new THREE.Vector4(COAST_TEX.min, COAST_TEX.min, COAST_TEX.span, COAST_TEX.span) },
+      ...waterUniforms, ...oceanTex, uTime: G.uTime, uCoast: { value: coast }, uCoastRect: { value: new THREE.Vector4(COAST_TEX.minX, COAST_TEX.minZ, COAST_TEX.spanX, COAST_TEX.spanZ) },
       uSandMap: sandUniforms.uSandMap, uSandTint: sandUniforms.uSandTint,
       ...THREE.UniformsLib.fog, ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights),
     },

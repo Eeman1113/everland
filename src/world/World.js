@@ -15,7 +15,8 @@ import * as A from './procedural/Architecture.js';
 import * as T from './procedural/TransportModels.js';
 import { buildFactories } from '../portfolio/Factories.js';
 import { signBoard } from './procedural/ProjectBuildings.js';
-import { PROJECT_STREETS, DISTRICT_INFO, TRAM3_STOPS, RING, MOUNTAIN, DISTRICTS } from '../data/layout.js';
+import { PROJECT_STREETS, DISTRICT_INFO, TRAM3_STOPS, RING, LAND, MOUNTAIN, DISTRICTS } from '../data/layout.js';
+import { buildInfrastructure } from './infrastructure/InfrastructureBuilder.js';
 import { FEATURED_PROJECTS } from '../data/projects.js';
 import REPOS from '../data/repos.json';
 // Tree & foliage generator from norio/tokyo-platform (MIT © 2026 norio) — see src/vendor/tokyo-platform/LICENSE
@@ -30,7 +31,7 @@ export const MODEL_LIST = [
   ...K('buildings/industrial', [...[...'abcdefghijklmnopqrst'].map((c) => `building-${c}`), 'chimney-medium', 'chimney-large', 'detail-tank', 'detail-tank-large', 'water-tower', 'shipping-container-a', 'shipping-container-b', 'shipping-container-c', 'solar-panel-landscape-group']),
   ...K('props/factory', ['box-large', 'box-small', 'robot-arm-a', 'hopper-high-round', 'scanner-high', 'conveyor-long', 'crane']),
   ...K('props/street', ['light-curved', 'light-curved-double', 'traffic-light', 'dumpster', 'construction-cone', 'bridge-pillar-wide', 'road-bridge']),
-  ...K('vehicles', ['sedan', 'taxi', 'van', 'delivery', 'truck', 'suv', 'police', 'garbage-truck', 'race', 'hatchback-sports']),
+  ...K('vehicles', ['sedan', 'taxi', 'van', 'delivery', 'truck', 'suv', 'police', 'garbage-truck', 'race', 'hatchback-sports', 'ambulance', 'firetruck', 'delivery-flat', 'truck-flat']),
   ...K('environment', ['tree_default', 'tree_default_dark', 'tree_detailed', 'tree_oak', 'tree_oak_dark', 'tree_fat', 'tree_small', 'tree_tall', 'tree_thin', 'tree_simple', 'tree_plateau', 'tree_pineRoundA', 'tree_pineRoundB', 'tree_pineRoundC', 'tree_pineSmallA', 'tree_cone', 'plant_bush', 'plant_bushDetailed', 'plant_bushLarge', 'plant_bushSmall', 'flower_redA', 'flower_redB', 'flower_purpleA', 'flower_purpleB', 'flower_yellowA', 'flower_yellowC', 'grass', 'grass_large', 'rock_largeA', 'rock_largeC', 'rock_largeE', 'rock_smallA', 'rock_smallC', 'rock_smallE', 'lily_large', 'lily_small', 'crops_bambooStageA', 'crops_bambooStageB', 'stump_old', 'log_stack', 'pot_large']),
   ...K('trains', ['train-electric-city-a', 'train-electric-city-c', 'train-electric-bullet-a', 'train-carriage-box', 'train-diesel-a']),
   // Poly Pizza downloads (Quaternius / Isa Lousberg CC0; factories CC-BY — see ATTRIBUTIONS.md)
@@ -90,6 +91,7 @@ export class World {
       this.crossings.push(Object.assign(c, { closed: 0, axis: 'none' }));
     }
     this.crossingArms = buildCrossingArms(this.scene, this.crossings);
+    await buildInfrastructure(this); // public services, utilities, port & new housing (plots reserved before lamps / fillers / nav)
     this.streetFurniture();
     this.fillVoids();
     this.outskirts();
@@ -351,7 +353,8 @@ export class World {
 
   // ---------------------------------------------------------------- shōtengai
   shotengai() {
-    const r = this.rand; let si = 0;
+    const r = this.rand; let si = 0, stall = 0;
+    const STALL_ORDER = [1, 5, 0, 3, 8, 2, 6, 13, 10, 4]; // Kissa, Izakaya, Ramen, Florist, Wagashi, Pan-ya, Yaoya, Tea, Soba, Hon-ya
     const segments = [[-84, -58], [-42, -25]];
     for (const [x0, x1] of segments) {
       for (const side of [-1, 1]) {
@@ -359,7 +362,9 @@ export class World {
         while (x < x1 - 5) {
           const w = Math.min(x1 - x, 6.5 + Math.floor(r() * 3)), cx = x + w / 2;
           const web = (si % 5 === 1 || si % 5 === 3 || si % 5 === 4) ? this.takeRepo('web') : null;
-          const shop = web ? { name: web.name, jp: web.shipped2026 ? '二〇二六' : 'ウェブ', color: ['#2f5d62', '#7a2a2a', '#4f8a3c', '#3a6fb0', '#a8557a'][si % 5], kind: 'project' } : SHOPS[si % SHOPS.length];
+          // the stalls that aren't web-project studios follow a curated order, so the street always has a kissaten,
+          // an izakaya, a ramen bar and a florist (si % SHOPS.length never landed on a café slot)
+          const shop = web ? { name: web.name, jp: web.shipped2026 ? '二〇二六' : 'ウェブ', color: ['#2f5d62', '#7a2a2a', '#4f8a3c', '#3a6fb0', '#a8557a'][si % 5], kind: 'project' } : SHOPS[STALL_ORDER[(stall++) % STALL_ORDER.length]];
           si++;
           const g = A.machiya(shop, w - 0.3, 9.5, si);
           const z = side * (SHOTENGAI.halfW + 5.2);
@@ -821,7 +826,7 @@ export class World {
   fillVoids() {
     const C = 13, h = C / 2, r = this.rand; const tally = {};
     const lawn = (x, z) => { for (let dx = -h; dx <= h; dx += h / 2) for (let dz = -h; dz <= h; dz += h / 2) { const c = this.ground.classAt(x + dx, z + dz); if ((c !== S.GRASS && c !== S.PARK) || Math.abs(terrainHeight(x + dx, z + dz)) > 0.25) return false; } return true; };
-    for (let x = RING.minX + 12; x <= RING.maxX - 12; x += C) for (let z = RING.minZ + 12; z <= RING.maxZ - 12; z += C) {
+    for (let x = LAND.minX + 12; x <= LAND.maxX - 12; x += C) for (let z = LAND.minZ + 12; z <= LAND.maxZ - 12; z += C) {
       if (!lawn(x, z) || this.occupied(x - h - 1, x + h + 1, z - h - 1, z + h + 1)) continue;
       const d = this.districtAt(x, z); tally[d] = (tally[d] || 0) + 1;
       const rot = Math.floor(r() * 4) * Math.PI / 2, jx = (r() - 0.5) * 2, jz = (r() - 0.5) * 2;
@@ -838,7 +843,7 @@ export class World {
           tree(-3.2, 2, 'tree_small', 4);
           break;
         }
-        case 'sim': // little container & crate yard
+        case 'sim': case 'logistics': case 'utilities': // little container & crate yard
           this.k(`industrial/shipping-container-${'abc'[Math.floor(r() * 3)]}`, x + jx, z - 1.5, rot, 6);
           this.k('factory/box-large', x + 3.5, z + 3, rot, 1.4); this.k('factory/box-small', x + 2, z + 4, rot + 0.4, 1.4);
           tree(-4, 4, 'tree_pineRoundB', 4.5);

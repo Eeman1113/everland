@@ -17,7 +17,8 @@ const LIGHTS_BEGIN = THREE.ShaderChunk.lights_fragment_begin.replace(
 const NOISE = /* glsl */`
 uniform float uTime; uniform float uWind; uniform float uCloud; uniform vec2 uCloudOffset; uniform float uWet;
 varying vec3 vLalaWorld;
-float lalaHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// sine-free hash (Hoskins): same look, far cheaper than sin() on mobile/Apple GPUs (x16 per fbm)
+float lalaHash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float lalaNoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
   return mix(mix(lalaHash(i), lalaHash(i+vec2(1,0)), f.x), mix(lalaHash(i+vec2(0,1)), lalaHash(i+vec2(1,1)), f.x), f.y); }
 float lalaFbm(vec2 p){ float v=0.0, a=0.5; for(int i=0;i<4;i++){ v+=a*lalaNoise(p); p*=2.03; a*=0.5; } return v; }
@@ -78,7 +79,7 @@ export function patchMaterial(mat, opts = {}) {
           // rain: everything darkens and turns glossy; flat ground also collects puddles (near-mirror,
           // so they pick up the sky by day and the lamps at night)
           float lalaUp = ${physical ? 'clamp(dot(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz)), 0.0, 1.0)' : '1.0'};
-          float lalaPud = uWet * smoothstep(0.9, 0.98, lalaUp) * smoothstep(0.56, 0.66, lalaFbm(vLalaWorld.xz * 0.16 + 7.3));
+          float lalaPud = uWet > 0.001 ? uWet * smoothstep(0.9, 0.98, lalaUp) * smoothstep(0.56, 0.66, lalaFbm(vLalaWorld.xz * 0.16 + 7.3)) : 0.0; // dry: skip the fbm
           float lalaW = uWet * (0.6 + 0.4 * lalaUp);
           diffuseColor.rgb *= 1.0 - 0.3 * lalaW - 0.12 * lalaPud;
           ${physical ? 'roughnessFactor = mix(mix(roughnessFactor, 0.2, lalaW * 0.85), 0.04, lalaPud);' : ''}
@@ -88,7 +89,7 @@ export function patchMaterial(mat, opts = {}) {
     }
     // drifting cloud shadows: attenuate the sun/moon only (street lamps & other point lights are unaffected)
     fs = fs.replace('#include <lights_fragment_begin>', `
-      float lalaCloud = 1.0 - uCloud * smoothstep(0.42, 0.7, lalaFbm(vLalaWorld.xz * 0.011 + uCloudOffset)) * 0.75;
+      float lalaCloud = uCloud > 0.001 ? 1.0 - uCloud * smoothstep(0.42, 0.7, lalaFbm(vLalaWorld.xz * 0.011 + uCloudOffset)) * 0.75 : 1.0;
       ${LIGHTS_BEGIN}`);
     shader.fragmentShader = fs;
   };

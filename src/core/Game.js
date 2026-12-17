@@ -3,6 +3,7 @@ import { Renderer, QUALITY } from '../renderer/Renderer.js';
 import { IsoCamera } from '../renderer/Camera.js';
 import { Lighting } from '../renderer/Lighting.js';
 import { G } from '../renderer/shaderPatch.js';
+import { tileLargeMeshes } from '../renderer/tileMesh.js';
 import { AssetManager } from './AssetManager.js';
 import { bus } from './EventBus.js';
 import { World, MODEL_LIST } from '../world/World.js';
@@ -35,6 +36,7 @@ export class Game {
   }
 
   async boot() {
+    const mark = (k) => { (this.bootTimes ||= {})[k] = Math.round(performance.now()); }; // boot phase timeline (ms since navigation)
     this.ui = new UI(this.uiRoot, this);
     this.ui.progress(0.02, 'Preparing the renderer…');
     this.r = new Renderer(this.canvas);
@@ -43,6 +45,8 @@ export class Game {
     // phones get the light preset (smaller pixel ratio, fewer citizens); tablets & desktops medium
     const coarse = matchMedia('(pointer: coarse)').matches, small = Math.min(screen.width, screen.height) < 820;
     const auto = coarse && small ? 'low' : 'medium';
+    // a saved quality is honoured only if the player chose it: older builds also saved the automatic LOW fallback
+    if (this.save.settings.quality && !this.save.settings.qualityChosen) this.save.settings.quality = null;
     this.r.setup(this.scene, this.camera.cam, this.save.settings.quality || auto);
     this.r.onResize = (w, h) => this.camera.resize(w, h);
     this.lighting.setShadowSize(this.r.quality.shadow);
@@ -59,15 +63,22 @@ export class Game {
     ]);
     const hdr = await Promise.all([A.loadHDR('day', 'hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr'), A.loadHDR('dusk', 'hdri/belfast_sunset_puresky_1k.hdr'), A.loadHDR('night', 'hdri/satara_night_no_lamps_1k.hdr')]);
     this.lighting.setEnvironments({ day: hdr[0], dusk: hdr[1], night: hdr[2] });
+    mark('assets');
 
     this.ui.progress(0.8, 'Laying roads, raising roofs…'); await frame();
     this.world = new World(this.scene, this.assets);
     await this.world.build({ grass, asphalt, paving, cobble, gravel, concrete, wood });
+    mark('world');
     this.coast = new CoastLife(this); this.coast.build(); // beaches, jetties & reefs (block walkers before the nav grid)
+    // the whole-island terrain / ground / ocean meshes → culling tiles (shared vertex buffers; nothing rendered yet)
+    this.tiled = tileLargeMeshes(this.scene);
+    mark('coast');
 
     this.ui.progress(0.88, 'Mapping footpaths…'); await frame();
     this.nav = new NavGrid(this.world.ground, this.world.blockers, this.world.crosswalks);
     this.astar = new AStar(this.nav);
+    this.world.infra?.verify(this.nav); // facility doors & work spots onto the walkable network
+    mark('nav');
 
     this.ui.progress(0.92, 'Waking the citizens…'); await frame();
     this.views = new CharacterViews(this.scene, this.assets, CHARACTER_MODELS);
@@ -82,15 +93,20 @@ export class Game {
     this.coast.attach(); // boats, sea life, beachgoers (before spawning: some citizens start the day on the sand)
     this.agents.spawn(this.r.quality.agents, this.dayNight.hour, this.dayNight.day);
     this.agents.setCaps(this.r.quality.visible);
+    mark('agents');
     this.weather = new Weather();
     const sakuraSpots = [];
     for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2 + 0.3; sakuraSpots.push(new THREE.Vector3(Math.cos(a) * 15, 0, Math.sin(a) * 15)); }
     for (let x = -42; x <= 42; x += 7) sakuraSpots.push(new THREE.Vector3(x, 0, 44.5));
     this.particles = new Particles(this.scene, { emitters: [...this.world.factories.flatMap((f) => f.emitters), ...this.world.chimneys.map((pos) => ({ pos, kind: 'smoke' }))], sakuraSpots, lamps: this.world.lamps, pond: POND });
     this.audio = new Audio(this.save.settings);
+    this.particles.extraLights = [this.transport.train.headlight];
+    this.facilityAnims = this.collectFacilityAnims();
     this.applyQuality();
+    this.prewarm();
 
     this.bindInput();
+    mark('ready');
     this.ui.progress(1, 'Ready.');
     this.ui.showMenu();
     this.camera.goal.set(-10, 0, -20); this.camera.viewGoal = 64;
@@ -183,12 +199,26 @@ export class Game {
   trackFactory(id) { this.tracked = id; const f = this.world.factories.find((q) => q.project.id === id); if (f) this.ui.toast(`Marked on your map: an undiscovered factory near (${f.gate.x | 0}, ${f.gate.z | 0}).`); }
 
   // ------------------------------------------------------------ settings
-  setQuality(name) { this.r.setQuality(name); this.save.settings.quality = name; this.applyQuality(); this.persist(); }
+  /** The player's choice (settings menu): persisted. The automatic fallback in trackFps() is session-only. */
+  setQuality(name) { this.r.setQuality(name); this.save.settings.quality = name; this.save.settings.qualityChosen = true; this.applyQuality(); this.persist(); }
   applyQuality() {
     const q = this.r.quality;
     this.lighting.setShadowSize(q.shadow);
     this.agents?.setCaps(q.visible);
-    if (this.particles) this.particles.mult = q.particles;
+    if (this.particles) { this.particles.mult = q.particles; this.particles.setLightBudget(q.lights ?? 12); }
+    if (this.started) this.prewarm(); // new light budget / shadow size = new shader variants: compile them off the frame
+  }
+
+  /** Compile every scene program for both lighting variants (daylight: no point lights; night: the lamp budget)
+   *  up-front, against the scene render target (its tone-mapping differs from the canvas), so dusk, dawn and quality
+   *  switches don't hitch on shader compilation. Uses KHR_parallel_shader_compile when available. */
+  prewarm() {
+    const r = this.r.renderer, p = this.particles; if (!p || !r.compileAsync) return;
+    const prevRT = r.getRenderTarget(), live = p.lightsLive;
+    try {
+      r.setRenderTarget(this.r.scenePass.rt);
+      for (const v of [true, false]) { p.setLightsLive(v); r.compileAsync(this.scene, this.camera.cam).catch(() => {}); }
+    } finally { r.setRenderTarget(prevRT); p.lightsLive = null; if (live != null) p.setLightsLive(live); }
   }
   persist() { this.save.clock = this.dayNight?.hour ?? this.save.clock; this.save.day = this.dayNight?.day ?? 1; SaveSystem.save(this.save); }
   resetSave() { this.save.discovered = []; this.persist(); this.ui.toast('Discoveries reset.'); }
@@ -205,11 +235,13 @@ export class Game {
     const night = this.dayNight.update(simDt, w);
     if (!this.paused) {
       this.player.update(dt);
-      this.transport.update(simDt, { night, player: null, agents: this.agents.agents });
+      const focusR = this.camera.view * 1.25 + 10;
+      this.transport.update(simDt, { night, player: null, agents: this.agents.agents, hour: this.dayNight.hour, day: this.dayNight.day, gameHours, focus: this.camera.target, radius: this.camera.view * 1.4 + 40 });
       this.coast.update(simDt);
-      this.agents.focus.copy(this.camera.target); this.agents.focusRadius = this.camera.view * 1.25 + 10;
+      this.agents.focus.copy(this.camera.target); this.agents.focusRadius = focusR; this.agents.timeScale = this.dayNight.timeScale;
       this.agents.update(simDt, this.dayNight.hour, this.dayNight.day);
       for (const f of this.world.factories) { for (const d of f.dynamic) d.update(t); }
+      this.updateFacilityAnims(t);
       this.world.update(t, simDt, this.dayNight.hour, this.transport.trains);
     }
     if (this.started) this.camera.follow(this.player.pos);
@@ -235,6 +267,28 @@ export class Game {
     this.r.render();
   }
 
+  /** Facility moving parts with their own userData.update(t) (clarifier bridges, fans, turbines…). Parts the
+   *  services drive themselves (the quay crane while loading; doors via setOpen) are left to Services. */
+  collectFacilityAnims() {
+    const driven = new Set();
+    for (const d of this.transport.services?.depots?.values() || []) for (const o of d?.dyn?.crane || []) driven.add(o);
+    const list = [], wp = new THREE.Vector3();
+    for (const poi of this.world.infra?.placed || []) for (const o of poi.dynamic || []) {
+      if (typeof o.userData?.update !== 'function' || driven.has(o)) continue;
+      o.getWorldPosition(wp); list.push({ o, x: wp.x, z: wp.z });
+    }
+    return list;
+  }
+
+  /** On-screen ones only (a generous box around the view; they're all small, so no frustum maths). */
+  updateFacilityAnims(t) {
+    const sv = this.transport.services; // depots register on the services' periodic scan: refresh the exclusions
+    if (sv && sv.depots.size !== this.animDepots) { this.animDepots = sv.depots.size; this.facilityAnims = this.collectFacilityAnims(); }
+    const L = this.facilityAnims; if (!L?.length) return;
+    const c = this.camera.target, r = this.camera.view * 1.3 + 25;
+    for (const a of L) if (Math.abs(a.x - c.x) < r && Math.abs(a.z - c.z) < r) a.o.userData.update(t);
+  }
+
   districtAt(p) {
     for (const d of DISTRICTS) {
       if (d.circle && Math.hypot(p.x - d.circle[0], p.z - d.circle[1]) < d.circle[2]) return d;
@@ -248,11 +302,26 @@ export class Game {
     this.fpsAcc += dt; this.fpsN++;
     if (this.fpsAcc > 0.5) {
       this.fps = this.fpsN / this.fpsAcc; this.fpsAcc = 0; this.fpsN = 0;
-      // automatic fallback: sustained low frame rate steps the quality down once per level
-      if (this.started && !document.hidden && document.hasFocus() && this.fps < 24) this.lowTime += 0.5; else this.lowTime = Math.max(0, this.lowTime - 0.5);
-      if (this.lowTime > 6 && this.r.qualityName !== 'low') {
-        const next = this.r.qualityName === 'high' ? 'medium' : 'low';
-        this.setQuality(next); this.lowTime = 0; this.ui.toast(`Graphics lowered to ${next.toUpperCase()} to keep things smooth.`);
+      const watching = this.started && !document.hidden && document.hasFocus();
+      if (!watching) { this.lowTime = Math.max(0, this.lowTime - 0.5); return; }
+      // 1) dynamic resolution: the frame is fill-bound, so trade a little 3D resolution (DOM UI stays crisp) for
+      //    frame rate before anything else. Down quickly on a dip, back up slowly, with a cool-down after a failed step up.
+      const R = this.r, now = performance.now();
+      this.dyn = this.dyn || { low: 0, high: 0, failUntil: 0, lastUp: 0 };
+      const D = this.dyn;
+      if (this.fps < 46) { D.low += 0.5; D.high = 0; } else if (this.fps > 57) { D.high += 0.5; D.low = 0; } else { D.low = Math.max(0, D.low - 0.5); D.high = 0; }
+      if (!this.noDynRes && D.low >= 1.5 && R.dynScale > R.dynFloor() + 1e-3) {
+        if (now - D.lastUp < 6000) D.failUntil = now + 30000; // just stepped up and dropped again: stay put for a while
+        R.setDynScale(R.dynScale - (this.fps < 36 ? 0.1 : 0.05)); D.low = 0;
+      } else if (!this.noDynRes && D.high >= 4 && R.dynScale < 1 && now > D.failUntil) { R.setDynScale(R.dynScale + 0.05); D.high = 0; D.lastUp = now; }
+      // 2) automatic fallback (session only — never overwrites the saved choice): only when the resolution governor is
+      //    already at its floor and the frame rate stays very low with the tab focused
+      const floor = R.dynScale <= R.dynFloor() + 1e-3;
+      if (floor && this.fps < 24) this.lowTime += 0.5; else this.lowTime = Math.max(0, this.lowTime - 0.5);
+      if (this.lowTime > 8 && R.qualityName !== 'low') {
+        const next = R.qualityName === 'high' ? 'medium' : 'low';
+        R.setQuality(next); this.applyQuality(); this.lowTime = 0;
+        this.ui.toast(`Graphics lowered to ${next.toUpperCase()} for this session to keep things smooth.`);
       }
     }
   }

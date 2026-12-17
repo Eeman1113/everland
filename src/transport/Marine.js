@@ -22,6 +22,7 @@ import { waveY, waveSlope, waveAmp, FxPool, characterClone } from '../world/Ocea
 import { frameAt } from '../world/Beach.js';
 import { glowMat } from '../renderer/materials.js';
 import { G } from '../renderer/shaderPatch.js';
+import { bus } from '../core/EventBus.js';
 
 const TAU = Math.PI * 2;
 const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -181,9 +182,19 @@ class Ferry extends Boat {
   dist() { return (((this.berthS - this.s) % this.path.length) + this.path.length) % this.path.length; }
   targetSpeed() { const d = this.dist(); return this.state === 'dwell' ? 0 : d < 160 ? Math.max(0.35, Math.sqrt(2 * 0.09 * d)) : this.vmax; }
   advance(dt) {
-    if (this.state === 'dwell') { this.v = 0; if ((this.timer -= dt) <= 0) { this.state = 'run'; this.s = (this.berthS + 0.6) % this.path.length; } return 0; }
+    if (this.state === 'dwell') {
+      this.v = 0;
+      if ((this.timer -= dt) <= 0) { this.state = 'run'; this.s = (this.berthS + 0.6) % this.path.length; bus.emit('ferry:depart', { terminalId: this.terminalId, pos: this.berthPos, boarded: this.boarding }); }
+      return 0;
+    }
     const d = this.dist(), step0 = this.v * dt;
-    if (d < 120 && d <= step0 + 0.05) { this.s = this.berthS; this.v = 0; this.state = 'dwell'; this.timer = 45; return d; }
+    if (d < 120 && d <= step0 + 0.05) {
+      this.s = this.berthS; this.v = 0; this.state = 'dwell'; this.timer = 45;
+      // passengers: the people agent may spawn arriving visitors / board waiting citizens on these events
+      this.alighting = 4 + Math.floor(Math.random() * 12); this.boarding = 3 + Math.floor(Math.random() * 10);
+      bus.emit('ferry:arrive', { terminalId: this.terminalId, pos: this.berthPos, dwell: 45, alighting: this.alighting, boarding: this.boarding });
+      return d;
+    }
     return super.advance(dt);
   }
 }
@@ -269,7 +280,8 @@ export class Marine {
     new Boat(this, D.cargoA, cargoLane, cargoLane.length * 0.08);
     new Boat(this, D.cargoB, contLane, contLane.length * 0.55);
     // ferry: round-island at 240 m with an approach to the south jetty's berth
-    this.ferry = this.ferryRoute(L.pier);
+    this.terminal = this.portBerth();
+    this.ferry = this.ferryRoute(this.terminal || L.pier);
     // fishing boats
     const fish = lane(146, { wobble: 2.5, k: 5, ph: 1 });
     for (let i = 0; i < 3; i++) new FishingBoat(this, D.fishing, fish, fish.length * (i / 3 + 0.05));
@@ -299,16 +311,56 @@ export class Marine {
     this.buoys = new Buoys(this, buoys.filter((b) => coastDistance(b.x, b.z) < -6));
   }
 
+  /**
+   * Ferry berth of the port facility (world.facilities, kind 'port', berths[{kind:'ferry'}]) if the foundation
+   * placed one: returns a pier-like { t, off, berth, terminalId } in coast coordinates; else null (south jetty).
+   */
+  portBerth() {
+    const W = this.beach?.world, F = W?.facilities; if (!F?.size) return null;
+    for (const p of F.values()) {
+      if (p.kind !== 'port' && p.kind !== 'ferryTerminal') continue;
+      const b = (p.berths || []).find((q) => q.kind === 'ferry') || (p.kind === 'ferryTerminal' ? p.berths?.[0] : null); if (!b?.pos) continue;
+      let best = null, be = 1e9;
+      for (let i = 0; i < 4000; i++) { // coast parameter whose outward normal passes through the berth
+        const t = i / 4000, q = shorePoint(t, 0), dx = b.pos.x - q.x, dz = b.pos.z - q.z, o = dx * q.nx + dz * q.nz, lat = Math.abs(dx * q.nz - dz * q.nx);
+        if (o > 4 && lat + o * 0.02 < be) { be = lat + o * 0.02; best = { t, off: o }; }
+      }
+      if (!best || be >= 25) continue;
+      // lie alongside the quay: the hull's axis follows the berth yaw (flipped to the clockwise run), held off the
+      // quay wall by half the beam + fenders
+      const q = shorePoint(best.t, 0), tx = -q.nz, tz = q.nx; let ux = Math.sin(b.rot || 0), uz = Math.cos(b.rot || 0);
+      if (ux * tx + uz * tz < 0) { ux = -ux; uz = -uz; }
+      const hold = 2.5; let bx = b.pos.x + q.nx * hold, bz = b.pos.z + q.nz * hold;
+      if (p.quayEdge?.length === 2) { // keep the whole hull alongside the quay wall (not over the beach past its end)
+        const [e0, e1] = p.quayEdge, a0 = (e0.x - bx) * ux + (e0.z - bz) * uz, a1 = (e1.x - bx) * ux + (e1.z - bz) * uz;
+        const lo = Math.min(a0, a1) + DEF.ferry.len / 2 + 3, hi = Math.max(a0, a1) - DEF.ferry.len / 2 - 3;
+        const sh = lo > hi ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, 0)); bx += ux * sh; bz += uz * sh;
+      }
+      return { t: best.t, off: best.off + hold, u: [ux, uz], n: [q.nx, q.nz], berth: { x: bx, z: bz, yaw: Math.atan2(ux, uz) }, terminalId: p.id };
+    }
+    return null;
+  }
+
   ferryRoute(pier) {
     if (!pier) return null;
-    const pts = [], T = pier.t, ring = 162;
-    const push = (t, o) => { const p = shorePoint(t, o); pts.push([p.x, p.z]); };
+    const pts = [], T = pier.t, ring = 162, o = Math.min(pier.off ?? 57.5, 140);
+    const push = (t, off) => { const p = shorePoint(t, off); pts.push([p.x, p.z]); };
     // berth (heading clockwise = west along the south coast), out to the ring, round the island, back in from the east
-    push(T, 57.5); push(T + 0.014, 62); push(T + 0.028, 82); push(T + 0.044, 118); push(T + 0.062, 150);
-    for (let t = T + 0.085; t < T + 1 - 0.07; t += 0.012) push(t, ring);
-    push(T - 0.062, 150); push(T - 0.044, 118); push(T - 0.028, 82); push(T - 0.014, 62);
+    const k = (v) => Math.max(v, o + (v - 57.5) * 0.6);
+    if (pier.u) { // port berth: straight run-in along the quay, then out to the ring
+      const [ux, uz] = pier.u, [nx, nz] = pier.n, B = pier.berth, P = (a, n) => pts.push([B.x + ux * a + nx * n, B.z + uz * a + nz * n]);
+      P(0, 0); P(35, 1.5); P(75, 12); push(T + 0.044, k(118)); push(T + 0.062, Math.max(150, o + 20));
+      for (let t = T + 0.085; t < T + 1 - 0.07; t += 0.012) push(t, Math.max(ring, o + 30));
+      push(T - 0.062, Math.max(150, o + 20)); push(T - 0.044, k(118)); P(-75, 12); P(-35, 1.5);
+    } else {
+      push(T, o); push(T + 0.014, k(62)); push(T + 0.028, k(82)); push(T + 0.044, k(118)); push(T + 0.062, Math.max(150, o + 20));
+      for (let t = T + 0.085; t < T + 1 - 0.07; t += 0.012) push(t, Math.max(ring, o + 30));
+      push(T - 0.062, Math.max(150, o + 20)); push(T - 0.044, k(118)); push(T - 0.028, k(82)); push(T - 0.014, k(62));
+    }
     const path = new SplinePath(pts, { closed: true, step: 2 });
-    return new Ferry(this, DEF.ferry, path, path.project(pier.berth.x, pier.berth.z));
+    const f = new Ferry(this, DEF.ferry, path, path.project(pier.berth.x, pier.berth.z));
+    f.terminalId = pier.terminalId || 'south-jetty'; f.berthPos = { x: pier.berth.x, z: pier.berth.z };
+    return f;
   }
 
   /** Look-out ahead: slow for anything in the corridor in front; lower priority yields in crossings. */

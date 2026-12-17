@@ -1,9 +1,18 @@
 import * as THREE from 'three';
-import { Agent } from './Agent.js';
+import { Agent, SLOT_GRID, SLOT_CELL } from './Agent.js';
 import { decide, ACTIVITY, ACTIVITY_LABEL, OUTDOOR } from './Schedule.js';
 import { CHAR_SCALE } from './CharacterViews.js';
-import { GIVEN, FAMILY, OCCUPATIONS, PERSONALITIES, CHARACTER_MODELS, CHATTER, CHATTER_BY } from '../data/citizens.js';
+import { PERSONALITIES, CHARACTER_MODELS, CHATTER, CHATTER_BY } from '../data/citizens.js';
+import { OCC, OCCUPATIONS, SECTOR_LABEL } from '../data/occupations.js';
+import { STATUS, STATUS_OCC, SCHOOL_KIND } from './population/Demographics.js';
+import { HouseholdGenerator } from './population/HouseholdGenerator.js';
+import { PopulationLOD, NEAR, FAR } from './population/PopulationLOD.js';
+import { DailyLife } from './population/DailyLife.js';
+import { EmploymentManager } from './employment/EmploymentManager.js';
+import { ShiftManager } from './employment/ShiftManager.js';
+import { Workplace } from './employment/Workplace.js';
 import { STATION, SKY } from '../data/layout.js';
+import { GIVEN as GIVEN_LIST, FAMILY as FAMILY_LIST } from '../data/citizens.js';
 import { rng } from '../world/procedural/kit.js';
 import { bus } from '../core/EventBus.js';
 
@@ -16,11 +25,16 @@ const SIT_BACK = 0.62;       // bench POIs sit in front of the bench: shift sitt
 const SIT_Y = 0.0;           // extra root height while sitting
 const PLATFORM_EDGE_Z = STATION.platformZ - 1.8; // last walkable strip before the tracks
 const TRAIN_HALF = 13;       // half length of the train's door zone along the platform
-const SOCIAL = new Set(['square', 'park', 'bench', 'garden', 'river', 'platform', 'tram', 'hana', 'yatai', 'shrine', 'break', 'stroll']);
+const SOCIAL = new Set(['square', 'park', 'bench', 'garden', 'river', 'platform', 'tram', 'hana', 'yatai', 'shrine', 'break', 'stroll', 'recess', 'family', 'sightsee', 'schoolrun', 'sports']);
 const HANA_EDGE = (SKY?.gauge ?? 1.9) + 2.25; // Hana platform edge offset from the line's centreline (SkyLine.buildPlatforms)
 const SCRIPTED = new Set(['hanaWait', 'hanaBoard', 'hanaExit', 'board']);
-const SPREAD = { yatai: 1.6, square: 2.4, park: 2.2, platform: 1.2, tram: 1.1, river: 1.4, garden: 1.6, shrine: 1.5, work: 0.6, break: 1.6, station: 1.0, stroll: 1.8 };
+// Transit vs the compressed clock (1 game hour = 30 real s while vehicles move in real time): a rider only heads
+// for a stop if a vehicle is due within TRANSIT_SLACK real seconds of their arrival there, and gives up after WAIT_MAX.
+const WALK_MS = 1.3, TRANSIT_SLACK = 15, WAIT_MAX = 25;
+const SPREAD = { yatai: 1.6, square: 2.4, park: 2.2, platform: 1.2, tram: 1.1, river: 1.4, garden: 1.6, shrine: 1.5, work: 0.6, break: 1.6, station: 1.0, stroll: 1.8, recess: 2.6, sightsee: 2, sports: 3, family: 1.2, schoolrun: 2.2, respond: 2, patrol: 1.2 };
 
+const CIVVY = CHARACTER_MODELS.filter((k) => k !== 'character-worker'); // the hard-hat model is for workers only
+const hashStr = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const hash = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 
@@ -35,11 +49,23 @@ export class AgentManager {
     this.grid = new Map();
     this.weatherName = 'clear'; this.day = 1;
     bus.on('weather', (w) => { this.rain = w === 'rain'; this.weatherName = w; });
+    this.shifts = new ShiftManager(this);
+    this.lod = new PopulationLOD(this);
+    this.life = new DailyLife(this);
+    this.households = [];
   }
 
+  /**
+   * Populate the town. The population comes from the housing (households fill homes up to an occupancy set by
+   * the quality preset: `count` is the preset's citizen budget, 180 = medium) and the workplaces (jobs hire
+   * residents; unfilled jobs bring in a capped number of off-island commuters), plus hotel tourists.
+   */
   spawn(count, hour, day) {
-    this.population = count; this.hour = hour; this.day = day;
-    const r = this.rnd, P = this.world.pois;
+    this.hour = hour; this.day = day; this.budget = count;
+    const P = this.world.pois, scale = count / 180;
+    for (const a of this.agents) if (a.view) { this.views.release(a.view); a.view = null; }
+    for (const a of this.agents) a.slot = null;
+    this.agents = []; this.queue = []; this.job = null; SLOT_GRID.clear();
     // outer districts are lived in too: the cottages, bookshops and workshops of the forks / writers / tools quarters
     const districtHomes = [];
     for (const b of this.world.projectBuildings || []) {
@@ -47,57 +73,133 @@ export class AgentManager {
       const poi = P.factory.find((f) => f.project === b.project); if (poi) districtHomes.push({ pos: poi.pos, cap: 2, district: b.district, name: b.project?.name });
     }
     this.districtHomes = districtHomes;
-    // home slots with capacity; workers live near their work (short, believable commutes)
-    const slots = [...P.home.map((h) => ({ h, left: h.cap || 3 })), ...districtHomes.map((h) => ({ h, left: h.cap }))];
-    const homeFor = (wp) => {
-      let best = null, bd = 1e9;
-      for (let k = 0; k < 10; k++) {
-        const s = slots[Math.floor(r() * slots.length)]; if (s.left <= 0) continue;
-        const d = wp?.pos ? Math.hypot(s.h.pos.x - wp.pos.x, s.h.pos.z - wp.pos.z) : r();
-        if (d < bd) { bd = d; best = s; }
-      }
-      best ||= slots.find((s) => s.left > 0) || slots[Math.floor(r() * slots.length)];
-      best.left--; return best.h;
-    };
-    const staff = new Map();
-    const factoryOcc = OCCUPATIONS.find((o) => o.id === 'factory');
-    const realF = P.factory.filter((f) => f.factory), projF = P.factory.filter((f) => !f.factory);
-    const pickShop = (arr) => { let best = null; for (const s of arr || []) { const n = staff.get(s) || 0; if (n < 3 && (!best || n < (staff.get(best) || 0))) best = s; } return best; };
-    const workPoi = (o) => {
-      switch (o.work) {
-        case 'shop': case 'food': case 'cafe': {
-          const s = pickShop(P[o.work]); if (!s) return workPoi(factoryOcc).concat([factoryOcc]); // town has no room: works in a studio instead
-          staff.set(s, (staff.get(s) || 0) + 1);
-          return [s, this.keeperSpot(s)];
-        }
-        case 'factory': {
-          const pool = realF.length && (r() < 0.45 || !projF.length) ? realF : projF;
-          const f = pool[Math.floor(r() * pool.length)]; return [f, f.spots[Math.floor(r() * f.spots.length)]];
-        }
-        case 'station': { const s = P.station[0]; return [s, s.spots[Math.floor(r() * s.spots.length)]]; }
-        case 'centre': { const c = P.centre[0]; return [c, c.pos.clone().add(new THREE.Vector3((r() - 0.5) * 5, 0, 2.5 + r() * 2))]; }
-        case 'garden': { const g = P.garden[Math.floor(r() * P.garden.length)]; return [g, g.pos]; }
-        case 'commute': return [{ pos: this.world.stationGate }, this.world.stationGate];
-        default: return [null, null];
-      }
-    };
-    const totalW = OCCUPATIONS.reduce((s, o) => s + o.weight, 0);
-    for (let i = 0; i < count; i++) {
-      let k = r() * totalW, occ = OCCUPATIONS[0]; for (const o of OCCUPATIONS) { k -= o.weight; if (k <= 0) { occ = o; break; } }
-      const [wp, ws, swap] = workPoi(occ); if (swap) occ = swap;
-      const a = new Agent(i, {
-        name: `${GIVEN[Math.floor(r() * GIVEN.length)]} ${FAMILY[Math.floor(r() * FAMILY.length)]}`,
-        occupation: occ, personality: PERSONALITIES[Math.floor(r() * PERSONALITIES.length)],
-        model: occ.model && r() < 0.6 ? occ.model : CHARACTER_MODELS[Math.floor(r() * CHARACTER_MODELS.length)],
-        home: homeFor(occ.work === 'commute' ? { pos: this.world.stationGate } : wp), workPoi: wp, workSpot: ws ? ws.clone() : null,
-        sleepAt: 22.5 + r() * 1.5, wakeAt: 5.5 + r() * 1.5 + (occ.id === 'retiree' ? 1 : 0), homeBy: 20.5 + r() * 2,
-        lunchAt: 11.8 + r() * 1.1, size: (occ.id === 'student' ? 0.86 : 0.95) + r() * 0.1, umbrellaColor: Math.floor(r() * 8),
+    const homes = [
+      ...P.home.map((h) => ({ poi: h, cap: h.cap || 3, kind: (h.cap || 3) > 5 ? 'apartment' : 'house' })),
+      ...(P.apartment || []).filter((p) => p.pos).map((p) => ({ poi: p, cap: p.capacity?.residents ?? p.cap ?? p.capacity?.visitors ?? 12, kind: 'apartment' })),
+      ...districtHomes.map((h) => ({ poi: h, cap: h.cap, kind: 'cottage' })),
+    ];
+    const occupancy = Math.min(0.95, Math.max(0.35, 0.86 * scale));
+    const households = (this.households = HouseholdGenerator.generate(homes, { occupancy }));
+    this.housingCapacity = households.capacity; this.homeCount = households.homes;
+    this.infants = 0;
+    const byUid = new Map();
+    const mk = (m, hh, status, home) => {
+      const r = rng(m.seed + 1); r();
+      const a = new Agent(this.agents.length, {
+        uid: m.uid, name: `${m.given} ${m.family}`, age: m.age, status, household: hh, home,
+        occupation: STATUS_OCC[status] || STATUS_OCC.outside, job: null, personality: PERSONALITIES[Math.floor(r() * PERSONALITIES.length)],
+        model: CIVVY[Math.floor(r() * CIVVY.length)], umbrellaColor: Math.floor(r() * 8), seedR: r,
+        size: (STATUS[status]?.size ?? 1) * (0.95 + r() * 0.1), lunchAt: 11.8 + r() * 1.1,
       });
-      a.day = day;
-      if (wp && ['shop', 'food', 'cafe'].includes(occ.work)) { a.frontKeeper = staff.get(wp) === 1; if (!a.frontKeeper) a.workSpot = null; }
-      this.agents.push(a);
-      this.placeInitial(a, hour);
+      a.day = day; this.agents.push(a); byUid.set(m.uid, a); return a;
+    };
+    for (const hh of households) {
+      const hasSmall = hh.members.some((m) => m.age < 5), adults = hh.members.filter((m) => m.age >= 18 && m.age < 67);
+      hh.members.forEach((m) => {
+        if (m.band === 'infant') { this.infants++; m.simulated = false; return; }
+        let st;
+        if (m.band === 'toddler') st = 'toddler';
+        else if (m.band === 'primary') st = 'primary';
+        else if (m.band === 'secondary') st = 'secondary';
+        else if (m.band === 'senior') st = 'retiree';
+        else if (m.band === 'young' && (m.seed % 100) < 58) st = 'student';
+        else if (hasSmall && adults.length >= 2 && m === adults[1] && (m.seed % 100) < 65) st = 'caregiver';
+        else if ((m.seed % 100) < 4) st = 'outside';
+        else st = 'labour';
+        m.simulated = true; mk(m, hh, st, hh.home);
+      });
     }
+    // ---- employment
+    this.jobs?.dispose?.();
+    this.jobs = new EmploymentManager(this); this.jobs.build();
+    const labour = this.agents.filter((a) => a.status === 'labour');
+    const { left, vacancies } = this.jobs.hire(labour);
+    // residents without a local job: a few look for work, most take the train to the city
+    const commuteOcc = OCC.get('commuter'), gate = this.world.stationGate;
+    const cw = (this.commuteWp = new Workplace({ id: 'commute', pos: gate.clone(), name: 'Train to the city', staffSpots: [gate] }, 'commute', 0));
+    const seekers = Math.round(labour.length * 0.07);
+    left.forEach((a, i) => {
+      if (i < seekers) { a.status = 'jobseeker'; a.occupation = STATUS_OCC.jobseeker; return; }
+      cw.addSlots(commuteOcc, 1); this.jobs.assign(a, commuteOcc, cw, cw.staff.length); a.job.spot = gate.clone();
+    });
+    // unfilled local jobs: a capped number of workers commute in from the mainland
+    const inCap = Math.round(this.agents.length * 0.3 * Math.min(1.2, scale));
+    const offIsland = { pos: gate.clone(), offIsland: true, name: 'the mainland' };
+    let inbound = 0;
+    for (const s of vacancies) {
+      if (inbound >= inCap) break;
+      const k = s.wp.free(s.occ.id); if (k <= 0) continue;
+      const uid = `in-${s.wp.id}-${s.occ.id}-${s.k}`;
+      const r = rng(hashStr(uid)); r();
+      const a = mk({ uid, age: 24 + Math.floor(r() * 38), given: GIVEN_LIST[Math.floor(r() * GIVEN_LIST.length)], family: FAMILY_LIST[Math.floor(r() * FAMILY_LIST.length)], seed: Math.floor(r() * 1e9) }, null, 'inCommuter', offIsland);
+      this.jobs.assign(a, s.occ, s.wp, s.k); a.status = 'inCommuter'; inbound++;
+    }
+    this.vacancies = vacancies.filter((s) => s.wp.free(s.occ.id) > 0).length;
+    // ---- tourists: hotel guests (or B&B guests in the cottages while the town has no hotel)
+    const hotels = (P.hotel || []).filter((h) => h.pos);
+    const nT = hotels.length ? Math.round(hotels.reduce((s, h) => s + (h.capacity?.visitors ?? 24), 0) * 0.55 * Math.min(1.2, scale)) : Math.round(this.agents.length * 0.04);
+    for (let i = 0; i < nT; i++) {
+      const uid = `tour-${i}`, r = rng(hashStr(uid)); r();
+      const home = hotels.length ? hotels[i % hotels.length] : (districtHomes[Math.floor(r() * districtHomes.length)] || P.home[0]);
+      mk({ uid, age: 19 + Math.floor(r() * 50), given: GIVEN_LIST[Math.floor(r() * GIVEN_LIST.length)], family: FAMILY_LIST[Math.floor(r() * FAMILY_LIST.length)], seed: Math.floor(r() * 1e9) }, null, 'tourist', home);
+    }
+    // ---- per-person routine: schools, guardians, sleep, look
+    const schoolOf = (a) => { for (const k of SCHOOL_KIND[a.status] || []) { const L = (P[k] || []).filter((p) => p.pos); if (L.length) { let b = L[0]; for (const p of L) if (p.pos.distanceToSquared(a.home.pos) < b.pos.distanceToSquared(a.home.pos)) b = p; return Object.assign(b, { kind: b.kind || k }); } } return null; };
+    for (const a of this.agents) {
+      const r = a.seedR;
+      a.school = SCHOOL_KIND[a.status] ? schoolOf(a) : null;
+      if (a.household && a.age < 18) {
+        const gu = a.household.members.find((m) => m.uid === a.household.members.find((x) => x.uid === a.uid)?.guardian);
+        const g = (gu && byUid.get(gu.uid)) || null;
+        // the caregiver / grandparent at home takes the kids when there is one
+        const carer = a.household.members.map((m) => byUid.get(m.uid)).find((b) => b && (b.status === 'caregiver' || b.status === 'retiree')) || g;
+        a.guardian = carer; if (carer) (carer.kids ||= []).push(a);
+      }
+      if (a.job?.occ.model && r() < 0.6) a.model = a.job.occ.model;
+      a.uniform = a.job?.occ.uniform || null;
+      this.routine(a, r); this.nightOwl(a, r);
+      a.pos.copy(a.home.pos); a.prev.copy(a.pos);
+    }
+    for (const a of this.agents) this.placeInitial(a, hour);
+    this.jobs.retireScriptedBeachStaff();
+    // pre-build the uniform materials (a recoloured 64×256 palette each) so nobody's first shift hitches a frame
+    for (const u of new Set(this.agents.map((a) => a.uniform).filter(Boolean))) this.views.uniformMaterial?.(u);
+    this.population = this.agents.length;
+  }
+
+  /** Sleep / wake / home-by times from age and shift (night workers sleep in the day). */
+  routine(a, r) {
+    const st = a.status, sh = a.job?.shift;
+    a.homeBy = 19.8 + r() * 1.8; // most head home 19:45–21:35 (walks are long on the grown island): home by ~22:00
+    if (st === 'toddler') { a.sleepAt = 19.5 + r() * 0.6; a.wakeAt = 6.4 + r() * 0.5; a.homeBy = 18; return; }
+    if (st === 'primary') { a.sleepAt = 20.5 + r() * 0.7; a.wakeAt = 6.5 + r() * 0.5; a.homeBy = 18.2 + r() * 0.6; return; }
+    if (st === 'secondary') { a.sleepAt = 22.2 + r(); a.wakeAt = 6.3 + r() * 0.6; a.homeBy = 19.5 + r(); return; }
+    if (st === 'retiree') { a.sleepAt = 21.5 + r() * 1.2; a.wakeAt = 5.5 + r() * 1.5; a.homeBy = 19 + r() * 1.5; return; }
+    if (sh && a.job.occ.task !== 'commute') {
+      const [s, e] = sh;
+      if (s >= 4 && s < 11) { a.wakeAt = s - 1.1 - r() * 0.5; a.sleepAt = (a.wakeAt - 7.3 + 24) % 24; if (a.sleepAt < 20 && a.sleepAt > 12) a.sleepAt = 21.5; }
+      else if (s >= 11 && s < 19.5) { a.sleepAt = (e + 0.8 + r() * 0.6) % 24; a.wakeAt = (a.sleepAt + 7.5) % 24; a.homeBy = (e + 0.5) % 24 > 12 ? 23.5 : 23.9; }
+      else { a.sleepAt = (e + 1.2 + r() * 0.6) % 24; a.wakeAt = (a.sleepAt + 7) % 24; a.homeBy = 23.9; }
+      return;
+    }
+    a.sleepAt = 22.5 + r() * 1.5; a.wakeAt = 5.5 + r() * 1.5;
+  }
+
+  /** A few adults are night owls (personality-weighted): out at the izakaya / yatai / promenade until 23:30–01:00,
+   *  a smaller set until 01:00–03:00 (weekends a little later, see Schedule.decide). Never past a morning shift. */
+  nightOwl(a, r) {
+    const st = a.status;
+    if (!['labour', 'student', 'caregiver', 'outside', 'tourist'].includes(st) || a.home?.offIsland) return;
+    const s0 = a.job?.shift?.[0];
+    if (s0 != null && s0 < 9.5 && s0 > 4) return; // early shift tomorrow: no late nights
+    if (s0 != null && (s0 >= 19.5 || s0 < 4)) return; // night workers already have their own rhythm
+    const k = { social: 2.1, foodie: 1.5, active: 0.8, shopper: 1, quiet: 0.35 }[a.personality?.id] ?? 1;
+    if (r() > 0.075 * k * (st === 'student' ? 1.5 : st === 'tourist' ? 1.3 : 1)) return;
+    const late = r() < 0.28 && (s0 == null || s0 >= 11);
+    a.nightOwl = late ? 2 : 1;
+    a.homeBy = late ? 25 + r() * 2.2 : 23.4 + r() * 1.5; // > 24 = after midnight
+    if (s0 != null) a.homeBy = Math.min(a.homeBy, s0 + 24 - 9.2); // still 8 h of sleep before the shift
+    a.sleepAt = (a.homeBy + 0.3) % 24; a.wakeAt = (a.sleepAt + 7.6) % 24;
   }
 
   /** Where a shopkeeper stands: just outside the door, on the street side, facing passers-by. */
@@ -111,7 +213,23 @@ export class AgentManager {
   }
 
   choose(a, hour) {
-    const g = decide(a, hour, this.world, this.rnd, { rain: this.rain, dow: this.day % 7, weather: this.weatherName, now: this.gameTime });
+    const env = { rain: this.rain, dow: this.day % 7, weather: this.weatherName, now: this.gameTime };
+    let g = this.shifts.workGoal(a, hour, env);
+    // off-island workers go home on the train once their shift is over
+    if (!g && a.home.offIsland) {
+      // the main line calls every ~1–1.5 real minutes (2–3 game hours): rather than queue on the platform that long,
+      // have a drink near the station and set off when a train is nearly due
+      const gate = this.world.stationGate, eta = this.transport?.trainEta ? this.transport.trainEta() : 0;
+      const lead = eta - Math.hypot(gate.x - a.pos.x, gate.z - a.pos.z) / WALK_MS - 12; // real seconds to spare
+      const P = this.world.pois, bar = lead > 15 ? this.life.nearest({ pos: gate }, [...(P.food || []), ...(P.cafe || [])]) : null;
+      if (bar && lead > 60 && Math.hypot(bar.pos.x - gate.x, bar.pos.z - gate.z) < 140) {
+        const hrs = Math.min(1.5, Math.max(0.1, (lead * Math.max(1, this.timeScale || 1)) / 30 - 0.15));
+        return { kind: bar.kind === 'cafe' ? 'cafe' : 'eat', poi: bar, duration: hrs, indoors: true };
+      }
+      // otherwise to the station: wait in the concourse (indoors) and only go up to the platform when a train is due
+      return { kind: 'commute', poi: { pos: gate }, leave: true, concourse: eta > 22 };
+    }
+    g ||= this.life.goal(a, hour, env) || decide(a, hour, this.world, this.rnd, env);
     if (g.kind === 'beach') { // BeachLife reserves a towel / chair / swim / court… (a full beach → a stroll in the park)
       const b = this.beachLife?.goal(a, g, this);
       if (b) return b;
@@ -126,7 +244,11 @@ export class AgentManager {
   /** A stall serves a handful at a time: queue elsewhere (another stall, a restaurant, a bento on a bench). */
   stallGoal(a, g) {
     const P = this.world.pois;
-    const load = (p) => { let n = 0; for (const b of this.agents) if (b !== a && b.goal?.poi === p && b.goal.kind === 'yatai' && (b.state === 'activity' || b.state === 'walking')) n++; return n; };
+    if (this._stallT !== this.gameTime) { // stall queues, counted once per tick
+      this._stallT = this.gameTime; const L = (this._stallLoad ||= new Map()); L.clear();
+      for (const b of this.agents) if (b.goal?.kind === 'yatai' && (b.state === 'activity' || b.state === 'walking')) L.set(b.goal.poi, (L.get(b.goal.poi) || 0) + 1);
+    }
+    const load = (p) => (this._stallLoad.get(p) || 0) - (a.goal?.poi === p && a.goal.kind === 'yatai' ? 1 : 0);
     const stalls = [...P.yatai].sort((p, q) => p.pos.distanceToSquared(a.pos) - q.pos.distanceToSquared(a.pos));
     for (const s of [g.poi, ...stalls]) if (load(s) < 4) return { ...g, poi: s };
     if (P.food.length && this.hour >= 10.5 && this.hour < 21) return { kind: 'eat', poi: P.food[Math.floor(this.rnd() * P.food.length)], duration: g.duration + 0.2 };
@@ -151,8 +273,9 @@ export class AgentManager {
   placeInitial(a, hour) {
     const g = this.choose(a, hour);
     if (g.kind === 'commute') {
-      if (hour < a.occupation.shift[0]) { this.beginActivity(a, { kind: 'sleep', poi: a.home, duration: a.occupation.shift[0] - 0.8 - hour }); a.pos.copy(this.doorPoint(a, a.home)); a.prev.copy(a.pos); return; }
-      a.state = 'away'; a.returnAt = this.abs(a.occupation.shift[1]); a.pos.copy(this.world.stationGate); return;
+      const inst = this.shifts.instance(a);
+      if (g.leave || !inst) { a.state = 'away'; a.returnAt = this.shifts.nextStart(a) - 0.45; a.pos.copy(this.world.stationGate); a.prev.copy(a.pos); return; } // off-island
+      if (this.gameTime >= inst.start) { a.state = 'away'; a.awayShift = inst.start; a.returnAt = inst.end; a.pos.copy(this.world.stationGate); a.prev.copy(a.pos); return; }
     }
     const d = this.destFor(a, g);
     a.pos.set(d.x, 0, d.z);
@@ -172,15 +295,20 @@ export class AgentManager {
 
   slotTaken(a, x, z, gap = SLOT_GAP) {
     const g2 = gap * gap;
-    for (const b of this.agents) if (b !== a && b.slot && (b.slot.x - x) ** 2 + (b.slot.z - z) ** 2 < g2) return true;
+    const c0 = Math.floor((x - gap) / SLOT_CELL), c1 = Math.floor((x + gap) / SLOT_CELL), r0 = Math.floor((z - gap) / SLOT_CELL), r1 = Math.floor((z + gap) / SLOT_CELL);
+    for (let i = c0; i <= c1; i++) for (let j = r0; j <= r1; j++) {
+      const cell = SLOT_GRID.get(i * 65536 + j); if (!cell) continue;
+      for (const b of cell) if (b !== a && (b.slot.x - x) ** 2 + (b.slot.z - z) ** 2 < g2) return true;
+    }
     return false;
   }
 
   /** Reserve a free, walkable (off-road) standing spot near (x,z): personal offset first, then a golden spiral outwards. */
   claim(a, x, z, kind) {
-    const off = this.spread(a, kind), base = [[x + off.x, z + off.z]];
-    for (let k = 1; k < 64; k++) { const ang = a.id * 1.7 + k * 2.399963, rr = 0.5 * Math.sqrt(k); base.push([x + off.x * 0.5 + Math.cos(ang) * rr, z + off.z * 0.5 + Math.sin(ang) * rr]); }
-    for (const [px, pz] of base) {
+    const off = this.spread(a, kind);
+    for (let k = 0; k < 64; k++) { // personal offset first, then a golden spiral (no per-call arrays: this runs a lot)
+      const ang = a.id * 1.7 + k * 2.399963, rr = 0.5 * Math.sqrt(k);
+      const px = k ? x + off.x * 0.5 + Math.cos(ang) * rr : x + off.x, pz = k ? z + off.z * 0.5 + Math.sin(ang) * rr : z + off.z;
       const c = this.nav.costAtWorld(px, pz);
       if (c <= 0 || c >= 3 || this.slotTaken(a, px, pz)) continue;
       a.slot = { x: px, z: pz }; return a.slot;
@@ -197,7 +325,7 @@ export class AgentManager {
       const x = p.x + Math.cos(ang) * rr, z = p.z + Math.sin(ang) * rr;
       const c = this.nav.costAtWorld(x, z); if (c <= 0 || c >= 3) continue;
       let busy = false;
-      for (const b of this.agents) if (b !== a && b.visibleInWorld && (b.pos.x - x) ** 2 + (b.pos.z - z) ** 2 < 0.4) { busy = true; break; }
+      for (const b of this.nearList || this.agents) if (b !== a && b.visibleInWorld && (b.pos.x - x) ** 2 + (b.pos.z - z) ** 2 < 0.4) { busy = true; break; }
       if (!busy) return new THREE.Vector3(x, 0, z);
       fallback ||= new THREE.Vector3(x, 0, z);
     }
@@ -206,18 +334,19 @@ export class AgentManager {
 
   isIndoors(a, g) {
     const spec = ACTIVITY[g.kind] || {};
-    const staffInside = g.kind === 'work' && ['shop', 'food', 'cafe'].includes(a.occupation.work) && !a.frontKeeper;
-    return !!(spec.indoors || g.indoors || staffInside);
+    return !!(spec.indoors || g.indoors);
   }
 
   /** Final standing point for a goal (reserving it), or the door for indoor goals. */
   destFor(a, g) {
+    if (g.kind === 'commute' && g.concourse) return this.world.stationGate; // station door: wait inside (see onArrive)
     if (g.kind === 'commute') { // straight to a free spot on the platform
       const spots = this.world.platformWait, s = spots[(a.id * 7 + Math.floor(this.rnd() * 3)) % spots.length];
       return this.claim(a, s.x, Math.min(s.z + 0.6, STATION.platformZ + 1.4), 'platform') || this.claim(a, s.x, s.z, 'square') || s;
     }
     if (this.isIndoors(a, g)) { a.slot = null; return this.doorPoint(a, g.poi); }
     if (g.seat) { a.slot = { x: g.spot.x, z: g.spot.z }; return g.spot; }
+    if (g.perch && g.spot) { a.slot = { x: g.perch.x, z: g.perch.z }; return g.spot; } // walk to the foot of the tower / the kiosk
     if (g.kind === 'work' && a.frontKeeper && g.spot) { a.slot = { x: g.spot.x, z: g.spot.z }; return g.spot; }
     const b = g.spot || g.poi.pos;
     const c = this.claim(a, b.x, b.z, g.kind);
@@ -231,20 +360,20 @@ export class AgentManager {
     a.goal = g; a.path = null; a.legs = []; a.blocked = false;
     a.activity = g.kind;
     a.until = this.gameTime + (g.duration ?? 0.5);
-    const sh = a.occupation.shift;
-    if ((g.kind === 'work' || g.kind === 'break') && sh) { // arrived late (long walk)? never work past the end of the shift
-      const h = this.hour, left = h <= sh[1] && h >= sh[0] - 1 ? sh[1] - h : 0;
-      a.until = Math.min(a.until, this.gameTime + left);
-    }
+    if ((g.kind === 'work' || g.kind === 'break' || g.kind === 'patrol') && a.shiftEnd) a.until = Math.min(a.until, a.shiftEnd); // arrived late? never work past the shift
     a.sitting = !!g.seat;
     a.state = this.isIndoors(a, g) ? 'indoors' : 'activity';
     if (a.state === 'indoors') { a.slot = null; return; }
+    if (g.perch) { // up onto the lifeguard tower / in behind the kiosk counter
+      const P0 = g.perch; P0.by = a; a.pos.set(P0.x, 0, P0.z); a.slot = { x: P0.x, z: P0.z }; a.yaw = P0.yaw; a.ghost = Math.max(a.ghost, 0.25); return;
+    }
     a.yaw = this.restYaw(a, g);
   }
 
   /** Which way to face while doing something: seats & counters have a facing; groups face their gathering point. */
   restYaw(a, g) {
     if (g.face !== undefined) return g.face;
+    if (g.faceOut && g.poi?.pos) { const dx = a.pos.x - g.poi.pos.x, dz = a.pos.z - g.poi.pos.z; if (dx * dx + dz * dz > 0.04) return Math.atan2(dx, dz); }
     if (g.kind === 'work' && a.frontKeeper && g.poi.keeperFace !== undefined) return g.poi.keeperFace;
     const p = g.poi?.pos; if (!p) return a.yaw;
     if (g.poi.face !== undefined) { // look past the spot (into the stall, over the water…)
@@ -258,7 +387,8 @@ export class AgentManager {
 
   requestPath(a, tx, tz, then) {
     a.pathPending = true; a.state = 'walking'; a.activity = 'walking'; a.path = null; a.blocked = false; a.sitting = false;
-    this.queue.push({ a, tx, tz, then, id: ++a.reqSeq });
+    const req = { a, tx, tz, then, id: ++a.reqSeq };
+    if (!a.tier) this.queue.unshift(req); else this.queue.push(req); // what the camera sees is routed first
   }
 
   /** Straight short walk (no A*) — stepping up to a tram door or the platform edge. */
@@ -269,8 +399,10 @@ export class AgentManager {
 
   /** Plan a journey: walk directly, or walk → tram → walk when it saves a long walk. */
   travel(a, goal) {
-    a.goal = goal; a.chatWith && this.endChat(a);
+    a.goal = goal; a.chatWith && this.endChat(a); a.waitT = 0;
     const dest = this.destFor(a, goal);
+    a.legs = [];
+    if (this.lod.hop(a, dest.x, dest.z, 'arrive', this.offscreenTrip(a, goal, dest))) return; // far from the camera: a timed hop, no A*
     const d = Math.hypot(dest.x - a.pos.x, dest.z - a.pos.z);
     const stops = this.world.pois.tramStop;
     let hana = null;
@@ -283,7 +415,11 @@ export class AgentManager {
         const endOf = (h, p) => h.sides[dir].ends.reduce((b, e) => (Math.hypot(e.foot[0] - p.x, e.foot[1] - p.z) < Math.hypot(b.foot[0] - p.x, b.foot[1] - p.z) ? e : b));
         const eA = endOf(A, a.pos), eB = endOf(B, dest);
         const walk = Math.hypot(eA.foot[0] - a.pos.x, eA.foot[1] - a.pos.z) + Math.hypot(eB.foot[0] - dest.x, eB.foot[1] - dest.z);
-        if (walk < d * 0.6) hana = { walk, leg: { type: 'hana', A, B, dir, eA, eB } };
+        // only when a train is due about when we reach the platform (the clock runs 120x faster than the trains:
+        // a long platform wait would be hours of game time) — and never into an ended service
+        const reach = Math.hypot(eA.foot[0] - a.pos.x, eA.foot[1] - a.pos.z) / WALK_MS + 6;
+        const eta = this.transport?.skyEta ? this.transport.skyEta(A.st.s, dir) : 0;
+        if (walk < d * 0.6 && eta - reach < TRANSIT_SLACK) hana = { walk, leg: { type: 'hana', A, B, dir, eA, eB } };
       }
     }
     if (d > 60 && stops.length) {
@@ -292,7 +428,11 @@ export class AgentManager {
         const ls = stops.filter((s) => s.line === line); if (!ls.length) continue;
         const near = (p) => ls.reduce((b, s) => (s.pos.distanceTo(p) < b.pos.distanceTo(p) ? s : b), ls[0]);
         const a0 = near(a.pos), b0 = near(dest); const walk = a0.pos.distanceTo(a.pos) + b0.pos.distanceTo(dest);
-        if (a0 !== b0 && walk < best) { best = walk; A = a0; B = b0; }
+        if (a0 === b0 || walk >= best) continue;
+        // a tram must be due about when we get to the stop (see TRANSIT_SLACK); otherwise just walk
+        const eta = this.transport?.tramEta ? this.transport.tramEta(a0.id) : 0;
+        if (eta - a0.pos.distanceTo(a.pos) / WALK_MS > TRANSIT_SLACK) continue;
+        best = walk; A = a0; B = b0;
       }
       if (A && B) {
         a.legs = [{ type: 'tram', from: A, to: B }, { type: 'walk', dest: new THREE.Vector3(dest.x, 0, dest.z) }];
@@ -325,7 +465,7 @@ export class AgentManager {
       return;
     }
     if (then === 'hanaWait') {
-      const leg = a.legs[0]; a.state = 'waiting'; a.activity = 'hana'; a.boardT = undefined; a.scripted = true;
+      const leg = a.legs[0]; a.state = 'waiting'; a.activity = 'hana'; a.boardT = undefined; a.scripted = true; a.waitT = 0;
       const q = leg.A.q0; a.yaw = Math.atan2(-q.dz * leg.dir, q.dx * leg.dir); // face the track
       return;
     }
@@ -338,7 +478,7 @@ export class AgentManager {
       a.plat = null; a.scripted = false; a.legs = [];
       const d = this.destFor(a, a.goal); this.requestPath(a, d.x, d.z, 'arrive'); return;
     }
-    if (then === 'tramwait') { const leg = a.legs.shift(); a.state = 'waiting'; a.activity = 'tram'; a.waitFor = leg; a.boardT = undefined; a.yaw = this.trackYaw(a, leg.from); return; }
+    if (then === 'tramwait') { const leg = a.legs.shift(); a.state = 'waiting'; a.activity = 'tram'; a.waitFor = leg; a.boardT = undefined; a.waitT = a.waitT ?? 0; a.yaw = this.trackYaw(a, leg.from); return; }
     if (then === 'board') {
       const tram = this.transport?.tramAt(a.waitFor.from.id);
       if (tram) { a.state = 'riding'; a.tram = tram; a.rideTo = a.waitFor.to; a.slot = null; a.alightT = undefined; return; }
@@ -353,8 +493,45 @@ export class AgentManager {
     }
     if (then === 'platform') { a.state = 'waiting'; a.activity = 'platform'; a.yaw = Math.PI + (this.rnd() - 0.5) * 0.6; a.boardT = undefined; return; }
     if (then === 'leg') { const leg = a.legs.shift(); if (leg) this.requestPath(a, leg.dest.x, leg.dest.z, 'arrive'); return; }
+    if (a.goal?.kind === 'commute' && a.goal.concourse) { // at the station door: inside until the train is nearly due
+      const eta = this.transport?.trainEta ? this.transport.trainEta() : 0, g = a.goal;
+      if (eta > 22) { this.beginActivity(a, { ...g, indoors: true, duration: Math.max(0.05, ((eta - 16) * Math.max(1, this.timeScale || 1)) / 30) }); return; }
+      a.goal = { kind: 'commute', poi: g.poi, leave: true }; const d = this.destFor(a, a.goal); this.requestPath(a, d.x, d.z, 'arrive'); return;
+    }
     if (a.goal?.kind === 'commute') return this.onArrive(a, 'platform');
     this.beginActivity(a, a.goal);
+  }
+
+  /** Trips nobody can see may be timed hops even for near-tier citizens: going home (any hour), anything at night,
+   *  or a long trip that never crosses the view — when both ends lie outside the camera's view. (Walking pace vs the 120x clock would otherwise keep a
+   *  homeward walker out for hours of game time.) */
+  offscreenTrip(a, goal, dest) {
+    if (a.view || a.scripted) return false;
+    // late evening / night: anyone not drawn goes straight there (the few drawn walkers are the night's street life)
+    const night = this.hour >= 22 || this.hour < 5, home = goal?.kind === 'sleep' || goal?.kind === 'home';
+    if (night || (home && this.hour >= 19)) return true;
+    const f = this.focus, R = this.focusRadius + 12, off = (p) => Math.abs(p.x - f.x) + Math.abs(p.z - f.z) > R;
+    if (!off(a.pos) || !off(dest)) return false;
+    if (home) return true;
+    // long cross-town trips whose straight line never comes near the view (walkers crossing the screen still walk)
+    const dx = dest.x - a.pos.x, dz = dest.z - a.pos.z, L2 = dx * dx + dz * dz; if (L2 < 120 * 120) return false;
+    const t = Math.max(0, Math.min(1, ((f.x - a.pos.x) * dx + (f.z - a.pos.z) * dz) / L2));
+    return Math.hypot(a.pos.x + dx * t - f.x, a.pos.z + dz * t - f.z) > R;
+  }
+
+  /** Give up on a tram / Hana wait (nothing due, or it's bedtime): walk the rest of the way instead. */
+  waitTooLong(a, eta) {
+    const bed = this.hour >= 23.5 || this.hour < 5;
+    return a.waitT > WAIT_MAX || (a.waitT > 3 && eta > TRANSIT_SLACK + 5) || (bed && a.waitT > 3 && eta > 6);
+  }
+  abandonWait(a) {
+    this.endChat(a); a.boardT = undefined; a.waitT = 0;
+    if (a.activity === 'hana' && a.legs[0]?.eA) { // back down the ramp, then on foot (hanaExit re-plans to the goal)
+      const e = a.legs[0].eA; a.state = 'walking'; a.activity = 'walking'; a.path = [e.top, e.bottom, e.foot]; a.pathIdx = 0; a.then = 'hanaExit'; a.reqSeq++;
+      return;
+    }
+    a.waitFor = null; a.legs = []; a.slot = null;
+    const d = this.destFor(a, a.goal); this.requestPath(a, d.x, d.z, 'arrive');
   }
 
   /** Hana Line station geometry (platforms from SkyLine.buildPlatforms: side platforms, ramps at both ends). */
@@ -413,7 +590,11 @@ export class AgentManager {
 
   leaveOnTrain(a, train) {
     a.state = 'away'; a.slot = null; a.boardT = undefined;
-    a.returnAt = this.abs(a.occupation.shift?.[1] ?? 18); if (a.returnAt < this.gameTime) a.returnAt += 24;
+    const inst = this.shifts.instance(a);
+    if (a.home.offIsland || !inst) a.returnAt = this.shifts.nextStart(a) - 0.45;
+    else { a.awayShift = inst.start; a.returnAt = inst.end; }
+    if (a.returnAt < this.gameTime) a.returnAt = this.gameTime + 0.5;
+    if (a.onShift && a.home.offIsland) this.shifts.clockOut(a);
     train.boarded = (train.boarded || 0) + 1; this.endChat(a);
   }
 
@@ -422,6 +603,8 @@ export class AgentManager {
     let ticks = 0;
     while (this.acc >= TICK && ticks < 4) { this.acc -= TICK; ticks++; this.tick(TICK, hour, day); }
     this.alpha = this.acc / TICK;
+    this.lod.update(dt);
+    this.jobs?.update();
     this.updateViews(dt);
   }
 
@@ -450,20 +633,33 @@ export class AgentManager {
       this.applyPath(a, j.path, tx, tz, then);
     }
     const train = this.transport?.train;
-    const hurry = this.rain ? 1.28 : 1;
+    const hurry = this.rain ? 1.28 : 1, TS = Math.max(1, this.timeScale || 1), lateNight = hour >= 22 || hour < 5;
+    const L = this.lod; L.tickN++;
+    const near = (this.nearList ||= []); near.length = 0;
+    const tickDt = dt;
     for (const a of this.agents) {
+      const adt = L.step(a, tickDt); if (!adt) continue; // multi-rate: mid / far citizens tick less often
+      if (!a.tier) near.push(a);
+      const dt = adt, dh = Math.max(0, this.gameTime - (a.lastT ?? prevAbs)); a.lastT = this.gameTime;
       a.prev.copy(a.pos); a.prevYaw = a.yaw;
       if (a.ghost > 0) a.ghost -= dt;
       a.decay(dh);
-      if (hour < 5 && a.day !== day) { a.day = day; a.doneWork = false; }
+      if (hour < 5 && a.day !== day) a.day = day;
       switch (a.state) {
         case 'walking':
+          if (a.hop) { const then = a.hop.then; if (L.advanceHop(a, dt)) this.onArrive(a, then); break; }
           if (a.pathPending || !a.path) break;
+          // night: an undrawn walker still out on a long evening trip finishes it as a timed hop (checked every ~2 s)
+          if (lateNight && !a.view && !a.scripted && a.then === 'arrive' && ((a.hopChk = (a.hopChk || 0) + 1) % 20) === 0) {
+            const e = a.path[a.path.length - 1]; if (Math.hypot(e[0] - a.pos.x, e[1] - a.pos.z) > 25) { this.lod.hop(a, e[0], e[1], 'arrive', true); break; }
+          }
           a.blocked = !a.scripted && this.crossingBlocks(a);
           if (a.blocked) break;
           // out of everyone's sight walkers make up time (the town's clock runs faster than legs do)
-          const unseen = !a.view && Math.abs(a.pos.x - this.focus.x) + Math.abs(a.pos.z - this.focus.z) > this.focusRadius + 25 ? 3 : 1;
-          if (a.step(dt, unseen * hurry * (a.throttle ?? 1) * (a.then === 'board' || a.then === 'trainboard' ? 1.15 : 1), SCRIPTED.has(a.then) ? null : this.nav)) this.onArrive(a, a.then);
+          // ... and keep pace when the clock is sped up (on-screen walkers always move at real walking speed)
+          // (at night the unrendered ones near the camera too: the few drawn walkers are the night's life, the rest go home)
+          const unseen = a.tier ? Math.min(12, 6 * TS) : !a.view ? (lateNight || Math.abs(a.pos.x - this.focus.x) + Math.abs(a.pos.z - this.focus.z) > this.focusRadius + 25 ? Math.min(12, 3 * TS) : Math.min(8, TS)) : 1;
+          if (a.step(dt, unseen * hurry * (a.goal?.run ? 1.75 : 1) * (a.throttle ?? 1) * (a.then === 'board' || a.then === 'trainboard' ? 1.15 : 1), SCRIPTED.has(a.then) ? null : this.nav)) this.onArrive(a, a.then);
           break;
         case 'activity': case 'indoors':
           a.satisfy(a.activity, dh);
@@ -483,6 +679,8 @@ export class AgentManager {
             } else a.boardT = undefined;
           } else if (a.activity === 'hana') {
             const leg = a.legs[0], t = leg && this.skyAt(leg.A, leg.dir);
+            a.waitT = (a.waitT || 0) + dt;
+            if (!t && leg && this.waitTooLong(a, this.transport?.skyEta ? this.transport.skyEta(leg.A.st.s, leg.dir) : 0)) { this.abandonWait(a); break; }
             if (t) {
               if (a.boardT === undefined) a.boardT = 0.3 + this.rnd() * 2.2;
               a.boardT -= dt;
@@ -495,6 +693,8 @@ export class AgentManager {
             } else a.boardT = undefined;
           } else if (a.activity === 'tram') {
             const tram = this.transport?.tramAt(a.waitFor.from.id);
+            a.waitT = (a.waitT || 0) + dt;
+            if (!tram && this.waitTooLong(a, this.transport?.tramEta ? this.transport.tramEta(a.waitFor.from.id) : 0)) { this.abandonWait(a); break; }
             if (tram?.pos) {
               if (a.boardT === undefined) a.boardT = this.rnd() * 1.6;
               a.boardT -= dt;
@@ -508,6 +708,7 @@ export class AgentManager {
           }
           break;
         case 'riding':
+          if (a.inCab) { if (this.gameTime >= (a.shiftEnd || 0)) { this.shifts.clockOut(a); this.jobs.exitCab(a); } break; } // in a vehicle (vehicles agent): shift over → hand over at the depot
           if (a.sky) { this.rideSky(a, dt); break; }
           if (a.tram?.pos) a.pos.set(a.tram.pos.x, 0, a.tram.pos.z);
           if (a.tram && a.tram.dwellingAt === a.rideTo.id) {
@@ -530,7 +731,8 @@ export class AgentManager {
             if (a.alightT <= 0) {
               const x = (this.rnd() * 2 - 1) * TRAIN_HALF;
               a.pos.set(x, 0, PLATFORM_EDGE_Z); a.prev.copy(a.pos); a.yaw = 0; a.alightT = undefined;
-              a.doneWork = true; a.state = 'idle'; train.alighted = (train.alighted || 0) + 1;
+              if (a.awayShift) { a.doneShift = a.awayShift; a.awayShift = 0; }
+              a.state = 'idle'; train.alighted = (train.alighted || 0) + 1;
             }
           } else a.alightT = undefined;
           break;
@@ -541,7 +743,7 @@ export class AgentManager {
       }
     }
     this.separate(dt);
-    for (const a of this.agents) {
+    for (const a of near) {
       a.vel = Math.hypot(a.pos.x - a.prev.x, a.pos.z - a.prev.z) / dt;
       // hemmed in (narrow kerb, someone standing in the way)? after a moment, squeeze past instead of jamming
       a.jam = a.state === 'walking' && a.path && !a.blocked && a.vel < 0.45 ? (a.jam || 0) + dt : 0;
@@ -566,12 +768,12 @@ export class AgentManager {
   }
 
   nextActivity(a, hour) {
-    if (a.activity === 'work' && a.occupation.shift && hour >= a.occupation.shift[1] - 0.05) a.doneWork = true;
     const g = this.choose(a, hour), cur = a.goal;
     const wasIn = a.state === 'indoors', willIn = this.isIndoors(a, g);
     if (cur && g.poi === cur.poi && g.kind === cur.kind && wasIn === willIn && !!g.seat === !!cur.seat) { a.until = this.gameTime + (g.duration ?? 0.5); return; }
     if (cur && wasIn && willIn && g.poi === cur.poi) { this.beginActivity(a, g); return; } // e.g. asleep → pottering at home
     this.endChat(a);
+    if (cur?.perch && !wasIn && cur.spot) { if (cur.perch.by === a) cur.perch.by = null; a.pos.set(cur.spot.x, 0, cur.spot.z); a.prev.copy(a.pos); a.ghost = Math.max(a.ghost, 0.25); } // climb down
     if (wasIn) { // step out of the door
       if (cur?.poi?.pos) a.pos.copy(this.doorPoint(a, cur.poi)); a.pos.y = 0; a.prev.copy(a.pos);
       if (cur?.poi?.face !== undefined) a.yaw = cur.poi.keeperFace ?? cur.poi.face;
@@ -612,13 +814,13 @@ export class AgentManager {
   /** Local avoidance: walkers keep a personal radius from everyone and step left (keep-left town) for oncoming people. */
   separate(dt) {
     const G = this.grid; G.clear();
-    const key = (i, j) => i * 4096 + j;
-    for (const a of this.agents) {
+    const key = (i, j) => i * 4096 + j, list = this.nearList || this.agents; // only the near tier jostles
+    for (const a of list) {
       if (!a.visibleInWorld || a.state === 'idle') continue;
       const k = key(Math.floor(a.pos.x / 1.5), Math.floor(a.pos.z / 1.5));
       let b = G.get(k); if (!b) G.set(k, (b = [])); b.push(a);
     }
-    for (const a of this.agents) {
+    for (const a of list) {
       a.throttle = 1;
       if (a.state !== 'walking' || !a.visibleInWorld || a.scripted) continue;
       const fx = Math.sin(a.yaw), fz = Math.cos(a.yaw);
@@ -634,7 +836,7 @@ export class AgentManager {
           const dx = a.pos.x - b.pos.x, dz = a.pos.z - b.pos.z, d2 = dx * dx + dz * dz;
           const bWalk = b.state === 'walking' && b.path && !b.blocked;
           if (!bWalk && a.jam > 1.2) continue; // squeezing past
-          if (!bWalk && !b.sitting && !b.plat && d2 < 0.64 && b.state !== 'walking') { // the person in the way steps aside a touch
+          if (!bWalk && !b.sitting && !b.plat && !b.goal?.perch && d2 < 0.64 && b.state !== 'walking') { // the person in the way steps aside a touch
             const sx = fz * (dx * fz - dz * fx > 0 ? -1 : 1), sz = -fx * (dx * fz - dz * fx > 0 ? -1 : 1), nx = b.pos.x + sx * 0.04, nz = b.pos.z + sz * 0.04;
             const cb = this.nav.costAtWorld(nx, nz); if (cb > 0 && cb < 3) { b.pos.x = nx; b.pos.z = nz; }
           }
@@ -672,7 +874,10 @@ export class AgentManager {
   line(a) {
     const h = this.hour, r = this.rnd();
     let pool = null;
-    if (this.rain && r < 0.45) pool = CHATTER_BY.rain;
+    if (a.age < 12 && r < 0.75) pool = CHATTER_BY.kids;
+    else if (a.age < 18 && r < 0.6) pool = CHATTER_BY.teen;
+    else if (a.onShift && r < 0.4) pool = CHATTER_BY.shift;
+    else if (this.rain && r < 0.45) pool = CHATTER_BY.rain;
     else if (a.activity === 'break' && r < 0.6) pool = CHATTER_BY.work;
     else if (r < 0.55) pool = h < 10.5 ? CHATTER_BY.morning : h < 14 ? CHATTER_BY.noon : h < 20 ? CHATTER_BY.evening : CHATTER_BY.night;
     pool ||= CHATTER;
@@ -681,14 +886,15 @@ export class AgentManager {
 
   social(dt) {
     const t = this.gameTime;
-    const can = (a) => (a.state === 'activity' || a.state === 'waiting') && !a.chatWith && a.ghost <= 0 && SOCIAL.has(a.activity);
+    const can = (a) => (a.state === 'activity' || a.state === 'waiting') && !a.chatWith && a.ghost <= 0 && SOCIAL.has(a.activity) && !a.goal?.perch && !a.callout;
+    const pool = this.nearList?.length ? this.nearList : this.agents;
     for (let i = 0; i < 6; i++) {
-      const a = this.agents[Math.floor(this.rnd() * this.agents.length)];
+      const a = pool[Math.floor(this.rnd() * pool.length)]; if (!a) break;
       if (!can(a) || this.rnd() > a.needs.social + 0.2) continue;
       let busy = false; // one conversation per little group, so a crowd isn't a wall of bubbles
-      for (const b of this.agents) if (b.chatWith && (a.pos.x - b.pos.x) ** 2 + (a.pos.z - b.pos.z) ** 2 < 9) { busy = true; break; }
+      for (const b of pool) if (b.chatWith && (a.pos.x - b.pos.x) ** 2 + (a.pos.z - b.pos.z) ** 2 < 9) { busy = true; break; }
       if (busy) continue;
-      for (const b of this.agents) {
+      for (const b of pool) {
         if (b === a || !can(b)) continue;
         const d2 = (a.pos.x - b.pos.x) ** 2 + (a.pos.z - b.pos.z) ** 2;
         if (d2 < 2.6 * 2.6) {
@@ -745,7 +951,9 @@ export class AgentManager {
       if (!v.leaving) { // freeze in place while shrinking away (riders' sim position follows the tram)
         v.x = a.prev.x + (a.pos.x - a.prev.x) * alpha; v.z = a.prev.z + (a.pos.z - a.prev.z) * alpha;
       }
-      const gy = (a.plat ? this.platformHeight(a.plat, v.x, v.z) : this.ground.heightAt(v.x, v.z)) + (a.sitting && a.state === 'activity' ? SIT_Y : 0);
+      const perchY = a.state === 'activity' && a.goal?.perch?.y != null && a.goal.perch.by === a ? a.goal.perch.y : null;
+      const gy = perchY ?? (a.plat ? this.platformHeight(a.plat, v.x, v.z) : this.ground.heightAt(v.x, v.z)) + (a.sitting && a.state === 'activity' ? SIT_Y : 0);
+      this.views.setUniform(v, this.dress(a));
       v.y = v.y === undefined ? gy : v.y + (gy - v.y) * Math.min(1, dt * 14); // ease up/down kerbs & steps
       v.root.position.set(v.x, v.y + hop, v.z);
       // smooth turning, a little faster when standing still
@@ -754,7 +962,8 @@ export class AgentManager {
       // animation
       let anim = 'idle', ts = 1;
       const moving = a.vel > 0.3 && !v.leaving;
-      if (moving) { anim = 'walk'; ts = Math.max(0.55, Math.min(1.7, a.vel / (STRIDE * (a.size || 1)))); }
+      if (moving && a.goal?.run && a.vel > 2.8) { anim = 'sprint'; ts = Math.max(0.6, Math.min(1.5, a.vel / (STRIDE * 1.9 * (a.size || 1)))); }
+      else if (moving) { anim = 'walk'; ts = Math.max(0.55, Math.min(1.7, a.vel / (STRIDE * (a.size || 1)))); }
       else if (a.chatWith) anim = a.speaking ? (Math.floor(now / 2.2 + a.id) % 3 === 2 ? 'emote-yes' : 'interact-right') : (Math.floor(now / 1.7 + a.id * 0.37) % 3 === 0 ? 'emote-yes' : (a.sitting ? 'sit' : 'idle'));
       else if (a.state === 'activity') anim = this.activityAnim(a, now);
       if (a.sitting && a.state === 'activity' && !moving) anim = 'sit';
@@ -775,9 +984,9 @@ export class AgentManager {
     if (a.goal?.anim) return a.goal.anim;
     const kind = a.activity, phase = Math.floor(now / (5 + hash(a.id) * 4) + a.id * 0.61), h = hash(phase * 13.7 + a.id);
     if (kind === 'work') {
-      const w = a.occupation.work;
+      const w = a.job?.wp.kind;
       if (a.frontKeeper) return h < 0.6 ? 'idle' : h < 0.85 ? 'interact-left' : 'emote-yes';
-      if (w === 'garden') return h < 0.5 ? 'pick-up' : h < 0.8 ? 'interact-right' : 'idle';
+      if (w === 'garden' || w === 'sportsGround' || w === 'shrine') return h < 0.5 ? 'pick-up' : h < 0.8 ? 'interact-right' : 'idle';
       if (w === 'station') return h < 0.55 ? 'idle' : 'interact-left';
       if (a.workPoi?.factory) return h < 0.45 ? 'interact-right' : h < 0.8 ? 'interact-left' : 'idle';
       return h < 0.4 ? 'interact-right' : h < 0.65 ? 'idle' : 'interact-left'; // out front of a studio: on the phone, sketching…
@@ -791,6 +1000,7 @@ export class AgentManager {
     const cand = [];
     for (const a of this.agents) {
       if (!a.visibleInWorld) { if (a.view) a.view.leaving = true; continue; }
+      if (a.hop && !a.view) continue; // mid timed-hop: not really standing there
       const d = Math.abs(a.pos.x - f.x) + Math.abs(a.pos.z - f.z);
       if (d < R) cand.push([d, a]); else if (a.view) { this.views.release(a.view); a.view = null; }
     }
@@ -798,13 +1008,49 @@ export class AgentManager {
     cand.forEach(([, a], i) => {
       if (i < this.visibleCap) {
         if (!a.view) {
-          const v = (a.view = this.views.acquire(a.model));
+          const v = (a.view = this.views.acquire(a.model, this.dress(a)));
           v.x = a.pos.x; v.z = a.pos.z; v.y = undefined; v.root.position.copy(a.pos); v.root.rotation.y = a.yaw; v.umb = this.umbrella;
           // pop only when stepping out of somewhere; people simply walking into the camera's range are already there
           v.pop = a.appearT > 0 ? 0 : 1; v.leaving = false;
         } else if (a.visibleInWorld) a.view.leaving = false;
       } else if (a.view) { this.views.release(a.view); a.view = null; }
     });
+  }
+
+  /** Uniform shown while on shift (and on the way to / from it); own clothes otherwise. */
+  dress(a) { return a.uniform && (a.onShift || a.goal?.kind === 'work') ? a.uniform : null; }
+
+  /** Make a citizen re-decide right away (emergency callout, call-off). */
+  interrupt(a) {
+    if (a.state === 'activity' || a.state === 'indoors') a.until = 0;
+    else if (a.state === 'walking' && !a.scripted) { a.path = null; a.pathPending = false; a.hop = null; a.state = 'idle'; a.reqSeq++; }
+  }
+
+  /** On-duty crew of a vehicle role at a depot (for the vehicles agent). */
+  crewFor(role, poiId = null) { return this.jobs?.crewFor(role, poiId) || []; }
+
+  /** Counts by demographic / occupation / sector, jobs and LOD tiers (for the journal UI). */
+  census() {
+    const byDemographic = { infant: this.infants || 0 }, byOccupation = {}, bySector = {};
+    let onShift = 0, named = [];
+    for (const a of this.agents) {
+      byDemographic[a.status] = (byDemographic[a.status] || 0) + 1;
+      if (!a.job) continue;
+      const o = a.job.occ, e = (byOccupation[o.id] ||= { label: o.label, sector: o.sector, workers: 0, onShift: 0 });
+      e.workers++; if (a.onShift) { e.onShift++; onShift++; }
+      const sc = (bySector[o.sector] ||= { label: SECTOR_LABEL[o.sector] || o.sector, workers: 0 }); sc.workers++;
+      if (o.special === 'named') named.push(`${o.label}: ${a.name}`);
+    }
+    const jobs = this.jobs?.summary() || { slots: 0, filled: 0, byWorkplaceKind: {} };
+    const occWithSlots = OCCUPATIONS.filter((o) => o.workplace === 'commute' || (this.jobs?.slotsByOcc.get(o.id) || []).length).map((o) => o.id);
+    const labels = {}; for (const [k, v] of Object.entries(byDemographic)) labels[k] = STATUS[k]?.label || k;
+    return {
+      residents: this.agents.filter((a) => a.household).length + (this.infants || 0), simulated: this.agents.length,
+      households: this.households.length, housingCapacity: this.housingCapacity, tourists: byDemographic.tourist || 0, inCommuters: byDemographic.inCommuter || 0,
+      byDemographic, demographicLabels: labels, byOccupation, bySector, onShift, named,
+      jobs: { ...jobs, vacancies: this.vacancies || 0, occupations: OCCUPATIONS.length, occupationsWithSlots: occWithSlots.length, occupationsFilled: Object.keys(byOccupation).length, missing: OCCUPATIONS.filter((o) => !occWithSlots.includes(o.id)).map((o) => `${o.id}@${o.workplace}`) },
+      lod: { near: this.lod.counts[0], mid: this.lod.counts[1], far: this.lod.counts[2] },
+    };
   }
 
   setCaps(visible) { this.visibleCap = visible; this.viewTimer = 0; }
@@ -824,7 +1070,8 @@ export class AgentManager {
     else if (a.state === 'walking' && a.goal) act = `Heading to ${(ACTIVITY_LABEL[a.goal.kind] || a.goal.kind).toLowerCase()}`;
     if (this.rain && a.state === 'walking') act += ' (hurrying, rain)';
     const where = a.goal?.poi?.name ? ` · ${a.goal.poi.name}` : a.goal?.poi?.project?.name ? ` · ${a.goal.poi.project.name}` : '';
-    return { name: a.name, occupation: a.occupation.label, personality: a.personality.label, activity: act + where, needs: a.needs };
+    const job = a.job ? `${a.occupation.label}${a.job.wp.kind !== 'commute' ? ` · ${a.job.wp.name}` : ''}${a.onShift ? ' (on shift)' : ''}` : a.occupation.label;
+    return { name: a.name, occupation: `${job} · ${a.age}`, personality: a.personality.label, activity: act + where, needs: a.needs, uid: a.uid, status: a.status, household: a.household?.id };
   }
 
   stats() {

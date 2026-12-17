@@ -159,6 +159,7 @@ export function glowSprite() {
 // Procedural geometry is accumulated here with world transforms, then merged into one mesh per
 // (material, chunk). Chunks keep frustum culling effective.
 const CHUNK = 110;
+function dropArray() { this.array = null; } // BufferAttribute.onUpload callback (three's documented pattern)
 export class StaticBatch {
   constructor() { this.buckets = new Map(); }
   add(geometry, material, matrix, { shadow = true, receive = true } = {}) {
@@ -188,6 +189,10 @@ export class StaticBatch {
       const merged = mergeGeometries(geos, false);
       if (!merged) continue;
       merged.computeBoundingSphere();
+      // the merged town is never read on the CPU again (culling uses the bounding sphere, nothing ray-casts it):
+      // free the JS copy once it is on the GPU (~110 MB of heap on the grown island)
+      for (const a of Object.values(merged.attributes)) a.onUpload(dropArray);
+      merged.index?.onUpload(dropArray);
       const m = new THREE.Mesh(merged, material);
       m.castShadow = shadow; m.receiveShadow = receive; m.matrixAutoUpdate = false;
       parent.add(m); n++;

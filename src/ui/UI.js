@@ -467,7 +467,7 @@ export class UI {
   sizeMinimap(mm) {
     if (this.mmSize) return;
     const css = mm.clientWidth || 200; const dpr = this.dpr; this.mmSize = css * dpr;
-    mm.width = css * dpr; mm.height = css * dpr; this.mmCss = css;
+    mm.width = css * dpr; mm.height = css * dpr; this.mmCss = css; this.mmDirty = true; // resizing clears the canvas
   }
 
   /**
@@ -692,9 +692,16 @@ export class UI {
     }
     const w = WEATHER[g.weather.state]; if (w && w !== this.lastW) { this.lastW = w; this.$('hudWeather').textContent = `${w.icon} ${w.label}`; }
     const d = g.currentDistrict; if (d && d.id !== this.lastDistrict) { this.lastDistrict = d.id; this.$('hudDist').textContent = d.name; this.$('hudDistJp').textContent = d.jp; gsap.fromTo('#hudDist, #hudDistJp', { opacity: 0, x: -6 }, { opacity: 1, x: 0, duration: D(0.6) }); }
-    const fresh = this.pixelMap.update(dt);
     const mm = this.$('minimap'); this.sizeMinimap(mm);
-    const s = this.mmCss; this.drawMap(mm.getContext('2d'), { cx: g.player.pos.x, cz: g.player.pos.z, scale: 2, w: s, h: s, dpr: this.dpr, full: false });
+    const s = this.mmCss, pp = g.player.pos;
+    // big map closed: only animate the minimap's window of the pixel map (scale 2 css px per metre, +margin)
+    let view = null;
+    if (this.open !== 'map') { const hw = s / 4 + 6, [px, py] = this.pixelMap.px(pp.x, pp.z); view = { x0: px - hw, y0: py - hw, x1: px + hw, y1: py + hw }; }
+    const fresh = this.pixelMap.update(dt, view);
+    if (fresh || g.tracked || this.mmX !== pp.x || this.mmZ !== pp.z || this.mmYaw !== g.player.yaw || this.mmDirty) {
+      this.mmX = pp.x; this.mmZ = pp.z; this.mmYaw = g.player.yaw; this.mmDirty = false;
+      this.drawMap(mm.getContext('2d'), { cx: pp.x, cz: pp.z, scale: 2, w: s, h: s, dpr: this.dpr, full: false });
+    }
     if (this.open === 'map' && (fresh || this.mapDirty || g.tracked)) {
       const bm = this.$('bigmap'); if (bm && this.mapCss) {
         this.mapDirty = false; const sc = this.mapScale;
@@ -741,10 +748,16 @@ export class UI {
     // HUD panels are obstacles: a bubble that would sit under one is hidden instead of overlapping it
     const placed = [];
     if (!this.open && g.agents.agents.some((a) => a.view && a.chatText)) {
-      for (const sel of ['.hud-tl', '.hud-tr', '.hud-bl', '.hud-br', '#citizen:not(.hidden)', '#prompt:not(.hidden)', '#toast.show']) {
-        const el = this.root.querySelector(sel); if (!el) continue; const r = el.getBoundingClientRect(); if (!r.width) continue;
-        placed.push({ x: r.left + r.width / 2, y: r.top + r.height / 2 + 0, w: r.width + 8, h: r.height + 8, hud: true });
+      // HUD rects are re-measured at most ~3x/s (getBoundingClientRect forces a layout after the bubble writes)
+      const now = performance.now();
+      if (!this.hudRects || now - this.hudRectsT > 300) {
+        this.hudRectsT = now; this.hudRects = [];
+        for (const sel of ['.hud-tl', '.hud-tr', '.hud-bl', '.hud-br', '#citizen:not(.hidden)', '#prompt:not(.hidden)', '#toast.show']) {
+          const el = this.root.querySelector(sel); if (!el) continue; const r = el.getBoundingClientRect(); if (!r.width) continue;
+          this.hudRects.push({ x: r.left + r.width / 2, y: r.top + r.height / 2 + 0, w: r.width + 8, h: r.height + 8, hud: true });
+        }
       }
+      placed.push(...this.hudRects);
     }
     for (const a of g.agents.agents) {
       if (!a.view || !a.chatText || this.open) continue;

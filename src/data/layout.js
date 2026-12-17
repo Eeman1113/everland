@@ -1,13 +1,20 @@
 // Single source of truth for the city's geography. 1 unit = 1 metre, +x east, +z south.
 // World raster (ground classes, nav grid, pixel map): the whole island incl. its beaches + a strip of sea.
-// The waterline itself comes from src/world/Coast.js (≈ 50–75 m beyond the ring road, ±315 / −291..298).
-export const BOUNDS = { minX: -326, maxX: 316, minZ: -302, maxZ: 310 };
+// The waterline itself comes from src/world/Coast.js (≈ 50–75 m beyond LAND's edge roads, ±315 / −291..≈505).
+export const BOUNDS = { minX: -326, maxX: 316, minZ: -302, maxZ: 516 };
 // Camera: the visible ground footprint may glide this far over the sea (the ocean mesh runs to ±900)…
-export const VIEW_BOUNDS = { minX: -520, maxX: 510, minZ: -495, maxZ: 502 }; // ~200 m of sea: the shipping lanes (Marine.js) stay in view
+export const VIEW_BOUNDS = { minX: -520, maxX: 510, minZ: -495, maxZ: 705 }; // ~200 m of sea: the shipping lanes (Marine.js) stay in view
 // …and the look-at point can always reach this box at any zoom, so every corner lot can be centred.
-export const VIEW_REACH = { minX: -236, maxX: 236, minZ: -224, maxZ: 230 };
+export const VIEW_REACH = { minX: -236, maxX: 236, minZ: -224, maxZ: 448 };
 // Outer ring road (tram line 2 runs in its centre)
 export const RING = { minX: -230, maxX: 230, minZ: -215, maxZ: 222, r: 8 };
+// The island's built land: the ring rectangle plus the southern reclamation (Civic Quarter, campus, harbour &
+// utilities). Its edges are roads (the ring, Hama-nishi / Minato-higashi-dōri and the coastal Kaigan-dōri);
+// the coast (Coast.js) is an offset of this rectangle.
+export const LAND = { minX: -230, maxX: 230, minZ: -215, maxZ: 422 };
+// Harbour quay on the south coast: paved apron (m beyond the Kaigan-dōri kerb) with a quay wall over dredged
+// berths between x0..x1 (ramping back to beach over `ramp` m at each end).
+export const HARBOUR = { x0: 104, x1: 196, ramp: 30, apron: 42 };
 
 export const ROAD_W = 8;       // carriageway width
 export const WALK_W = 3;       // sidewalk width each side
@@ -43,6 +50,14 @@ export const ROADS = [
   { name: 'Writers Lane', a: [-112, 126], b: [112, 126] },
   { name: 'Makers Row', a: [-112, 162], b: [112, 162] },
   { name: 'Kita-kōji', a: [-92, -57], b: [-24, -57] },
+  // southern reclamation (see LAND): coastal road, edge roads, one cross street and three avenues
+  { name: 'Kaigan-dōri', a: [-230, 422], b: [230, 422] },
+  { name: 'Hama-nishi-dōri', a: [-230, 222], b: [-230, 422] },
+  { name: 'Minato-higashi-dōri', a: [230, 222], b: [230, 422] },
+  { name: 'Shimin-dōri', a: [-230, 322], b: [230, 322] },
+  { name: 'Shiyakusho-dōri', a: [0, 222], b: [0, 422] },
+  { name: 'Gakuen-dōri', a: [-116, 222], b: [-116, 422] },
+  { name: 'Minato-dōri', a: [116, 222], b: [116, 422] },
 ];
 
 export const SQUARE = { x: 0, z: 0, r: 20 };
@@ -117,13 +132,22 @@ export const DISTRICTS = [
   { id: 'shrine', name: 'Shrine Hill & Garden', jp: '神社と庭園', rect: [-118, 73, -32, 114], tint: '#9fbf8c' },
   { id: 'ressouth', name: 'Minami Residential', jp: '南住宅街', rect: [-32, 73, 118, 114], tint: '#c4cfa3' },
   { id: 'east', name: 'Community Quarter', jp: '公民館', rect: [26, -80, 52, -36], tint: '#c0b6c9' },
-  { id: 'ai', name: 'AI Quarter', jp: 'AI街', rect: [110, -235, 250, 240], tint: '#b8c6d8' },
+  { id: 'ai', name: 'AI Quarter', jp: 'AI街', rect: [110, -235, 250, 228], tint: '#b8c6d8' },
   { id: 'games', name: 'Arcade Street', jp: 'ゲーム街', rect: [-146, -215, -110, 222], tint: '#e3b3c8' },
-  { id: 'sim', name: 'Simulation Works', jp: 'シム工房', rect: [-250, -235, -146, 240], tint: '#c9c2a3' },
+  { id: 'sim', name: 'Simulation Works', jp: 'シム工房', rect: [-250, -235, -146, 228], tint: '#c9c2a3' },
   { id: 'forks', name: 'Borrowed Books Quarter', jp: '借本街', rect: [-110, -235, 110, -130], tint: '#cbbfa8' },
   { id: 'library', name: 'Library Lane', jp: '図書通り', rect: [-110, -130, 110, -86], tint: '#c8b9a0' },
   { id: 'writing', name: 'Writers Lane', jp: '作家通り', rect: [-110, 116, 110, 144], tint: '#d6c3a1' },
-  { id: 'makers', name: 'Makers Row', jp: '職人通り', rect: [-110, 144, 110, 240], tint: '#c4b49e' },
+  { id: 'makers', name: 'Makers Row', jp: '職人通り', rect: [-110, 144, 110, 228], tint: '#c4b49e' },
+  // southern reclamation (row N: z 229–315, row S: z 329–415; Shimin-dōri between, Kaigan-dōri on the coast)
+  { id: 'campus', name: 'Gakuen Campus', jp: '学園', rect: [-250, 228, -110, 329], tint: '#c6d3a6' },
+  { id: 'civic', name: 'Civic Quarter', jp: '市役所前', rect: [-110, 228, 0, 329], tint: '#d6c6a6' },
+  { id: 'medical', name: 'Medical & Safety Quarter', jp: '医療・防災街', rect: [0, 228, 110, 329], tint: '#d9b9b0' },
+  { id: 'logistics', name: 'Sōko Logistics Park', jp: '倉庫街', rect: [110, 228, 250, 329], tint: '#b4b2aa' },
+  { id: 'seaside', name: 'Hamabe Seaside', jp: '浜辺', rect: [-250, 329, -110, 430], tint: '#cfd6b4' },
+  { id: 'academy', name: 'University Quarter', jp: '大学街', rect: [-110, 329, 0, 430], tint: '#c9c3a8' },
+  { id: 'harbour', name: 'Minato Harbour', jp: '港', rect: [0, 329, 110, 470], tint: '#b9c4cc' },
+  { id: 'utilities', name: 'Harbour Works', jp: '港湾工業', rect: [110, 329, 250, 470], tint: '#a9aeb0' },
 ];
 
 // Shop list for the shōtengai (procedural signage, data-driven)
@@ -184,12 +208,16 @@ export const SKY_DEPOT = [[-80, -174.1], [-72, -174.1], [-64, -173.5], [-56, -17
 export const MOUNTAIN = { x: -238, z: -146, r: 44, h: 30 };
 
 // ---- Tram line 3: shuttle from Kōen south across the river to the city's southern edge ----
-export const TRAM3_POINTS = [[-10, 30], [-2, 33], [0, 42], [0, 90], [0, 150], [0, 205]];
+// Extended (reclamation) down Shiyakusho-dōri to the harbour: Civic Quarter, Shimin-dōri and the ferry terminus.
+export const TRAM3_POINTS = [[-10, 30], [-2, 33], [0, 42], [0, 90], [0, 150], [0, 205], [0, 300], [0, 407]];
 export const TRAM3_STOPS = [
   { id: 't3-koen', name: 'Kōen', jp: '公園', x: 0, z: 40.6 }, // short car fits between Minami-dōri and the main-line barrier
   { id: 't3-kawabe', name: 'Kawabe', jp: '川辺', x: 0, z: 92 },
   { id: 't3-writers', name: 'Writers Lane', jp: '作家通り', x: 0, z: 112 }, // clear of the Hana Line crossing at z=144
-  { id: 't3-south', name: 'Minami Terminus', jp: '南終点', x: 0, z: 203 },
+  { id: 't3-south', name: 'Minami', jp: '南', x: 0, z: 203 },
+  { id: 't3-civic', name: 'Shiyakusho-mae', jp: '市役所前', x: 0, z: 262 }, // city hall, hospital, clinic
+  { id: 't3-shimin', name: 'Shimin-dōri', jp: '市民通り', x: 0, z: 342 }, // university, supermarket, tram depot
+  { id: 't3-minato', name: 'Minato Ferry', jp: '港', x: 0, z: 402 }, // terminus: ferry terminal & fish market
 ];
 
 // automatic road bridges for north–south roads that cross the river

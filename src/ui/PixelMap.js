@@ -256,17 +256,24 @@ export class PixelMap {
     }
   }
 
-  /** Composite the live layer. Call every frame; it redraws ~12×/s. Returns true when a new frame was drawn. */
-  update(dt) {
+  /** Composite the live layer. Call every frame; it redraws ~12×/s. Returns true when a new frame was drawn.
+   *  `view` = { x0, y0, x1, y1 } (pixel rect): only that window is animated & uploaded (the minimap shows ~1% of the
+   *  island); omit it (big map open) for the whole island. Pixels outside the window just hold the base layer. */
+  update(dt, view = null) {
     this.t += dt; this.acc += dt;
     if (this.acc < 1 / 12) return false;
     this.acc = 0;
     const { W, H, frame, base, t, light: L } = this, g = this.g;
+    const X0 = view ? Math.max(0, view.x0 | 0) : 0, Y0 = view ? Math.max(0, view.y0 | 0) : 0;
+    const X1 = view ? Math.min(W, Math.ceil(view.x1)) : W, Y1 = view ? Math.min(H, Math.ceil(view.y1)) : H;
+    if (X1 <= X0 || Y1 <= Y0) return false;
+    const out = (x, y) => x < X0 || y < Y0 || x >= X1 || y >= Y1;
     const night = g.dayNight.night, nk = night > 0.15 ? Math.min(1, (night - 0.15) / 0.6) : 0;
     frame.set(base);
     // water: depth ramp, drifting ripple bands, foam at the banks, sun glints by day / lamp reflections by night
     const wr = RAMP.water;
     for (const [i, edge, x, y] of this.water) {
+      if (out(x, y)) continue;
       const n = P.noise(x * 0.18 + t * 0.35, y * 0.3 + Math.sin(t * 0.2) * 0.4, 9) * 0.6 + P.noise(x * 0.5 - t * 0.6, y * 0.5, 4) * 0.4;
       let v = 0.12 + (1 - Math.min(1, edge * 1.6)) * 0.42 + n * 0.3;
       const band = Math.sin(x * 0.45 - y * 0.9 + t * 1.6 + n * 3); if (band > 0.93 && edge > 0.2) v += 0.25; // shimmer streaks
@@ -277,6 +284,7 @@ export class PixelMap {
     }
     // sea: surf rolls onto the beaches and breaks around the headland rocks
     for (const [i, dep, x, y] of this.surf) {
+      if (out(x, y)) continue;
       const k = Math.sin(dep * 7 - t * 2.1 + P.noise(x * 0.05, y * 0.05, 7) * 6);
       if (dep < 0.25 ? k > -0.6 : k > 0.86) frame[i] = pack(232, 246, 242);
     }
@@ -285,8 +293,9 @@ export class PixelMap {
     if (cloud > 0.1) { // noise sampled on a 4 m grid (cheap), edges softened by the checkerboard + Bayer threshold
       const G = 4, gw = Math.ceil(W / G) + 1, gh = Math.ceil(H / G) + 1, thr = 0.62 - cloud * 0.12;
       const cg = this.cloudGrid || (this.cloudGrid = new Float32Array(gw * gh));
-      for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) cg[j * gw + i] = P.noise(i * G * 0.012 + t * 0.03, j * G * 0.012 + t * 0.012, 11);
-      for (let y = 0; y < H; y++) { const j = (y / G) | 0, fy = (y % G) / G; for (let x = (y & 1); x < W; x += 2) {
+      const j0 = (Y0 / G) | 0, j1 = Math.min(gh - 1, ((Y1 / G) | 0) + 1), i0 = (X0 / G) | 0, i1 = Math.min(gw - 1, ((X1 / G) | 0) + 1);
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) cg[j * gw + i] = P.noise(i * G * 0.012 + t * 0.03, j * G * 0.012 + t * 0.012, 11);
+      for (let y = Y0; y < Y1; y++) { const j = (y / G) | 0, fy = (y % G) / G; for (let x = X0 + ((X0 + y) & 1); x < X1; x += 2) {
         const i = (x / G) | 0, fx = (x % G) / G, a = cg[j * gw + i], b = cg[j * gw + i + 1], c = cg[(j + 1) * gw + i], d = cg[(j + 1) * gw + i + 1];
         const v = (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
         if (v > thr + (P.bt(x, y) - 0.5) * 0.02) { const k = y * W + x, o = frame[k]; frame[k] = pack((o & 255) * 0.86, ((o >>> 8) & 255) * 0.86, ((o >>> 16) & 255) * 0.9); }
@@ -340,17 +349,17 @@ export class PixelMap {
     if (nk) {
       for (const [cx, cy, r, k] of glow) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) { const x = cx + dx, y = cy + dy; if (x < 0 || y < 0 || x >= W || y >= H) continue; const f = Math.max(0, 1 - Math.hypot(dx, dy) / r); frame[y * W + x] = addWarm(frame[y * W + x], f * f * k * 140); }
       const flick = 0.92 + Math.sin(t * 2.3) * 0.04;
-      for (let i = 0; i < frame.length; i++) {
+      for (let y = Y0; y < Y1; y++) for (let i = y * W + X0, ie = y * W + X1; i < ie; i++) {
         const o = frame[i]; let r = o & 255, gg = (o >>> 8) & 255, b = (o >>> 16) & 255;
         const lit = L[i] * nk * flick;
         r = r * (1 - 0.62 * nk) + lit * 180; gg = gg * (1 - 0.58 * nk) + lit * 122; b = b * (1 - 0.36 * nk) + lit * 52 + 14 * nk;
         frame[i] = pack(r > 255 ? 255 : r, gg > 255 ? 255 : gg, b > 255 ? 255 : b);
       }
       // water mirrors the lamps on the bank as shimmering streaks
-      for (const [i, edge, x, y] of this.water) { if (edge < 0.1 || y < 3) continue; const src = Math.max(L[i - W * 3] || 0, L[i + W * 3] || 0); if (src > 0.25 && Math.sin(y * 1.7 + t * 5 + x * 0.3) > 0.2) frame[i] = addWarm(frame[i], src * nk * 70); }
+      for (const [i, edge, x, y] of this.water) { if (edge < 0.1 || y < 3 || out(x, y)) continue; const src = Math.max(L[i - W * 3] || 0, L[i + W * 3] || 0); if (src > 0.25 && Math.sin(y * 1.7 + t * 5 + x * 0.3) > 0.2) frame[i] = addWarm(frame[i], src * nk * 70); }
       for (let k = 0; k < this.flies.length; k++) { const [fx, fz] = this.flies[k]; const ph = (t * 0.6 + k * 0.37) % 1; if (ph > 0.45) continue; const [x, y] = this.px(fx + Math.sin(t * 0.7 + k) * 3, fz + Math.cos(t * 0.5 + k * 2) * 2); set(x, y, pack(230, 240, 140)); }
     }
-    this.ctx.putImageData(this.img, 0, 0);
+    if (view) this.ctx.putImageData(this.img, 0, 0, X0, Y0, X1 - X0, Y1 - Y0); else this.ctx.putImageData(this.img, 0, 0);
     return true;
   }
 }

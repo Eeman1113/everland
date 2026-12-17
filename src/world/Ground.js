@@ -6,7 +6,7 @@ import {
 import { patchMaterial } from '../renderer/shaderPatch.js';
 import { railPath, SplinePath } from './railPath.js';
 import { SKYLINE_POINTS, SKY_DEPOT, SKY_STATIONS } from '../data/layout.js';
-import { SEA_LEVEL, coastFrame, coastHeight, coastDistance, sandCover, riverHalfWidth } from './Coast.js';
+import { SEA_LEVEL, coastFrame, coastHeight, coastDistance, sandCover, riverHalfWidth, harbourWeight } from './Coast.js';
 
 // Surface classes (also used by the nav grid)
 export const S = { GRASS: 0, ROAD: 1, WALK: 2, PLAZA: 3, GRAVEL: 4, WATER: 5, BALLAST: 6, PARK: 7, PLATFORM: 8, COBBLE: 9, BRIDGE: 10, HANA: 11, SAND: 12 };
@@ -64,6 +64,8 @@ export function outerHills() { return 0; }
 function coastClass(x, z) {
   const dz = Math.abs(z - riverZ(x));
   if (dz < RIVER.halfW + 7 && dz < riverHalfWidth(x)) return S.WATER;
+  const f = coastFrame(x, z);
+  if (f.hb > 0.5) return f.d < f.w - 0.25 ? S.PLAZA : S.WATER; // harbour quay apron, wall straight into the berths
   if (coastHeight(x, z) < SEA_LEVEL - 0.3) return S.WATER; // shallow surf (< 0.3 m) stays walkable sand
   return sandCover(x, z) > 0.5 ? S.SAND : S.GRASS;
 }
@@ -188,6 +190,8 @@ export class Ground {
     const { w, h, cls } = this;
     const rw = ROAD_W / 2, sw = ROAD_W / 2 + WALK_W;
     const P = FACTORY_PLOTS;
+    // road bounding boxes (padded by the sidewalk) — skip the exact distance test for far roads
+    const rb = ROADS.map((r) => [Math.min(r.a[0], r.b[0]) - sw - 1, Math.max(r.a[0], r.b[0]) + sw + 1, Math.min(r.a[1], r.b[1]) - sw - 1, Math.max(r.a[1], r.b[1]) + sw + 1]);
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
       const x = BOUNDS.minX + (i + 0.5) * CELL, z = BOUNDS.minZ + (j + 0.5) * CELL;
       if (coastFrame(x, z).d > 0.5) { cls[j * w + i] = coastClass(x, z); continue; } // dunes, beach & sea
@@ -196,7 +200,7 @@ export class Ground {
       if (x > -48 && x < 48 && z > 34 && z < 46.5) c = S.PARK;
       // roads & sidewalks
       let dRoad = 1e9;
-      for (const r of ROADS) dRoad = Math.min(dRoad, distSeg(x, z, r.a[0], r.a[1], r.b[0], r.b[1]));
+      for (let k = 0; k < ROADS.length; k++) { const b = rb[k]; if (x < b[0] || x > b[1] || z < b[2] || z > b[3]) continue; const r = ROADS[k]; dRoad = Math.min(dRoad, distSeg(x, z, r.a[0], r.a[1], r.b[0], r.b[1])); }
       if (dRoad < sw) c = S.WALK;
       // plazas
       if (Math.hypot(x - SQUARE.x, z - SQUARE.z) < SQUARE.r + 3) c = S.COBBLE;
@@ -283,8 +287,8 @@ export class Ground {
     const terrain = new THREE.Mesh(geo, grassMat); terrain.receiveShadow = true; terrain.name = 'terrain';
     group.add(terrain);
     // coarse sea-bed skirt around the detailed terrain (deep water: the ocean is opaque there)
-    const tx0 = (BOUNDS.minX + BOUNDS.maxX) / 2 - W / 2, tx1 = tx0 + W, tz0 = (BOUNDS.minZ + BOUNDS.maxZ) / 2 - H / 2, tz1 = tz0 + H, R = 640, ov = 3;
-    for (const [x0, x1, z0, z1] of [[-R, R, -R, tz0 + ov], [-R, R, tz1 - ov, R], [-R, tx0 + ov, tz0, tz1], [tx1 - ov, R, tz0, tz1]]) {
+    const tx0 = (BOUNDS.minX + BOUNDS.maxX) / 2 - W / 2, tx1 = tx0 + W, tz0 = (BOUNDS.minZ + BOUNDS.maxZ) / 2 - H / 2, tz1 = tz0 + H, R = 640, RS = 840, ov = 3; // RS: the reclaimed south runs further out
+    for (const [x0, x1, z0, z1] of [[-R, R, -R, tz0 + ov], [-R, R, tz1 - ov, RS], [-R, tx0 + ov, tz0, tz1], [tx1 - ov, R, tz0, tz1]]) {
       const sg = new THREE.PlaneGeometry(x1 - x0, z1 - z0, Math.max(1, Math.round((x1 - x0) / 20)), Math.max(1, Math.round((z1 - z0) / 20)));
       sg.rotateX(-Math.PI / 2); sg.translate((x0 + x1) / 2, 0, (z0 + z1) / 2);
       const sp = sg.attributes.position, su = sg.attributes.uv, sc = new Float32Array(sp.count * 3), sw = new Float32Array(sp.count * 2).fill(1);
@@ -351,7 +355,8 @@ export class Ground {
       for (const [ni, nj, ax, az, bx, bz, nx, nz] of nb) {
         if (ni < 0 || nj < 0 || ni >= w || nj >= h) continue;
         const nc = cls[nj * w + ni]; if (nc === S.BRIDGE) continue;
-        const hn = nc === S.WATER ? -1.6 : hOf(nc);
+        let hn = nc === S.WATER ? -1.6 : hOf(nc);
+        if (nc === S.WATER && c === S.PLAZA && harbourWeight((ax + bx) / 2, (az + bz) / 2) > 0.5) hn = -7.2; // harbour quay wall down to the berth floor
         if (hn < hc - 0.03) wall(ax, az, bx, bz, Math.min(hn, terrainHeight((ax + bx) / 2, (az + bz) / 2)) - 0.02, hc, nx, nz);
       }
     }
