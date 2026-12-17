@@ -40,7 +40,9 @@ export class Game {
     this.r = new Renderer(this.canvas);
     this.camera = new IsoCamera();
     this.lighting = new Lighting(this.scene, this.r.renderer);
-    const auto = 'medium';
+    // phones get the light preset (smaller pixel ratio, fewer citizens); tablets & desktops medium
+    const coarse = matchMedia('(pointer: coarse)').matches, small = Math.min(screen.width, screen.height) < 820;
+    const auto = coarse && small ? 'low' : 'medium';
     this.r.setup(this.scene, this.camera.cam, this.save.settings.quality || auto);
     this.r.onResize = (w, h) => this.camera.resize(w, h);
     this.lighting.setShadowSize(this.r.quality.shadow);

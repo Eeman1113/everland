@@ -58,6 +58,9 @@ export class UI {
         </div>
       </div>
       <div id="bubbles" aria-hidden="true"></div>
+      <div class="rotate overlay" id="rotate" aria-live="polite">
+        <div class="rotate-card"><div class="phone" aria-hidden="true"></div><b>Turn your phone sideways</b><p>everland is best in landscape.</p><button class="btn" data-act="fullscreen">Go fullscreen</button></div>
+      </div>
       <div class="hud hidden" id="hud">
         <div class="hud-tl panel-lite washi">
           <div class="clock"><b id="hudTime">07:15</b><span id="hudPeriod">Morning</span></div>
@@ -69,9 +72,16 @@ export class UI {
           <div class="mm-ring"><canvas id="minimap" aria-label="Minimap"></canvas><span class="mm-n" aria-hidden="true">N</span></div>
           <div class="mm-legend panel-lite"><span><i class="lg-f"></i>factory</span><span><i class="lg-d"></i>found</span><span><i class="lg-y"></i>you</span><button class="mm-open" data-act="map" aria-label="Open city map">Map <kbd>M</kbd></button></div>
         </div>
-        <div class="hud-bl panel-lite" id="hudHint"><span><kbd>WASD</kbd> glide</span><span><kbd>Wheel</kbd> zoom</span><span><kbd>Click</kbd> building</span><span><kbd>M</kbd> map</span><span><kbd>I</kbd> journal</span></div>
+        <div class="hud-bl panel-lite" id="hudHint"><span class="k-only"><kbd>WASD</kbd> glide</span><span class="k-only"><kbd>Wheel</kbd> zoom</span><span class="k-only"><kbd>Click</kbd> building</span><span class="k-only"><kbd>M</kbd> map</span><span class="k-only"><kbd>I</kbd> journal</span><span class="t-only">Drag to glide · Pinch to zoom · Tap a building</span></div>
         <div class="hud-br panel-lite" id="hudStats" aria-hidden="true"></div>
-        <div class="prompt hidden" id="prompt"><kbd>E</kbd><span id="promptText"></span></div>
+        <div class="prompt hidden" id="prompt" role="button" tabindex="0"><kbd>E</kbd><span id="promptText"></span></div>
+        <div class="touchbar" id="touchbar" aria-label="Touch controls">
+          <button data-act="map" aria-label="City map">🗺<span>Map</span></button>
+          <button data-act="journal" aria-label="Journal">📖<span>Journal</span></button>
+          <button data-act="settings" aria-label="Settings">⚙<span>Settings</span></button>
+          <button data-act="fullscreen" aria-label="Fullscreen">⛶<span>Full</span></button>
+          <button data-act="pause" aria-label="Pause">⏸<span>Pause</span></button>
+        </div>
         <div class="toast" id="toast" role="status" aria-live="polite"></div>
         <div class="citizen panel-lite washi hidden" id="citizen" aria-live="polite"></div>
       </div>
@@ -85,6 +95,9 @@ export class UI {
     // click on the dim backdrop (outside the paper) closes the sheet
     root.querySelectorAll('.sheet').forEach((s) => s.addEventListener('pointerdown', (e) => { if (e.target === s) this.closeSheet(); }));
     this.bubbles = new Map();
+    const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+    document.documentElement.classList.toggle('touch', touch);
+    root.querySelector('#prompt')?.addEventListener('click', () => this.game.interact());
     this.toastTimer = 0;
     this.journalTab = 'factories';
     this.mapView = { zoom: 1, cx: (BOUNDS.minX + BOUNDS.maxX) / 2, cz: (BOUNDS.minZ + BOUNDS.maxZ) / 2 };
@@ -136,6 +149,15 @@ export class UI {
     switch (act) {
       case 'start': G.start(); break;
       case 'settings': this.openSheet('settings'); break;
+      case 'pause': this.openSheet('pause'); break;
+      case 'fullscreen': {
+        const el = document.documentElement;
+        const req = el.requestFullscreen || el.webkitRequestFullscreen;
+        const done = () => screen.orientation?.lock?.('landscape').catch(() => {});
+        if (!document.fullscreenElement && req) { try { const r = req.call(el); r?.then ? r.then(done).catch(() => {}) : done(); } catch { /* not allowed */ } }
+        else if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+        break;
+      }
       case 'credits': this.openSheet('credits'); break;
       case 'close': case 'resume': this.closeSheet(); break;
       case 'back': this.openSheet(this.returnTo || 'journal', { keepReturn: true }); break;
