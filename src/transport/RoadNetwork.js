@@ -72,6 +72,13 @@ export class Route {
     return d;
   }
 
+  /** Does the route reverse direction on the spot (a cusp) within its first `within` metres? */
+  static cusp(r, within = 12) {
+    const n = Math.min(r.n - 2, Math.ceil(within / r.ds));
+    for (let i = 0; i < n; i++) if (r.dir[i * 2] * r.dir[i * 2 + 2] + r.dir[i * 2 + 1] * r.dir[i * 2 + 3] < 0.2) return true;
+    return false;
+  }
+
   idxAt(s) { return Math.min(this.n - 1, Math.max(0, Math.round(s / this.ds))); }
 
   at(s) {
@@ -221,7 +228,7 @@ export class RoadNetwork {
   }
 
   /** Nearest point on a drivable edge: { edge, t, x, z, d }. opts.avoid(edge) → extra metres of penalty. */
-  nearest(x, z, { maxD = 1e9, avoid = null, heading = null } = {}) {
+  nearest(x, z, { maxD = 1e9, avoid = null, heading = null, headingW = 6 } = {}) {
     let best = null, bd = 1e18;
     for (const e of this.edges) {
       if (!e.ok) continue;
@@ -230,7 +237,7 @@ export class RoadNetwork {
       let d = Math.hypot(px - x, pz - z);
       if (d > maxD) continue;
       let score = d + (avoid ? avoid(e) : 0);
-      if (heading) score += (1 - Math.abs(heading.x * e.dx + heading.z * e.dz)) * 6; // prefer the road we are driving along
+      if (heading) score += (1 - Math.abs(heading.x * e.dx + heading.z * e.dz)) * headingW; // prefer the road we are driving along
       if (score < bd) { bd = score; best = { edge: e, t, x: px, z: pz, d }; }
     }
     return best;
@@ -240,9 +247,9 @@ export class RoadNetwork {
    * Shortest drivable path between two road points. start.dir: +1 heading a→b, -1 b→a, 0 either.
    * Returns { cl: centreline points, cost } or null.
    */
-  path(start, end) {
+  path(start, end, { noUturn = false } = {}) {
     const se = start.edge, ee = end.edge, dir = start.dir || 0;
-    const UT = 60; // mid-block U-turn penalty
+    const UT = noUturn ? 1e6 : 60; // mid-block U-turn penalty (noUturn: the turning space is blocked — drive on round the block)
     // same edge, already heading the right way
     if (se === ee) {
       const fwd = end.t >= start.t ? 1 : -1;
@@ -307,8 +314,8 @@ export class RoadNetwork {
    * Full lane route. from/to: road points ({edge,t,x,z} + optional dir). pre/post: extra lane-level points
    * (e.g. a bay → apron connector) joined with rounded corners. Returns a Route or null.
    */
-  route(from, to, { pre = [], post = [], startExtra = 0, endExtra = 0, vmax = 9 } = {}) {
-    const p = this.path(from, to); if (!p) return null;
+  route(from, to, { pre = [], post = [], startExtra = 0, endExtra = 0, vmax = 9, noUturn = false } = {}) {
+    const p = this.path(from, to, { noUturn }); if (!p) return null;
     let lane = laneLine(p.cl, LANE);
     if (p.cl.length > 2 || pre.length || post.length) {
       const pts = [...pre.map(([x, z]) => [x, z, 0]), ...lane, ...post.map(([x, z]) => [x, z, 0])];
@@ -345,8 +352,12 @@ export class RoadNetwork {
         const lat = (cx - e.a.x) * e.dz - (cz - e.a.z) * e.dx; // > 0: left of a→b
         const half = Math.abs(e.dx) * d / 2 + Math.abs(e.dz) * w / 2; // half-width across the road
         if (Math.abs(lat) - half > 3.9) continue;
+        // a kerbside object (street tree, pole) on the kerb line whose padded footprint merely laps over the
+        // carriageway edge stays clear of a vehicle in its lane (lane centre LANE, body half-width ≈ 1.1): it is
+        // not an obstacle — treating it as one made traffic swing out to "overtake" trees at junction corners
+        if (Math.abs(lat) - half > LANE + 0.9) continue;
         const along = Math.abs(e.dx) * w + Math.abs(e.dz) * d;
-        for (const sg of [1, -1]) out.push({ static: true, parked: true, uid: uid++, v: 0, shift: 0, pos: { x: cx, y: 0, z: cz }, fwd: new THREE.Vector3(e.dx * sg, 0, e.dz * sg), size: { z: along }, box: b });
+        for (const sg of [1, -1]) out.push({ static: true, parked: true, uid: uid++, v: 0, shift: 0, pos: { x: cx, y: 0, z: cz }, fwd: new THREE.Vector3(e.dx * sg, 0, e.dz * sg), size: { z: along, x: half * 2 }, box: b });
         break;
       }
     }

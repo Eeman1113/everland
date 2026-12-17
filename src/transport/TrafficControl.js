@@ -374,12 +374,36 @@ export class TrafficControl {
       m[dir] = this.scan(pt, 0, L, 1);
     }
     const u = dir > 0 ? t.s : L - t.s, half = t.half ?? 6.6;
+    // priority is not a licence to hit anyone: before its front crosses a stop line the tram waits for road vehicles
+    // already committed to a conflicting movement (inside the box, or through the line on an amber / a gap they
+    // took before the tram was due) — they in turn drive on and clear its path instead of waiting for it
+    t.tcHold = null; (t.yieldTo ??= new Set()).clear();
+    const brakeD = ((t.v || 0) ** 2) / (2 * 2.5) + 3;
+    // how far its centre travels before it next stands at a stop: a tram stopping (or terminating) at the edge of a
+    // junction only claims the part of it that it will really occupy, not the whole way through
+    let dNext = Infinity; for (const st of t.stops || []) { const dd = open ? (st.s - t.s) * dir : wrapD((st.s - t.s) * dir, L); if (dd > 0.4 && dd < dNext) dNext = dd; }
     for (const p of m[dir]) {
       const dF = (open ? p.uStop - u : signedWrap(p.uStop - u, L)) - half, dR = (open ? p.uClear - u : signedWrap(p.uClear - u, L)) + half;
-      if (dF <= 0 && dR > 0) p.j.occ.push({ c: t, m: p.mv, tram: true, p });
-      else if (dF > 0 && dF < 90) {
-        const eta = dF / Math.max(t.v || 0, 1.5) + (t.state === 'dwell' ? Math.max(0, t.timer) + 2 : 0);
-        p.j.app.push({ c: t, m: p.mv, eta, lvl: 3, tram: true, p });
+      if (dF <= 0 && dR > 0) {
+        // the junction is blocked only where the tram actually is: its body while it dwells (a stop at the box's
+        // edge leaves the other movements free), the rest of its track through the box once it moves / is about to
+        const going = t.state !== 'dwell' || t.timer < 2.5;
+        const body = this.tramSweep(t, dir, open, u, going ? Math.max(u + 1, u + Math.min(dR, dNext)) : u); // (to where its rear clears, or its stop)
+        p.j.occ.push({ c: t, m: p.mv, tram: true, p, body });
+      }
+      else if (dF > 0 && dF < 90 && dNext > dF) { // (stopping short of the line: not an approach to this junction yet)
+        const sweep = dNext < dR ? this.tramSweep(t, dir, open, u + dF, u + dNext) : null;
+        if (dF < brakeD + 6) {
+          const hd = Math.max(0, dF - 1); // (stop a metre short of the line, so it stays an approach — and keeps yielding)
+          for (const o of p.j.occ) if (!o.tram && this.tramConflict(p, o.m, t, sweep)) { t.yieldTo.add(o.c); t.tcHold = Math.min(t.tcHold ?? 1e9, hd); }
+          for (const a of p.j.app) if (!a.tram && a.c._tc?.latch && a.c._tc.next?.j === p.j && a.c._tc.dF < 25 && this.tramConflict(p, a.m, t, sweep)) { t.yieldTo.add(a.c); t.tcHold = Math.min(t.tcHold ?? 1e9, hd); }
+        }
+        // honest arrival time: a tram pulling away from a stop accelerates (1.1 m/s²) — dF / 1.5 overestimated it
+        // by seconds, so cross traffic was still let into the box it was about to sweep
+        const v0 = Math.max(0, t.v || 0), vmax = t.cfg?.speed ?? 6.5, a = 1.1, dAcc = Math.max(0, (vmax * vmax - v0 * v0) / (2 * a));
+        const run = dF <= dAcc ? (Math.sqrt(v0 * v0 + 2 * a * dF) - v0) / a : (vmax - v0) / a + (dF - dAcc) / vmax;
+        const eta = (t.state === 'dwell' ? Math.max(0, t.timer) + 0.5 : 0) + run;
+        p.j.app.push({ c: t, m: p.mv, eta, lvl: 3, tram: true, p, sweep });
         if (eta < 14 && t.state !== 'dwell') this.preempt(p.j, p.j.arms[p.mv.i].axis); // not while it dwells at a stop
       }
     }
@@ -406,10 +430,10 @@ export class TrafficControl {
       if (!st.inside) { if ((c.shift || 0) > -0.2 && this.kerbBusy(c)) c.shiftGoal = Math.min(0, c.shift || 0); else c.shiftGoal = -1.0; const ev = c.yieldEv, d = ev?.pos ? Math.hypot(ev.pos.x - c.pos.x, ev.pos.z - c.pos.z) : 99; cap = Math.min(cap, d < 30 ? 0.8 : 2.5); }
     }
     // emergency vehicle overtaking a vehicle that pulled over: swing out (less if traffic is coming)
-    if (c.emergency && c.lights && c.passing?.yieldT > 0) c.shiftGoal = oncoming ? 2.6 : 3.0;
+    if (c.emergency && c.lights && c.passing?.yieldT > 0 && (!c.tramNear || (c.shift || 0) > 0.3)) c.shiftGoal = oncoming ? 2.6 : 3.0;
     // emergency vehicle held behind something parked while traffic keeps coming: oncoming cars stop for it (they
     // pull over), so after a moment it swings out anyway, provided the oncoming lane right ahead is empty
-    if (c.emergency && c.lights && !c.passing && st.still > 3 && !st.inside && !st.next?.j.occ.some((o) => o.c === c) && (c.shiftGoal || 0) === 0 && !this.near(c.pos.x, c.pos.z, 15, (o) => o !== c && o.emergency && o.lights && o.state === 'drive')) {
+    if (c.emergency && c.lights && !c.passing && !c.tramNear && st.still > 3 && !st.inside && !st.next?.j.occ.some((o) => o.c === c) && (c.shiftGoal || 0) === 0 && !this.near(c.pos.x, c.pos.z, 15, (o) => o !== c && o.emergency && o.lights && o.state === 'drive')) {
       const half = lenOf(c) / 2; let target = null, busy = false;
       this.near(c.pos.x, c.pos.z, 20, (o) => {
         if (o === c || !o.pos) return;
@@ -445,7 +469,7 @@ export class TrafficControl {
       const gates = (this.world.crossings || []).some((x) => (x.want || x.closed > 0.02) && Math.hypot(x.x - c.pos.x, x.z - c.pos.z) < 32);
       if (clear && !gates) { st.sepT = 3; this.stats.deadlockBreaks++; }
     }
-    if (st.sepT > 0) { st.sepT -= dt; cap = Math.min(cap, 1.3); lim = Math.max(lim, 1.5); st.why = 'untangle'; }
+    if (st.sepT > 0) { st.sepT -= dt; cap = Math.min(cap, 1.3); if (!c.guardStop) lim = Math.max(lim, 1.5); st.why = 'untangle'; } // (never through the clipping guard)
     c.vcap = cap;
     // stationary bookkeeping (deadlock detector / soak stats)
     if (c.v < 0.05 && lim < 0.6) { st.still += dt; } else st.still = 0;
@@ -482,19 +506,20 @@ export class TrafficControl {
     if (pm.kind === 'Y' && !ev) capFn(3.2 + d * 0.45); // minor road approach: slow down to look
     if (ev && pm.kind !== 'G' && pm.kind !== 'P') capFn(3.6 + d * 0.35); // through a red / priority junction carefully
     // ---- box & priority checks (also for latched vehicles: never drive into someone)
+    let tramS = null; // [sweep poses, tram] of a tram we hold for
     if (go) {
       const myEta = d / Math.max(v, 1.2), gap = (c.reckless ? 2.4 : 3.6) + (v < 1 ? 0.8 : 0), aged = st.wait > 20 ? 1 : 0;
       for (const o of j.occ) {
-        if (o.c === c) continue;
-        const cf = o.tram ? this.tramConflict(o.p, m) : j.conflict(m, o.m) && !(o.c.v < 0.05 && !j.nearMove(m, o.c.pos.x, o.c.pos.z, 3.4));
-        if (cf) { go = false; why = o.tram ? 'tram' : 'box'; break; }
+        if (o.c === c || (o.tram && (o.c.blockedBy === c || o.c.yieldTo?.has(c)))) continue; // a tram waiting for us to clear its path
+        const cf = o.tram ? this.sweepHits(o.body, m.pts, o.c) : j.conflict(m, o.m) && !(o.c.v < 0.05 && !j.nearMove(m, o.c.pos.x, o.c.pos.z, 3.4));
+        if (cf) { go = false; why = o.tram ? 'tram' : 'box'; if (o.tram) tramS = [o.body, o.c]; break; }
       }
       if (go && st.wait < 30) for (const b of j.blockers) if (j.nearMove(m, b.pos.x, b.pos.z, lenOf(b) / 2 + 1.2)) { go = false; why = 'blocked'; break; }
       if (go && !latched) for (const a of j.app) {
-        if (a.c === c) continue;
-        const cf = a.tram ? this.tramConflict(a.p, m) : a.m.i !== m.i && (j.conflict(m, a.m) || a.lvl === 3);
+        if (a.c === c || (a.tram && (a.c.blockedBy === c || a.c.yieldTo?.has(c)))) continue;
+        const cf = a.tram ? this.tramConflict(a.p, m, a.c, a.sweep) : a.m.i !== m.i && (j.conflict(m, a.m) || a.lvl === 3);
         if (!cf) continue;
-        if (a.lvl === 3 && lvl < 3 && a.eta < 9 && (a.tram ? a.c.v > 0.3 || a.c.state === 'dwell' : a.c.v > 0.3 || (a.c._tc?.still ?? 0) < 4)) { go = false; why = a.tram ? 'tram' : 'emergency'; break; } // (an EV that is itself stuck doesn't hold the junction)
+        if (a.lvl === 3 && lvl < 3 && a.eta < 9 && (a.tram ? a.c.v > 0.3 || a.c.state === 'dwell' || a.c.tcHold != null : a.c.v > 0.3 || (a.c._tc?.still ?? 0) < 4)) { go = false; why = a.tram ? 'tram' : 'emergency'; if (a.tram) tramS = [a.sweep || this.passSweep(a.p, a.c), a.c]; break; } // (an EV that is itself stuck doesn't hold the junction; a tram dwelling short of the box only once it is due to arrive within the window)
         if (a.waiting) continue;
         if (a.lvl > lvl + aged && a.eta < gap) { go = false; why = 'yield'; break; }
         if (a.lvl === lvl + aged && lvl < 3 && a.eta < Math.min(3, myEta - 0.4)) { go = false; why = 'yield'; break; }
@@ -504,7 +529,10 @@ export class TrafficControl {
     }
     if (!go) {
       st.why = why || 'wait'; if (v < 0.3) st.wait += dt;
-      if (st.latch === p && why !== 'box' && why !== 'exit' && why !== 'blocked') return 1e9; // committed through the amber
+      if (st.latch === p && why !== 'box' && why !== 'exit' && why !== 'blocked' && why !== 'tram') return 1e9; // committed through the amber (never into a tram)
+      // waiting for a tram: stop where the body is clear of its swing envelope — on the loop corners the turning
+      // tram's flank sweeps across the approach lane a few metres outside the box
+      if (tramS) return Math.max(0, d - this.tramSetback(c, st, p, tramS[0], tramS[1]));
       return Math.max(0, d);
     }
     st.why = ''; st.wait = 0;
@@ -524,6 +552,7 @@ export class TrafficControl {
       const rx = o.pos.x - c.pos.x, rz = o.pos.z - c.pos.z, al = rx * c.fwd.x + rz * c.fwd.z, lat = Math.abs(rx * c.fwd.z - rz * c.fwd.x);
       return al > 0 && al < half + lenOf(o) / 2 + 2 && lat < W + (o.size?.x ?? 2.1) / 2 - 0.3;
     };
+    if ((this.transport?.trams || []).some((t) => t.pos && Math.hypot(t.pos.x - c.pos.x, t.pos.z - c.pos.z) < 22)) return false; // never creep into a tram's path
     return !this.near(c.pos.x, c.pos.z, half + 8, hit); // (the hash holds statics too)
   }
   /** Something beside us on the kerb side (a van nosing out of a bay, a parked car)? Then don't swerve left. */
@@ -535,10 +564,48 @@ export class TrafficControl {
       return Math.abs(along) < half + lenOf(o) / 2 + 1.5 && latL > 0.4 && latL < 4.6;
     });
   }
-  /** Does movement m cross the tram's centreline track through this junction? (cached per pass) */
-  tramConflict(p, m) {
+  /** Poses [x, z, fx, fz, …] of tram t's body (centre + unit heading, steered by its two bogies like placeCar) for
+   *  every metre of its path parameter u0..u1 — the area it sweeps, including the inside overhang on curves. */
+  tramSweep(t, dir, open, u0, u1) {
+    const path = t.path, L = path.length, b = (t.size?.z ?? 12.5) * 0.34, out = [];
+    const S = (q) => (open ? Math.max(0, Math.min(L, q)) : wrapD(q, L));
+    for (let u = u0; ; u = Math.min(u1, u + 1)) {
+      const s = dir > 0 ? u : L - u, f = path.at(S(s + b * dir)), r = path.at(S(s - b * dir));
+      const fx = f.x - r.x, fz = f.z - r.z, l = Math.hypot(fx, fz) || 1;
+      out.push((f.x + r.x) / 2, (f.z + r.z) / 2, fx / l, fz / l);
+      if (u >= u1) break;
+    }
+    return out;
+  }
+  /** Does lane polyline pts come within a car half-width of the tram body at any of the poses P? */
+  sweepHits(P, pts, t) {
+    const hl = (t.size?.z ?? 12.5) / 2 + 0.3, hw = (t.size?.x ?? 2.5) / 2 + 1.15;
+    for (let i = 0; i < pts.length; i += 2) for (let k = 0; k < P.length; k += 4) {
+      const rx = pts[i] - P[k], rz = pts[i + 1] - P[k + 1], al = rx * P[k + 2] + rz * P[k + 3], lt = rx * P[k + 3] - rz * P[k + 2];
+      if (Math.abs(al) < hl && Math.abs(lt) < hw) return true;
+    }
+    return false;
+  }
+  passSweep(p, t) { if (!p.sweep) { const half = t.half ?? 6.6; p.sweep = this.tramSweep(t, t.dir || 1, t.half != null, p.uStop - half, p.uClear + half); } return p.sweep; }
+  /** Metres short of its stop line vehicle c must stand so that its whole body is clear of the tram sweep S. */
+  tramSetback(c, st, p, S, t) {
+    const len = lenOf(c), P = this._sbP || (this._sbP = [0, 0, 0, 0]), pts = [];
+    let k = 0;
+    for (; k <= 14; k += 1) {
+      pts.length = 0;
+      for (let q = 0; q <= len + 0.6; q += 1) { const e = this.lanePos(c, p.uStop - k - q, P); pts.push(e[0], e[1]); }
+      if (!this.sweepHits(S, pts, t)) break;
+    }
+    return k;
+  }
+  /** Does movement m cross the area the tram sweeps through this junction? (cached per pass) */
+  tramConflict(p, m, t, sweep = null) {
+    if (sweep) return this.sweepHits(sweep, m.pts, t); // (only part of the way through: its stop is in / at the box)
     const k = p.cf || (p.cf = new Map()); let r = k.get(m);
-    if (r == null) { r = p.pts.length ? polyDist(p.pts, m.pts) < 2.4 : true; k.set(m, r); }
+    if (r == null) {
+      if (!p.sweep) { const half = t.half ?? 6.6, open = t.half != null; p.sweep = this.tramSweep(t, t.dir || 1, open, p.uStop - half, p.uClear + half); }
+      r = this.sweepHits(p.sweep, m.pts, t); k.set(m, r);
+    }
     return r;
   }
   /** Something slow or stopped in our lane just past the junction, within one vehicle length + margin? */

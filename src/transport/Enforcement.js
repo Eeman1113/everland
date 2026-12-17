@@ -19,12 +19,14 @@
 import * as THREE from 'three';
 import { bus } from '../core/EventBus.js';
 import { KERB } from './RoadNetwork.js';
+import { boxOf, boxesOverlap } from './TransportManager.js';
 
 const game = () => globalThis.__lala;
 function mulberry(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const lenOf = (v) => v.size?.z ?? 4.4;
 const RECKLESS_SHARE = 0.13;
 const PURSUIT_GAP = 1.6, ACCIDENT_GAP = 2.6; // game hours between events (minimum)
+const RESPOND_NEAR = 80, RESPOND_FAR = 130; // m: patrol in sight of the offence / furthest response after a quiet spell
 
 export class Enforcement {
   constructor({ world, scene, transport, traffic }) {
@@ -62,11 +64,17 @@ export class Enforcement {
   onViolation(e) {
     const c = e.vehicle; if (!c || c.service || this.busyCar(c) || this.pursuit) return;
     if (this.hours - this.lastPursuit < PURSUIT_GAP) return;
+    // a long quiet spell makes a free patrol more willing to respond, but only from where it could plausibly have
+    // seen the offence or catch up with it: never a chase across town
     const overdue = this.hours - this.lastPursuit > 5;
     const free = (this.svc?.vehicles || []).filter((v) => v.type === 'patrol' && !v.busy && (v.state === 'drive' || v.state === 'park' || v.state === 'wait'));
-    let best = null, bd = overdue ? 1e9 : 80;
+    let best = null, bd = overdue ? RESPOND_FAR : RESPOND_NEAR;
     for (const v of free) { const d = Math.hypot(v.pos.x - c.pos.x, v.pos.z - c.pos.z); if (d < bd) { bd = d; best = v; } }
     if (!best) return;
+    if (overdue && bd > RESPOND_NEAR) { // farther out: the drive along the streets must be short as well
+      const from = best.at?.kind === 'bay' ? { ...best.at.bay.rp, dir: 0 } : best.roadPoint(), to = this.rpAt(c.pos.x, c.pos.z, c.fwd);
+      if (!from || !to || this.svc.net.cost(from, to) > RESPOND_FAR * 1.5) return;
+    }
     if (!overdue && this.rng() > 0.75) return;
     this.startPursuit(best, c, e.kind, e.road);
   }
@@ -89,7 +97,11 @@ export class Enforcement {
     let to;
     if (mode === 'chase') { const lead = Math.min(25, 6 + c.v * 1.5); to = () => { const r = this.rpAt(c.pos.x + c.fwd.x * lead, c.pos.z + c.fwd.z * lead, c.fwd); return r ? { rp: r, kerb: 0 } : null; }; }
     else { to = () => { const r = this.rpAt(c.pos.x - c.fwd.x * (lenOf(c) / 2 + 4.6), c.pos.z - c.fwd.z * (lenOf(c) / 2 + 4.6), c.fwd); return r ? { rp: r, kerb: KERB } : null; }; }
-    const steps = [...S.legsTo(to, { vmax: 12 })];
+    // already standing right behind the stopped car (it pulled over just ahead of us): stop here — a route to a
+    // point a few metres behind the patrol would be a lap round the block it can never start (it won't pass the car)
+    const rx = c.pos.x - v.pos.x, rz = c.pos.z - v.pos.z, al = rx * v.fwd.x + rz * v.fwd.z, lt = Math.abs(rx * v.fwd.z - rz * v.fwd.x);
+    const behind = mode !== 'chase' && v.fwd.x * c.fwd.x + v.fwd.z * c.fwd.z > 0.7 && al > 0 && al < (lenOf(c) + lenOf(v)) / 2 + 9 && lt < 3.2;
+    const steps = behind ? [] : [...S.legsTo(to, { vmax: 12 })];
     if (mode === 'chase') steps.push({ call: () => { if (this.pursuit === p && p.phase !== 'stop') this.chaseLeg(p, 'chase'); } });
     else steps.push({ call: (q) => { q.lights = true; this.svc.task(q, 'trafficStop'); } }, { wait: 9 }, { call: () => this.conclude(p) });
     v.run(steps); p.reT = 2.2;
@@ -190,8 +202,12 @@ export class Enforcement {
   wreck(v, acc) {
     if (acc.wrecks.includes(v)) return;
     acc.wrecks.push(v); v._pull = null; v.v = 0;
-    if (v.service) { v.run([{ wait: 1e6 }]); v.heading += (this.rng() - 0.5) * 0.35; v.fwd.set(Math.sin(v.heading), 0, Math.cos(v.heading)); v.dirty = true; }
-    else { v.static = true; v.parked = true; v.mesh.rotation.y += (this.rng() - 0.5) * 0.35; }
+    // knocked askew by the impact — only as far as it does not swing the body into a neighbour
+    const yaw = (this.rng() - 0.5) * 0.35, near = [...this.T.cars, ...(this.svc?.vehicles || []), ...this.T.trams].filter((o) => o !== v && o.pos && Math.abs(o.pos.x - v.pos.x) < 12 && Math.abs(o.pos.z - v.pos.z) < 12);
+    const turn = (dh) => { if (v.service) v.heading += dh; else v.mesh.rotation.y += dh; };
+    turn(yaw); const A = boxOf(v, 0, []); if (near.some((o) => boxesOverlap(A, boxOf(o, 0, [])))) turn(-yaw);
+    if (v.service) { v.run([{ wait: 1e6 }]); v.fwd.set(Math.sin(v.heading), 0, Math.cos(v.heading)); v.dirty = true; }
+    else { v.static = true; v.parked = true; }
   }
   updateAccidents(dt) {
     for (const acc of [...this.accidents]) {
@@ -266,7 +282,7 @@ export class Enforcement {
     for (let k = 0; k < 12; k++) {
       const s = this.rng() * L, p = c.loop.at(s);
       if (this.tc.junctionNear(p.x, p.z, 16)) continue;
-      if (this.T.cars.some((o) => o !== c && !o.static && Math.hypot(o.pos.x - p.x, o.pos.z - p.z) < 28)) continue;
+      if ([...this.T.cars, ...(this.svc?.vehicles || []), ...this.T.trams].some((o) => o !== c && o.pos && !o.static && Math.hypot(o.pos.x - p.x, o.pos.z - p.z) < 28)) continue; // (service fleets and trams too)
       const f = game()?.camera?.target; if (f && Math.hypot(f.x - p.x, f.z - p.z) < 70) continue; // pop in out of view
       c.s = s; c.v = 0; c.shift = 0; c.shiftGoal = 0; c.mesh.visible = true; c.mesh.scale.setScalar(1.6); c.static = false; c.parked = false; c.crash = null; c._pull = null; c.chased = false;
       c.pos = c.mesh.position; c._tc = null; this.assignTrait(c); c.update(0, 0);

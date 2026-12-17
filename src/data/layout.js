@@ -87,9 +87,9 @@ export const TRAM2_STOPS_RETIRED = [
 ];
 export const TRAM_STOPS = [
   { id: 'shotengai', name: 'Shōtengai', jp: '商店街', x: -50, z: 0 },
-  { id: 'ekimae', name: 'Ekimae', jp: '駅前', x: 0, z: -30 },
+  { id: 'ekimae', name: 'Ekimae', jp: '駅前', x: 18, z: -30 }, // eastbound: just past the Ekimae-dōri junction box, so a dwelling tram never stands in it
   { id: 'kojo', name: 'Kōjō', jp: '工場', x: 50, z: 0 },
-  { id: 'koen', name: 'Kōen', jp: '公園', x: 0, z: 30 },
+  { id: 'koen', name: 'Kōen', jp: '公園', x: -18, z: 30 }, // westbound: just past the Minami avenue junction box
 ];
 
 // River: centre line z = RIVER.z + amp*sin(x*freq)
@@ -209,12 +209,14 @@ export const MOUNTAIN = { x: -238, z: -146, r: 44, h: 30 };
 
 // ---- Tram line 3: shuttle from Kōen south across the river to the city's southern edge ----
 // Extended (reclamation) down Shiyakusho-dōri to the harbour: Civic Quarter, Shimin-dōri and the ferry terminus.
-export const TRAM3_POINTS = [[-10, 30], [-2, 33], [0, 42], [0, 90], [0, 150], [0, 205], [0, 300], [0, 407]];
+// ([0, 46] pins the spline to the centre line: without it the Catmull-Rom curve bulged ~0.5 m east between z 42 and
+// 84, so the tram body brushed southbound traffic beside it — at the Kōen stop, the level crossing and the bridge)
+export const TRAM3_POINTS = [[-10, 30], [-2, 33], [0, 42], [0, 46], [0, 90], [0, 150], [0, 205], [0, 300], [0, 407]];
 export const TRAM3_STOPS = [
   { id: 't3-koen', name: 'Kōen', jp: '公園', x: 0, z: 40.6 }, // short car fits between Minami-dōri and the main-line barrier
-  { id: 't3-kawabe', name: 'Kawabe', jp: '川辺', x: 0, z: 92 },
+  { id: 't3-kawabe', name: 'Kawabe', jp: '川辺', x: 0, z: 97.5 }, // rear clear of the Kawabe-dōri lanes (junction at z=88)
   { id: 't3-writers', name: 'Writers Lane', jp: '作家通り', x: 0, z: 112 }, // clear of the Hana Line crossing at z=144
-  { id: 't3-south', name: 'Minami', jp: '南', x: 0, z: 203 },
+  { id: 't3-south', name: 'Minami', jp: '南', x: 0, z: 206.5 }, // clear of the Frontier South lanes (z=197) and Ring South (z=222)
   { id: 't3-civic', name: 'Shiyakusho-mae', jp: '市役所前', x: 0, z: 262 }, // city hall, hospital, clinic
   { id: 't3-shimin', name: 'Shimin-dōri', jp: '市民通り', x: 0, z: 342 }, // university, supermarket, tram depot
   { id: 't3-minato', name: 'Minato Ferry', jp: '港', x: 0, z: 402 }, // terminus: ferry terminal & fish market

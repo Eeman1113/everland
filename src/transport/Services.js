@@ -22,7 +22,7 @@
 import * as THREE from 'three';
 import { bus } from '../core/EventBus.js';
 import { glowMat } from '../renderer/materials.js';
-import { polyRoute, KERB } from './RoadNetwork.js';
+import { polyRoute, KERB, Route } from './RoadNetwork.js';
 import { S } from '../world/Ground.js';
 
 const SCALE = 1.6;
@@ -172,7 +172,7 @@ export class ServiceVehicle {
   update(dt, stop) {
     if (this.state !== 'drive' || !this.route) return;
     if (this.backT > 0) { // backing up along our own path to clear a gridlock
-      this.backT -= dt; this.v = 0; this.s = Math.max(0, this.s - 1.3 * dt); this.pose(); this.fwd.multiplyScalar(-1); return;
+      this.backT -= dt; this.v = 0; this.s = Math.max(0, this.s - 1.3 * dt); this.pose(); this.fwd.multiplyScalar(-1); this.fwdFlipped = true; return;
     }
     if (this.far) { this.acc += dt; if (this.acc < 0.2) return; dt = this.acc; this.acc = 0; }
     const r = this.route, remain = r.length - this.s;
@@ -181,7 +181,7 @@ export class ServiceVehicle {
     if (Math.abs(this.shift - this.shiftGoal) > 0.4) vt = Math.min(vt, 1.6);
     this.v = vt < this.v ? Math.max(vt, this.v - 7 * dt) : Math.min(vt, this.v + (this.emergency && this.lights ? 2.6 : 1.9) * dt);
     this.s = Math.min(r.length, this.s + Math.max(0, Math.min(this.v * dt, lim > 0 ? lim : 0)));
-    this.shift += Math.sign(this.shiftGoal - this.shift) * Math.min(Math.abs(this.shiftGoal - this.shift), 1.3 * dt);
+    if (!this.shiftHold) this.shift += Math.sign(this.shiftGoal - this.shift) * Math.min(Math.abs(this.shiftGoal - this.shift), 1.3 * dt);
     this.pose();
     // arrived — or blocked a few metres short of the end for a long time (someone parked on our spot): call it there
     this.stuck = this.v < 0.05 && r.length - this.s < 14 ? (this.stuck || 0) + dt : 0;
@@ -196,7 +196,7 @@ export class ServiceVehicle {
     const g = this.svc.world.ground, c = g?.classAt(x, z);
     const y = c === S.BRIDGE ? g.heightAt(x, z) + 0.02 : 0.02;
     this.pos.set(x, this.pos.y + (y - this.pos.y) * 0.25, z);
-    this.fwd.set(Math.sin(h), 0, Math.cos(h)); // direction of motion (traffic logic)
+    this.fwd.set(Math.sin(h), 0, Math.cos(h)); this.fwdFlipped = false; // direction of motion (traffic logic)
     if (r.reverse) h += Math.PI;
     this.heading = h; this.dirty = true;
   }
@@ -224,12 +224,19 @@ export class ServiceVehicle {
     else if (this.state === 'arrived') { this.parked = true; this.next(); }
   }
 
+  /** Is the vehicle standing (within a metre) at the lane / kerb point `at` describes? */
+  standsAt(at) {
+    const [x, z] = this.svc.net.lanePoint(at.rp, at.dir || 1, at.extra || 0);
+    return Math.hypot(x - this.pos.x, z - this.pos.z) < 1;
+  }
   /** Road point + heading of where the vehicle is now (start of its next route). */
-  roadPoint() {
-    const N = this.svc.net;
-    if (this.at?.rp) return { ...this.at.rp, dir: this.at.dir ?? 0 };
-    const rp = N.nearest(this.pos.x, this.pos.z, { heading: this.fwd }); if (!rp) return null;
-    const d = this.fwd.x * rp.edge.dx + this.fwd.z * rp.edge.dz;
+  roadPoint({ strict = false, heading = null, ahead = 4 } = {}) {
+    const N = this.svc.net, h = heading || this.fwd;
+    if (this.at?.rp && !strict) return { ...this.at.rp, dir: this.at.dir ?? 0 };
+    // (strict: on the move — the edge we are driving along, a little ahead, never a cross street)
+    const ax = strict ? this.pos.x + h.x * ahead : this.pos.x, az = strict ? this.pos.z + h.z * ahead : this.pos.z;
+    const rp = N.nearest(ax, az, { heading: h, headingW: strict ? 40 : 6 }); if (!rp) return null;
+    const d = h.x * rp.edge.dx + h.z * rp.edge.dz;
     return { ...rp, dir: Math.abs(d) > 0.5 ? Math.sign(d) : 0 };
   }
 }
@@ -330,21 +337,35 @@ export class Services {
 
   // ------------------------------------------------------------------ route legs
   /** Leg(s) that take the vehicle from where it stands onto the road and to `to(v)` (bay: reverse out first). */
-  legsTo(to, { vmax } = {}) {
+  legsTo(to, { vmax, noUturn = false } = {}) {
     const N = this.net;
     return [{
       go: (v) => {
         const dest = to(v); if (!dest) return null;
-        v._dest = dest;
-        const opts = { endExtra: dest.bay ? 0 : (dest.kerb ?? 0), vmax: vmax ?? v.vmax };
+        v._dest = dest; v._leg = { to, vmax };
+        const opts = { endExtra: dest.bay ? 0 : (dest.kerb ?? 0), vmax: vmax ?? v.vmax, noUturn };
         let start, pre = [];
         if (v.at?.kind === 'bay') { // drive out nose-first through the (opened) door
           const b = v.at.bay, dep = v.at.facility;
           if (b.door && b.door.k < 0.95) { dep.door(b, true); return { hold: 0.3 }; }
           start = { ...b.rp, dir: 0 }; pre = [[b.x, b.z], dep.apron(b)];
+        } else if (!v.at?.rp || !v.standsAt(v.at)) {
+          // re-routed while driving (dispatch, pursuit, recall), or setting off from where it was held short of its
+          // last destination: the new route starts exactly where the vehicle is, so it never jumps (projecting onto
+          // the "nearest" edge — or the planned end point — could snap it metres away into whoever stood there)
+          start = v.roadPoint({ strict: true, heading: noUturn ? v._fwdDir : null });
+          // (from its actual position, lane shift folded into the route: a shift kept across a change of heading
+          // would swing the body sideways)
+          pre = [[v.pos.x, v.pos.z], [v.pos.x + v.fwd.x * 2.5, v.pos.z + v.fwd.z * 2.5]]; v.shift = 0; v.shiftGoal = 0; v.passing = null; // (leaving along its current heading: no snap turn)
         } else { start = v.roadPoint(); opts.startExtra = v.at?.extra || 0; }
         if (!start) return null;
         let r = N.route(start, dest.rp, { ...opts, pre });
+        if (r && pre.length && !(v.at?.kind === 'bay') && Route.cusp(r, 12)) {
+          // the way on lies behind it: joined to the current pose that is a reversal on the spot — start from its
+          // lane instead and let the lane builder lay a proper U-turn arc
+          const here = v.roadPoint({ strict: true, heading: v.fwd, ahead: 0 });
+          r = (here && N.route(here, dest.rp, { ...opts, pre: [] })) || r; pre = [];
+        }
         if (!r) return null;
         const legs = [r];
         if (dest.bay) { // pull past the entrance, then reverse in so the vehicle stands nose-out (ready to respond)
@@ -360,9 +381,25 @@ export class Services {
       },
     }, { call: (v) => this.arrive(v) }];
   }
+  /** The vehicle cannot set off on its current leg (its turning space is blocked by a wreck / parked vehicle right
+   *  at the start): plan the same leg again from where it stands, driving on round the block instead of turning. */
+  replan(v) {
+    const leg = v._leg; if (!leg || v.state !== 'drive' || v._dest?.bay || v.route?.reverse) return false; // (bay legs queue a reverse-in leg of their own)
+    const a = v.route.at(0), b = v.route.at(Math.min(v.route.length, 2)); // the way it was heading before the turn
+    const l = Math.hypot(b.x - a.x, b.z - a.z) || 1; v._fwdDir = { x: (b.x - a.x) / l, z: (b.z - a.z) / l };
+    const [go] = this.legsTo(leg.to, { vmax: leg.vmax, noUturn: true });
+    const old = v.route, s0 = v.s; v.plan.unshift(go); v.next();
+    if (v.route === old) { v.s = s0; return false; }
+    this.note(`${v.id} re-planned round a blocked turn`); return true;
+  }
   arrive(v) {
     const d = v._dest; v._dest = null; if (!d) return;
-    if (d.bay) { v.at = { kind: 'bay', bay: d.bay, facility: d.facility }; d.facility.door(d.bay, true); return; }
+    if (d.bay) {
+      // held short of the bay (someone parked in the way) and called arrived there: it is NOT in the bay — the next
+      // leg must start from where it stands, not from the bay (which made it jump into whatever blocked it)
+      if (Math.hypot(d.bay.x - v.pos.x, d.bay.z - v.pos.z) > 1.5) { if (d.bay.busy === v) d.bay.busy = null; v.at = { kind: 'road' }; return; }
+      v.at = { kind: 'bay', bay: d.bay, facility: d.facility }; d.facility.door(d.bay, true); return;
+    }
     const e = d.rp.edge, dir = Math.sign(v.fwd.x * e.dx + v.fwd.z * e.dz) || 1;
     v.at = { kind: d.scene ? 'scene' : 'kerb', rp: d.rp, dir, extra: d.kerb ?? 0 };
   }
