@@ -52,6 +52,7 @@ export class UI {
             <div><dt><kbd>E</kbd></dt><dd>inspect nearby</dd></div>
             <div><dt><kbd>M</kbd></dt><dd>city map</dd></div>
             <div><dt><kbd>I</kbd></dt><dd>journal</dd></div>
+            <div><dt><kbd>F</kbd> / <kbd>L</kbd></dt><dd>follow the resident / their life log</dd></div>
             <div><dt><kbd>Esc</kbd></dt><dd>pause</dd></div>
           </dl>
           <p class="menu-foot">Press <kbd>Enter</kbd> to begin</p>
@@ -630,7 +631,7 @@ export class UI {
           <h4>Legend</h4>
           <ul>
             ${sw('sw-you', 'You')}${sw('sw-fac', 'Featured factory')}${sw('sw-found', 'Factory · discovered')}${sw('sw-visit', 'Project · visited')}
-            ${sw('sw-tram', 'Tram stop')}${sw('sw-hana', 'Hana Line station')}${this.game.resident ? sw('sw-res', `${esc(this.game.resident.agent?.name || 'The resident')} · <kbd>L</kbd> life log`) : ''}${sw('sw-people', 'Citizens, live')}${sw('sw-train', 'Trains &amp; trams, live')}
+            ${sw('sw-tram', 'Tram stop')}${sw('sw-hana', 'Hana Line station')}${this.game.resident ? sw('sw-res', `${esc(this.game.resident.agent?.name || 'The resident')} · <kbd>F</kbd> follow · <kbd>L</kbd> life log`) : ''}${sw('sw-people', 'Citizens, live')}${sw('sw-train', 'Trains &amp; trams, live')}
           </ul>
           <p class="map-help"><kbd>Scroll</kbd> zoom · <kbd>Drag</kbd> pan · <kbd>Click</kbd> a marker to open it · zoom in to read every project name</p>
         </aside>
@@ -789,7 +790,7 @@ export class UI {
     }
     for (const [id, b] of this.bubbles) if (!live.has(id)) { b.remove(); this.bubbles.delete(id); }
     this.updateResidentMark(layer, cam, vw, vh);
-    if (g.resident && !this.rlHint) { this.rlHint = true; this.$('hudHint')?.insertAdjacentHTML('beforeend', '<span><kbd>L</kbd> life log</span>'); }
+    if (g.resident && !this.rlHint) { this.rlHint = true; this.$('hudHint')?.insertAdjacentHTML('beforeend', `<span><kbd>F</kbd> follow ${esc(g.resident.agent?.name?.split(' ')[0] || 'resident')}</span><span><kbd>L</kbd> life log</span>`); }
   }
 
   /** A tiny pale star over the resident's head (local brain only) — easy to find if you know to look. */

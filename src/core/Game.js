@@ -24,6 +24,8 @@ import { CoastLife, loadOcean } from '../world/CoastLife.js';
 import { brainAvailable } from '../mind/llm.js';
 import '../styles/ui.css';
 
+const _tmpV = new THREE.Vector3();
+
 export class Game {
   constructor(canvas, uiRoot) {
     this.canvas = canvas; this.uiRoot = uiRoot;
@@ -130,7 +132,7 @@ export class Game {
 
   bindInput() {
     addEventListener('keydown', (e) => {
-      if (e.repeat && ['KeyE', 'KeyM', 'KeyI', 'KeyL', 'Escape'].includes(e.code)) return;
+      if (e.repeat && ['KeyE', 'KeyM', 'KeyI', 'KeyL', 'KeyF', 'Escape'].includes(e.code)) return;
       this.keys.add(e.code);
       if (!this.started) { if (e.code === 'Enter' || e.code === 'Space') this.start(); return; }
       if (e.code === 'Escape') { if (this.ui.open) this.ui.closeSheet(); else this.ui.openSheet('pause'); }
@@ -138,9 +140,34 @@ export class Game {
       if (e.code === 'KeyI' || e.code === 'KeyJ') this.ui.openSheet('journal');
       if (e.code === 'KeyE') this.interact();
       if (e.code === 'KeyL' && this.resident) this.ui.openSheet('reslog'); // the resident's life log
+      if (e.code === 'KeyF' && !this.ui.open) this.toggleFollow(); // find and follow the resident
+      if (this.following && /^(Key[WASD]|Arrow)/.test(e.code)) this.toggleFollow(false); // taking the controls back
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => this.keys.clear());
+  }
+
+  /** F: fly to the resident and keep them in view wherever they go (indoors, on the tram); F / WASD / drag stops. */
+  toggleFollow(on = !this.following) {
+    const a = this.resident?.agent;
+    if (on && !a) { this.ui.toast('Nobody to follow here: the resident only lives on a resident server.', 3); return; }
+    this.following = on;
+    if (on) {
+      this.citizenFocus = null;
+      if (!this.started) this.start();
+      this.camera.viewGoal = Math.min(this.camera.viewGoal ?? 30, 24);
+      this.followSnap = Math.hypot(a.pos.x - this.player.pos.x, a.pos.z - this.player.pos.z) > 90; // far away: jump, don't drift
+      this.ui.toast(`Following ${a.name}. F, WASD or drag to stop.`, 3.5);
+      bus.emit('ui', 'select');
+    } else { this.ui.citizenCard(null); this.ui.toast('Stopped following.', 1.6); }
+  }
+
+  updateFollow(dt) {
+    const a = this.resident?.agent; if (!a || (this.player.dragging && this.player.dragMoved > 8)) return this.toggleFollow(false); // a real drag, not a click
+    const p = this.player.pos;
+    if (this.followSnap) { p.set(a.pos.x, 0, a.pos.z); this.followSnap = false; }
+    else p.lerp(_tmpV.set(a.pos.x, 0, a.pos.z), Math.min(1, dt * 4));
+    this.ui.citizenCard(this.agents.describe(a));
   }
 
   onSheet(id, open) {
@@ -247,6 +274,7 @@ export class Game {
       this.ui.prompt(it?.label);
       if (this.citizenFocus) { if (this.citizenFocus.visibleInWorld) this.player.pos.lerp(this.citizenFocus.pos, Math.min(1, dt * 3)); this.citizenTimer -= dt; this.ui.citizenCard(this.citizenTimer > 0 ? this.agents.describe(this.citizenFocus) : null); if (this.citizenTimer <= 0) this.citizenFocus = null; }
     }
+    if (this.following) this.updateFollow(dt);
     this.currentDistrict = this.districtAt(this.player.pos);
     this.audio.update(dt, { listener: this.camera.target, hour: this.dayNight.hour, night, weather: w, trainPos: this.transport.train.pos, crossings: this.world.crossings, factories: this.world.factories });
     const gu = this.r.grade.uniforms;
