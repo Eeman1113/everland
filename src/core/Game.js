@@ -78,8 +78,13 @@ export class Game {
     this.dayNight.hour = this.save.clock; this.dayNight.day = this.save.day; this.dayNight.timeScale = this.save.settings.timeScale || 1;
     // The resident (local only): with the brain server running, one citizen is driven by a Mind, and the town's
     // clock moves on by the real time since they were last saved — their life went on while the tab was closed.
-    let brain = null, gap = 0;
-    if (await brainAvailable()) {
+    // A hosted resident (server/resident-server.mjs) wins: the page only watches them, its clock is theirs, and the
+    // local brain stays off, so there's never a second copy of the same life.
+    let brain = null, gap = 0, hosted = null;
+    try { const W = await import('../mind/Watcher.js'); const h = await W.probeHosted(); if (h) hosted = { W, ...h }; } catch (e) { console.warn('[resident] hosted probe failed', e); }
+    if (hosted) {
+      const t = hosted.W.serverGameTime(hosted.presence); this.dayNight.day = Math.floor(t / 24) + 1; this.dayNight.hour = t - Math.floor(t / 24) * 24; this.dayNight.timeScale = 1;
+    } else if (await brainAvailable()) {
       const { Resident } = await import('../mind/Body.js');
       brain = { Resident, ...(await Resident.probe()) };
       const sb = brain.saved?.body;
@@ -93,7 +98,9 @@ export class Game {
     this.coast.attach(); // boats, sea life, beachgoers (before spawning: some citizens start the day on the sand)
     this.agents.spawn(this.r.quality.agents, this.dayNight.hour, this.dayNight.day);
     this.agents.setCaps(this.r.quality.visible);
-    if (brain) { this.resident = new brain.Resident(this, brain.saved); this.resident.spawn(gap); }
+    if (hosted) { this.resident = new hosted.W.WatchedResident(this, hosted.url, hosted.presence); this.resident.spawn(0); }
+    else if (brain) { this.resident = new brain.Resident(this, brain.saved); this.resident.spawn(gap); }
+    if (import.meta.env.DEV) this.exportTown = async () => (await import('../mind/townExport.js')).exportTown(this); // → server/town.json
     this.weather = new Weather();
     const sakuraSpots = [];
     for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2 + 0.3; sakuraSpots.push(new THREE.Vector3(Math.cos(a) * 15, 0, Math.sin(a) * 15)); }

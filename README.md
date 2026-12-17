@@ -49,7 +49,12 @@ live along the coast, and every few hours a humpback whale surfaces offshore.
   and tram moving on it.
 - **Original lo-fi soundtrack** and ambience, synthesised in code.
 
-## The resident (local only)
+## The resident
+**Hosted, 24/7:** Takeshi Moriyama lives on a server whether or not anyone has the site open. A page with the resident code
+watches him through a read-only feed (https://pavilion-buzz-laws-altered.trycloudflare.com/api/brain/presence).
+See [`server/README.md`](server/README.md) for the setup, routes and `log.txt`.
+
+### Running the brain locally
 When everland runs on a local dev server with Groq API keys, one citizen is not rule-based. A *Mind* (an LLM)
 lives their life: on first boot it invents who they are, and from then on they plan each day, go to work,
 eat, ride the trams, wander into project buildings, chat with townspeople, earn and spend money, keep
