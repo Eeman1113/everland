@@ -33,9 +33,9 @@ function mulberry(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = 
 
 // role ids match the occupation ids the people agent is expected to use (see report)
 const FLEET = {
-  hospital: [{ type: 'ambulance', key: 'ambulance', role: 'paramedic', n: 2, emergency: 'medical', bar: [0.0, 1.8, 0.95] }],
-  fireStation: [{ type: 'fireEngine', key: 'firetruck', role: 'firefighter', n: 2, emergency: 'fire', bar: [0.0, 1.7, 1.25] }],
-  policeStation: [{ type: 'patrol', key: 'police', role: 'policePatrolOfficer', n: 3, emergency: 'police', bar: [0.0, 1.3, -0.1] }],
+  hospital: [{ type: 'ambulance', key: 'ambulance', role: 'paramedic', n: 2, emergency: 'medical', bar: [0.0, 1.4, 0.72] }],
+  fireStation: [{ type: 'fireEngine', key: 'firetruck', role: 'firefighter', n: 2, emergency: 'fire', bar: [0.0, 1.6, 0.8] }],
+  policeStation: [{ type: 'patrol', key: 'police', role: 'policePatrolOfficer', n: 3, emergency: 'police', bar: [0.0, 1.3, -0.2] }],
   wasteDepot: [{ type: 'refuse', key: 'garbage-truck', role: 'garbageCollector', n: 2 }],
   warehouse: [{ type: 'freight', key: 'truck', role: 'truckDriver', n: 1 }, { type: 'delivery', key: 'delivery', role: 'deliveryDriver', n: 1 }],
   coldStore: [{ type: 'reefer', key: 'delivery-flat', role: 'deliveryDriver', n: 1 }],
