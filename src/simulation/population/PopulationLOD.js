@@ -22,7 +22,7 @@ export class PopulationLOD {
     const rNear = R + 22, rMid = R * 2 + 70;
     for (const a of M.agents) {
       const d = Math.abs(a.pos.x - f.x) + Math.abs(a.pos.z - f.z);
-      const t = a.view || d < rNear || a.scripted || a.state === 'riding' && !a.inCab || a.state === 'waiting' ? NEAR : d < rMid ? MID : FAR;
+      const t = a.view || a.friend || d < rNear || a.scripted || a.state === 'riding' && !a.inCab || a.state === 'waiting' ? NEAR : d < rMid ? MID : FAR;
       if (t !== a.tier) this.promote(a, t);
       c[a.tier]++;
     }
@@ -31,9 +31,11 @@ export class PopulationLOD {
 
   promote(a, t) {
     const M = this.mgr;
-    if (a.hop && t < FAR) { // finish the hop now (out of sight)
-      const h = a.hop; a.hop = null; a.pos.set(h.x, 0, h.z); a.prev.copy(a.pos); a.path = null; a.pathPending = false;
-      M.onArrive(a, h.then);
+    if (a.hop && t < FAR) {
+      const h = a.hop; a.hop = null; a.path = null; a.pathPending = false;
+      a.tier = t; a.lodAcc = 0;
+      if (this.resume(a, h)) return;
+      a.pos.set(h.x, 0, h.z); a.prev.copy(a.pos); M.onArrive(a, h.then); // (out of sight)
     }
     a.tier = t; a.lodAcc = 0;
   }
@@ -52,13 +54,30 @@ export class PopulationLOD {
     // game-time journey: brisk walk / tram / Hana Line average ≈ 9 km/h door to door, 2–20 game minutes
     const d = Math.hypot(x - a.pos.x, z - a.pos.z) * 1.3;
     a.state = 'walking'; a.activity = 'walking'; a.path = null; a.pathPending = false; a.reqSeq++;
-    a.hop = { x, z, then, at: this.mgr.gameTime + Math.min(0.33, Math.max(0.03, d / 9000)) };
+    a.hop = { x, z, then, ox: a.pos.x, oz: a.pos.z, t0: this.mgr.gameTime, at: this.mgr.gameTime + Math.min(0.33, Math.max(0.03, d / 9000)) };
     return true;
   }
 
   /** Advance a hop; true when it has arrived. */
   advanceHop(a) {
     const h = a.hop; if (this.mgr.gameTime < h.at) return false;
-    a.hop = null; a.pos.set(h.x, 0, h.z); a.prev.copy(a.pos); return true;
+    a.hop = null;
+    if (this.resume(a, h)) return false;
+    a.pos.set(h.x, 0, h.z); a.prev.copy(a.pos); return true;
+  }
+
+  /** A hop whose destination is now on screen must not pop in there: put the traveller back on the way, out of sight
+   *  (where the hop has got to, else where it started), and let them walk / ride the rest for real. */
+  resume(a, h) {
+    const M = this.mgr, f = M.focus, rNear = M.focusRadius + 22, seen = (x, z) => Math.abs(x - f.x) + Math.abs(z - f.z) < rNear;
+    if (h.then !== 'arrive' || !a.goal || !seen(h.x, h.z)) return false;
+    const u = Math.min(1, Math.max(0, (M.gameTime - h.t0) / Math.max(1e-6, h.at - h.t0)));
+    let x = h.ox + (h.x - h.ox) * u, z = h.oz + (h.z - h.oz) * u;
+    if (seen(x, z)) { x = h.ox; z = h.oz; }
+    if (seen(x, z)) return false; // started in view (rare): nothing better than arriving
+    a.pos.set(x, 0, z); a.prev.copy(a.pos); a.path = null; a.pathPending = false; a.state = 'idle';
+    a.tier = 0; a.lodAcc = 0; // full rate for the rest of the journey
+    M.travel(a, a.goal);
+    return true;
   }
 }

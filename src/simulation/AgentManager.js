@@ -15,7 +15,7 @@ import { STATION, SKY } from '../data/layout.js';
 import { GIVEN as GIVEN_LIST, FAMILY as FAMILY_LIST } from '../data/citizens.js';
 import { rng } from '../world/procedural/kit.js';
 import { bus } from '../core/EventBus.js';
-import { FRIENDS, EXERCISE_START, EXERCISE_END, EXERCISE_ANIMS, WALK_PAIRS, WALK_CHANCE, WALK_HOURS } from '../data/friends.js';
+import { FRIENDS, EXERCISE_START, EXERCISE_END, EXERCISE_ANIMS, WALK_PAIRS, WALK_CHANCE, WALK_HOURS, COMMUTE_LEAD, HOME_NEAR } from '../data/friends.js';
 
 const TICK = 0.1;            // fixed simulation step (s)
 const PATH_BUDGET = 6;       // A* searches per tick
@@ -160,7 +160,7 @@ export class AgentManager {
       if (a.job?.occ.model && r() < 0.6) a.model = a.job.occ.model;
       a.uniform = a.job?.occ.uniform || null;
       this.routine(a, r); this.nightOwl(a, r);
-      if (a.friend) { a.wakeAt = 4.2; a.sleepAt = 22.2; a.homeBy = Math.min(a.homeBy, 21.4); } // up before dawn for the shrine
+      if (a.friend) { a.wakeAt = (EXERCISE_START - COMMUTE_LEAD + 0.02 + 24) % 24; a.sleepAt = 20.4; a.homeBy = Math.min(a.homeBy, 19.6); } // early birds: up in the small hours for the tram to the shrine
       a.pos.copy(a.home.pos); a.prev.copy(a.pos);
     }
     for (const a of this.agents) this.placeInitial(a, hour);
@@ -182,9 +182,11 @@ export class AgentManager {
     const team = studios.filter((w) => district(w) === 'ai').sort(byName)[0] || studios.sort(byName)[0];
     const studio2 = team && studios.filter((w) => w !== team).sort((p, q) => p.pos.distanceToSquared(team.pos) - q.pos.distanceToSquared(team.pos))[0];
     const base = OCC.get('architect');
-    const homes = [...P.home].filter((h) => h.pos).sort((p, q) => p.pos.distanceToSquared(shrine.pos) - q.pos.distanceToSquared(shrine.pos));
+    // flats (houses or live-in studios) by Minami tram stop, two friends to each: they take the tram to the shrine
+    const hd = (h) => Math.hypot(h.pos.x - HOME_NEAR.x, h.pos.z - HOME_NEAR.z);
+    const homes = [...P.home, ...(this.districtHomes || [])].filter((h) => h.pos && h.pos.distanceTo(shrine.pos) > 110).sort((p, q) => hd(p) - hd(q));
     FRIENDS.forEach((f, i) => {
-      const a = mk({ uid: `friend-${f.slug}`, age: f.age, given: f.name.split(' ')[0], family: f.name.split(' ').slice(1).join(' '), seed: hashStr(f.slug) }, null, 'labour', homes[i] || P.home[0]);
+      const a = mk({ uid: `friend-${f.slug}`, age: f.age, given: f.name.split(' ')[0], family: f.name.split(' ').slice(1).join(' '), seed: hashStr(f.slug) }, null, 'labour', homes[i >> 1] || P.home[0]);
       a.friend = f; a.model = `friends/${f.slug}`; a.size = f.size;
       const wp = (f.architect ? studio2 : team) || team;
       if (!wp || !base) return;
@@ -199,7 +201,7 @@ export class AgentManager {
     const sh = a.job?.shift, dow = this.day % 7;
     if (hour >= EXERCISE_END && sh && hour < sh[0] && dow >= 1 && dow <= 5 && a.exercised === this.day)
       return { kind: 'work', poi: a.job.wp.poi, indoors: true, duration: Math.max(0.2, sh[0] - hour) };
-    if (hour < EXERCISE_START || hour >= EXERCISE_END) return null;
+    if (hour < EXERCISE_START - COMMUTE_LEAD || hour >= EXERCISE_END) return null; // set off early: it's a tram ride away
     const s = this.world.pois.shrine[0]; if (!s) return null;
     a.exercised = this.day;
     const i = FRIENDS.indexOf(a.friend), f = s.face ?? 0, fx = Math.sin(f), fz = Math.cos(f), lx = Math.cos(f), lz = -Math.sin(f);
@@ -524,7 +526,7 @@ export class AgentManager {
     a.goal = goal; a.chatWith && this.endChat(a); a.waitT = 0;
     const dest = this.destFor(a, goal);
     a.legs = [];
-    if (this.lod.hop(a, dest.x, dest.z, 'arrive', this.offscreenTrip(a, goal, dest))) return; // far from the camera: a timed hop, no A*
+    if (!a.friend && this.lod.hop(a, dest.x, dest.z, 'arrive', this.offscreenTrip(a, goal, dest))) return; // far from the camera: a timed hop, no A*
     const d = Math.hypot(dest.x - a.pos.x, dest.z - a.pos.z);
     const stops = this.world.pois.tramStop;
     let hana = null;
@@ -545,7 +547,7 @@ export class AgentManager {
       }
     }
     if (d > 60 && stops.length) {
-      let A = null, B = null, best = Math.min(d * (a.occupation.id === 'visitor' ? 0.8 : 0.65), hana ? hana.walk : 1e9);
+      let A = null, B = null, best = Math.min(d * (a.friend ? 0.85 : a.occupation.id === 'visitor' ? 0.8 : 0.65), hana ? hana.walk : 1e9);
       for (const line of [1, 3]) {
         const ls = stops.filter((s) => s.line === line); if (!ls.length) continue;
         const near = (p) => ls.reduce((b, s) => (s.pos.distanceTo(p) < b.pos.distanceTo(p) ? s : b), ls[0]);
@@ -773,7 +775,7 @@ export class AgentManager {
           if (a.pathPending || !a.path) break;
           // night: an undrawn walker still out on a long evening trip finishes it as a timed hop (checked every ~2 s)
           if (lateNight && !a.view && !a.scripted && a.then === 'arrive' && ((a.hopChk = (a.hopChk || 0) + 1) % 20) === 0) {
-            const e = a.path[a.path.length - 1]; if (Math.hypot(e[0] - a.pos.x, e[1] - a.pos.z) > 25) { this.lod.hop(a, e[0], e[1], 'arrive', true); break; }
+            const e = a.path[a.path.length - 1]; if (!a.friend && Math.hypot(e[0] - a.pos.x, e[1] - a.pos.z) > 25) { this.lod.hop(a, e[0], e[1], 'arrive', true); break; }
           }
           a.blocked = !a.scripted && (this.crossingBlocks(a) || !!this.transport?.traffic?.walkerHold(a, a.then)); // + walk signals / gaps (TrafficControl)
           if (a.blocked) break;
