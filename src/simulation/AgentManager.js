@@ -15,6 +15,7 @@ import { STATION, SKY } from '../data/layout.js';
 import { GIVEN as GIVEN_LIST, FAMILY as FAMILY_LIST } from '../data/citizens.js';
 import { rng } from '../world/procedural/kit.js';
 import { bus } from '../core/EventBus.js';
+import { FRIENDS, EXERCISE_START, EXERCISE_END, EXERCISE_ANIMS, WALK_PAIRS, WALK_CHANCE, WALK_HOURS } from '../data/friends.js';
 
 const TICK = 0.1;            // fixed simulation step (s)
 const PATH_BUDGET = 6;       // A* searches per tick
@@ -143,6 +144,7 @@ export class AgentManager {
       const home = hotels.length ? hotels[i % hotels.length] : (districtHomes[Math.floor(r() * districtHomes.length)] || P.home[0]);
       mk({ uid, age: 19 + Math.floor(r() * 50), given: GIVEN_LIST[Math.floor(r() * GIVEN_LIST.length)], family: FAMILY_LIST[Math.floor(r() * FAMILY_LIST.length)], seed: Math.floor(r() * 1e9) }, null, 'tourist', home);
     }
+    this.addFriends(mk);
     // ---- per-person routine: schools, guardians, sleep, look
     const schoolOf = (a) => { for (const k of SCHOOL_KIND[a.status] || []) { const L = (P[k] || []).filter((p) => p.pos); if (L.length) { let b = L[0]; for (const p of L) if (p.pos.distanceToSquared(a.home.pos) < b.pos.distanceToSquared(a.home.pos)) b = p; return Object.assign(b, { kind: b.kind || k }); } } return null; };
     for (const a of this.agents) {
@@ -158,6 +160,7 @@ export class AgentManager {
       if (a.job?.occ.model && r() < 0.6) a.model = a.job.occ.model;
       a.uniform = a.job?.occ.uniform || null;
       this.routine(a, r); this.nightOwl(a, r);
+      if (a.friend) { a.wakeAt = 4.2; a.sleepAt = 22.2; a.homeBy = Math.min(a.homeBy, 21.4); } // up before dawn for the shrine
       a.pos.copy(a.home.pos); a.prev.copy(a.pos);
     }
     for (const a of this.agents) this.placeInitial(a, hour);
@@ -165,6 +168,124 @@ export class AgentManager {
     // pre-build the uniform materials (a recoloured 64×256 palette each) so nobody's first shift hitches a frame
     for (const u of new Set(this.agents.map((a) => a.uniform).filter(Boolean))) this.views.uniformMaterial?.(u);
     this.population = this.agents.length;
+  }
+
+  /** The maker and his friends (src/data/friends.js): extra residents with their own characters, homes by the shrine
+   *  hill and desk jobs at the project studios (the team at one studio in the AI Quarter). They take no one's slot:
+   *  hiring is already done when they move in, and their jobs are their own. */
+  addFriends(mk) {
+    this._pairs = null; // re-found from the new population
+    const P = this.world.pois, shrine = P.shrine[0]; if (!shrine) return;
+    const studios = (this.jobs.workplaces.get('project') || []).filter((w) => w.poi?.project);
+    const district = (w) => (this.world.projectBuildings || []).find((b) => b.project === w.poi.project)?.district;
+    const byName = (a, b) => a.name.localeCompare(b.name);
+    const team = studios.filter((w) => district(w) === 'ai').sort(byName)[0] || studios.sort(byName)[0];
+    const studio2 = team && studios.filter((w) => w !== team).sort((p, q) => p.pos.distanceToSquared(team.pos) - q.pos.distanceToSquared(team.pos))[0];
+    const base = OCC.get('architect');
+    const homes = [...P.home].filter((h) => h.pos).sort((p, q) => p.pos.distanceToSquared(shrine.pos) - q.pos.distanceToSquared(shrine.pos));
+    FRIENDS.forEach((f, i) => {
+      const a = mk({ uid: `friend-${f.slug}`, age: f.age, given: f.name.split(' ')[0], family: f.name.split(' ').slice(1).join(' '), seed: hashStr(f.slug) }, null, 'labour', homes[i] || P.home[0]);
+      a.friend = f; a.model = `friends/${f.slug}`; a.size = f.size;
+      const wp = (f.architect ? studio2 : team) || team;
+      if (!wp || !base) return;
+      const occ = { ...base, id: `friend-${f.slug}`, label: f.job, uniform: null, model: null, max: 1 };
+      wp.addSlots(occ, 1); this.jobs.assign(a, occ, wp, 0);
+    });
+  }
+
+  /** Every morning at dawn the friends meet on the shrine plaza and exercise together, two rows of four facing the shrine. */
+  exerciseGoal(a, hour) {
+    // workdays: straight from the shrine to the studio, there before the shift starts
+    const sh = a.job?.shift, dow = this.day % 7;
+    if (hour >= EXERCISE_END && sh && hour < sh[0] && dow >= 1 && dow <= 5 && a.exercised === this.day)
+      return { kind: 'work', poi: a.job.wp.poi, indoors: true, duration: Math.max(0.2, sh[0] - hour) };
+    if (hour < EXERCISE_START || hour >= EXERCISE_END) return null;
+    const s = this.world.pois.shrine[0]; if (!s) return null;
+    a.exercised = this.day;
+    const i = FRIENDS.indexOf(a.friend), f = s.face ?? 0, fx = Math.sin(f), fz = Math.cos(f), lx = Math.cos(f), lz = -Math.sin(f);
+    // the open strip in front of the shrine (between the hall and the trees): front row 1.4 m nearer the hall
+    const row = Math.floor(i / 4), col = (i % 4) - 1.5, ahead = 1.4 - row * 1.3;
+    const spot = new THREE.Vector3(s.pos.x + fx * ahead + lx * col * 1.15, s.pos.y, s.pos.z + fz * ahead + lz * col * 1.15);
+    return { kind: 'exercise', poi: s, spot, face: f, duration: Math.min(0.25, EXERCISE_END - hour), anims: EXERCISE_ANIMS };
+  }
+
+  /** Is today one of a pair's rare stroll days (each pair has its own), and is it the hour? → window end, or 0. */
+  walkWindow(hour, key) {
+    if (hashStr(`walk-${key}-${this.day}`) % WALK_CHANCE) return 0;
+    const dow = this.day % 7, [a, b] = dow === 0 || dow === 6 ? WALK_HOURS.weekend : WALK_HOURS.weekday;
+    return hour >= a && hour < b ? b : 0;
+  }
+
+  /** [{ key, L, R }] for every pair whose both people live in town. */
+  walkPairs() {
+    return (this._pairs ||= WALK_PAIRS.map(([l, r]) => ({ key: `${l}+${r}`, L: this.agents.find((b) => b.friend?.slug === l), R: this.agents.find((b) => b.friend?.slug === r) })).filter((p) => p.L && p.R));
+  }
+
+  /** The stroll: both head to a meeting spot; once together (see walkTogether) the leader walks from one nearby
+   *  park / riverside / garden spot to the next and the partner keeps pace beside. */
+  walkGoal(a, hour) {
+    const pair = this.walkPairs().find((p) => p.L === a || p.R === a); if (!pair) return null;
+    const { key, L, R } = pair;
+    if (!this.walkWindow(hour, key) || L.onShift || R.onShift) { if (L.holding) this.letGo(pair); return null; }
+    const P = this.world.pois, spots = [...P.park, ...P.river, ...P.garden].filter((p) => p.pos);
+    if (!spots.length) return null;
+    if (!L.holding) {
+      const meet = (pair.meetDay === this.day && pair.meet) || this.meetSpot(pair, spots), side = a === L ? 0.6 : -0.6;
+      return { kind: 'meet', poi: meet, spot: meet.pos.clone().add(new THREE.Vector3(side, 0, 0)), duration: 0.25 };
+    }
+    if (a === R) return { ...R.goal, duration: 1 }; // the partner just keeps walking alongside
+    // the next spot: a nearby one they haven't just been to (short hops, never a tram ride)
+    const seen = (L.walkSeen ||= []);
+    const next = spots.filter((p) => !seen.includes(p)).map((p) => [p, p.pos.distanceTo(L.pos)]).filter(([, d]) => d > 12 && d < 60).sort((p, q) => p[1] - q[1])[0]?.[0]
+      || spots.filter((p) => !seen.includes(p))[0] || spots[0];
+    seen.push(next); if (seen.length > 6) seen.shift();
+    return { kind: 'walkTogether', poi: next, duration: 0.15 };
+  }
+
+  /** Each tick: join a pair up when both reach the meeting spot, then keep the partner alongside. */
+  walkTogether() {
+    if (!this.agents.length) return;
+    this.walkPairs();
+    for (const pair of this._pairs) {
+      const { key, L, R } = pair;
+      if (L.holding && !this.walkWindow(this.hour, key)) { this.letGo(pair); continue; } // the evening's over (whatever happened to the clock)
+      if (!L.holding) {
+        // the evening's come: whatever they're up to (not work, not asleep) they set off to meet — once a day
+        if (pair.called !== this.day && this.walkWindow(this.hour, key)) {
+          pair.called = this.day; this.meetSpot(pair);
+          for (const x of [L, R]) if (!x.onShift && x.activity !== 'sleep' && x.state !== 'riding' && x.state !== 'waiting' && x.activity !== 'meet') this.interrupt(x);
+        }
+        if (L.state === 'activity' && R.state === 'activity' && L.activity === 'meet' && R.activity === 'meet' && Math.hypot(L.pos.x - R.pos.x, L.pos.z - R.pos.z) < 7) { // (a crowded spot can push them a few metres apart)
+          L.holding = R; R.hand = L; L.walkSeen = [L.goal.poi]; L.until = this.gameTime; R.slot = null;
+          R.goal = { kind: 'walkTogether', poi: L.goal.poi, duration: 1 }; R.activity = 'walkTogether'; R.sitting = false;
+        }
+        continue;
+      }
+      // side by side, ~1.1 m apart
+      const f = L.yaw, rx = -Math.cos(f), rz = Math.sin(f);
+      R.pos.set(L.pos.x + rx * 1.1, L.pos.y, L.pos.z + rz * 1.1); R.yaw = L.yaw;
+      R.state = L.state === 'indoors' ? 'indoors' : 'activity';
+      R.until = Math.max(R.until, this.gameTime + 0.5); R.ghost = L.ghost; R.path = null;
+    }
+  }
+
+  /** Where they meet today: the park / riverside / garden spot nearest the midpoint between them (fixed for the day). */
+  meetSpot(pair, spots) {
+    if (pair.meetDay === this.day && pair.meet) return pair.meet;
+    const P = this.world.pois; spots ||= [...P.park, ...P.river, ...P.garden].filter((p) => p.pos);
+    const mx = (pair.L.pos.x + pair.R.pos.x) / 2, mz = (pair.L.pos.z + pair.R.pos.z) / 2;
+    let best = spots[0], bd = Infinity;
+    for (const p of spots) { const d = (p.pos.x - mx) ** 2 + (p.pos.z - mz) ** 2; if (d < bd) { bd = d; best = p; } }
+    pair.meet = best; pair.meetDay = this.day; return best;
+  }
+
+  letGo({ L, R }) { L.holding = null; R.hand = null; L.walkSeen = null; R.until = 0; }
+
+  /** Inner arms held out a little, no swing. */
+  holdHands(a, v) {
+    v.armL ||= v.root.getObjectByName('arm-left'); v.armR ||= v.root.getObjectByName('arm-right');
+    const arm = a.holding ? v.armR : v.armL, out = a.holding ? -0.32 : 0.32;
+    if (arm) { arm.rotation.x = 0; arm.rotation.z = out; }
   }
 
   /** Sleep / wake / home-by times from age and shift (night workers sleep in the day). */
@@ -213,6 +334,7 @@ export class AgentManager {
   }
 
   choose(a, hour) {
+    if (a.friend) { const ex = this.exerciseGoal(a, hour) || this.walkGoal(a, hour); if (ex) return ex; }
     const env = { rain: this.rain, dow: this.day % 7, weather: this.weatherName, now: this.gameTime };
     let g = this.shifts.workGoal(a, hour, env);
     // off-island workers go home on the train once their shift is over
@@ -743,6 +865,7 @@ export class AgentManager {
       }
     }
     this.separate(dt);
+    this.walkTogether();
     for (const a of near) {
       a.vel = Math.hypot(a.pos.x - a.prev.x, a.pos.z - a.prev.z) / dt;
       // hemmed in (narrow kerb, someone standing in the way)? after a moment, squeeze past instead of jamming
@@ -972,6 +1095,7 @@ export class AgentManager {
       if (bp) { anim = bp.anim; ts = bp.ts ?? 1; } else if (v.posed) this.beachLife?.unpose(v);
       this.views.play(v, anim, { timeScale: ts, fade: moving || anim === 'walk' ? 0.18 : 0.3 });
       v.mixer.update(dt);
+      if (a.hand || a.holding) this.holdHands(a, v);
       // umbrellas out in the rain (not under a stall, not while sitting)
       const umb = this.umbrella * (a.state !== 'indoors' && !a.sitting && !a.plat && a.activity !== 'yatai' ? 1 : 0) * (hash(a.id * 3.3) < 0.85 ? 1 : 0);
       v.umb = (v.umb ?? 0) + (umb - (v.umb ?? 0)) * Math.min(1, dt * 3);
@@ -981,6 +1105,7 @@ export class AgentManager {
 
   /** Per-activity body language with slow, desynchronised variation so a crowd never moves in lockstep. */
   activityAnim(a, now) {
+    if (a.goal?.anims) return a.goal.anims[Math.floor(now / 3.2) % a.goal.anims.length]; // the friends' routine, in sync
     if (a.goal?.anim) return a.goal.anim;
     const kind = a.activity, phase = Math.floor(now / (5 + hash(a.id) * 4) + a.id * 0.61), h = hash(phase * 13.7 + a.id);
     if (kind === 'work') {

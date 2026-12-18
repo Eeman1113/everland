@@ -129,6 +129,7 @@ function prefToKind(p) {
 }
 
 export const ACTIVITY_LABEL = {
+  exercise: 'Morning exercise at the shrine', meet: 'Strolling around the neighbourhood', walkTogether: 'Strolling around the neighbourhood',
   sleep: 'At home', home: 'At home', work: 'Working', break: 'On a break', commute: 'Commuting', eat: 'Eating out', cafe: 'At a café', shop: 'Shopping', yatai: 'Grabbing street food',
   bench: 'Resting on a bench', square: 'Hanging out in the square', park: 'Strolling in the park', shrine: 'Visiting the shrine',
   garden: 'Admiring the koi', stroll: 'Strolling around the neighbourhood', river: 'By the river', platform: 'Waiting for the train', tram: 'Waiting for the tram', riding: 'On the tram',

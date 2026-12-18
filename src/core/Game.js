@@ -23,6 +23,7 @@ import { SaveSystem } from '../systems/SaveSystem.js';
 import { UI } from '../ui/UI.js';
 import { DISTRICTS, POND } from '../data/layout.js';
 import { CHARACTER_MODELS } from '../data/citizens.js';
+import { FRIEND_MODELS } from '../data/friends.js';
 import { CoastLife, loadOcean } from '../world/CoastLife.js';
 import '../styles/ui.css';
 import { pmark } from './prof.js';
@@ -64,7 +65,7 @@ export class Game {
       A.loadPBR('paving', 'textures/ground/rectangular_paving'), A.loadPBR('cobble', 'textures/ground/cobblestone_floor_04'),
       A.loadPBR('gravel', 'textures/ground/gravel_concrete_03'), A.loadPBR('concrete', 'textures/materials/concrete_floor_worn_001'),
       A.loadPBR('wood', 'textures/materials/wood_planks'),
-      A.loadModels([...MODEL_LIST, ...CHARACTER_MODELS.map((k) => [`characters/${k}`, `models/characters/${k}.glb`])]),
+      A.loadModels([...MODEL_LIST, ...[...CHARACTER_MODELS, ...FRIEND_MODELS].map((k) => [`characters/${k}`, `models/characters/${k}.glb`])]),
       loadOcean(A),
     ]);
     pmark('assets.main');
@@ -96,7 +97,7 @@ export class Game {
 
     this.ui.progress(0.92, 'Waking the citizens…'); await frame();
     pmark('frame2');
-    this.views = new CharacterViews(this.scene, this.assets, CHARACTER_MODELS); pmark('views');
+    this.views = new CharacterViews(this.scene, this.assets, [...CHARACTER_MODELS, ...FRIEND_MODELS]); pmark('views');
     this.player = new Player({ camera: this.camera, input: this.keys, canvas: this.canvas });
     this.player.onClick = (p) => this.pickAt(p);
     this.camera.onZoomShift = (g) => this.player.pos.set(g.x, 0, g.z);
