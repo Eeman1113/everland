@@ -221,7 +221,9 @@ export class Enforcement {
         const med = inc[0], pol = inc[1];
         const medDone = !med || med.state === 'resolved' || med.units.some((u) => u.task === 'transport' || !u.busy);
         const polDone = !pol || pol.state === 'resolved';
-        if ((medDone && polDone && acc.t > 30) || acc.t > 300) this.clear(acc);
+        // (bounded: the units may be stuck in the very queue the wreck causes — at timeScale 5 the old 300 s were 50
+        // game hours of a blocked junction, tram line included)
+        if ((medDone && polDone && acc.t > 30) || acc.t > 180) this.clear(acc);
       }
     }
   }
@@ -269,10 +271,20 @@ export class Enforcement {
         const v = job.tow, h = v.heading;
         c.mesh.position.set(v.pos.x - Math.sin(h) * 1.55, v.pos.y + 1.0, v.pos.z - Math.cos(h) * 1.55); c.mesh.rotation.y = h; c.mesh.scale.setScalar(1.6 * 0.8);
       }
+      if (job.tow && !job.loaded && job.t > 120) {
+        // the tow truck has not got through in 2 minutes (typically stuck in the very jam the wreck caused): recall it
+        // and have the wreck cleared — once out of view, or regardless after 3 minutes — so the jam can drain
+        const f = game()?.camera?.target;
+        if (!f || Math.hypot(f.x - c.mesh.position.x, f.z - c.mesh.position.z) > 120 || job.t > 180) {
+          const tow = job.tow, S = this.svc; job.tow = null;
+          if (tow.busy?.kind === 'tow' && tow.busy.car === c.uid) { tow.busy = { kind: 'return' }; S.task(tow, 'return'); tow.run([...S.homeLegs(tow), { call: (q) => { q.busy = null; } }]); }
+          this.note(`tow for car ${c.uid} recalled; wreck cleared`); this.vanish(job); continue;
+        }
+      }
       if (!job.tow) {
         const tow = (this.svc?.vehicles || []).find((v) => v.type === 'tow' && !v.busy);
         if (tow && job.t < 120) this.sendTow(tow, job);
-        else if (job.t > 45) { const f = game()?.camera?.target; if (!f || Math.hypot(f.x - c.mesh.position.x, f.z - c.mesh.position.z) > 120 || job.t > 160) this.vanish(job); }
+        else if (job.t > 45) { const f = game()?.camera?.target; if (!f || Math.hypot(f.x - c.mesh.position.x, f.z - c.mesh.position.z) > 120 || job.t > 120) this.vanish(job); }
       }
     }
     for (const g of [...this.gone]) if ((g.t -= dt) <= 0 && this.respawn(g.c)) this.gone.splice(this.gone.indexOf(g), 1);

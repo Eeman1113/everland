@@ -172,9 +172,13 @@ class Tram {
       const [st, d] = this.nextStop();
       let hold = 1e9;
       for (const { c, s } of this.xings) { const dd = wrapD(s - this.s, this.path.length) - gateDist(c, this.pos || c) - 7.0; if (xingBusy(c) && dd > -0.6 && dd < 40) hold = Math.min(hold, Math.max(0, dd)); }
-      if (blocked) hold = 0;
+      if (blocked !== false && blocked != null) hold = Math.min(hold, blocked === true ? 0 : blocked); // (room left short of a vehicle in its path)
       if (this.tcHold != null) hold = Math.min(hold, this.tcHold); // junction: waiting for committed road traffic to clear
-      if (this.leader) hold = Math.min(hold, Math.max(0, wrapD(this.leader.s - this.s, this.path.length) - 16)); // keep headway
+      if (this.leader) { // keep headway — but a stop short of the tram ahead (body length + a metre) may still be reached:
+        // held 1.7 m short of Kōen by the 16 m headway rule the follower never docked while its leader waited ahead
+        const gl = wrapD(this.leader.s - this.s, this.path.length), hh = Math.max(0, gl - 16);
+        hold = Math.min(hold, d < 1e8 && d + 0.05 <= gl - 13.5 ? Math.max(hh, d + 0.05) : hh);
+      }
       const vt = Math.min(this.cfg.speed, d < 1e8 ? Math.max(0.5, Math.sqrt(2 * 1.1 * d)) : 1e9, hold < 1e8 ? Math.sqrt(2 * 1.3 * hold) : 1e9);
       this.v = vt < this.v ? Math.max(vt, this.v - 2.5 * dt) : Math.min(vt, this.v + 1.1 * dt);
       const step = Math.max(0, this.v) * dt;
@@ -275,6 +279,12 @@ class ShuttleTram {
     for (const q of order) { t += Math.abs(q.s - pos) / 5; pos = q.s; if (q.id === id) return t; t += this.dwellFor(); }
     return Infinity;
   }
+  /** [next stop, distance] in the direction of travel (skips only the stop it has just left — see Tram.nextStop). */
+  nextStop() {
+    let next = null, d = 1e9;
+    for (const st of this.stops) { const dd = (st.s - this.s) * this.dir; if (st.id === this.lastStop ? dd > 0.4 : dd > -0.05) { if (dd < d) { d = dd; next = st; } } }
+    return [next, Math.max(0, d)];
+  }
   deckY(s) { // rides up onto the river bridge deck with a short ramp
     const k = (q) => (this.world.ground.classAt(this.path.at(q).x, this.path.at(q).z) === 10 ? 0.27 : 0.04);
     return (k(s - 3) + k(s - 1.5) + k(s) + k(s + 1.5) + k(s + 3)) / 5;
@@ -288,10 +298,9 @@ class ShuttleTram {
         if (this.s >= last - 0.5) this.dir = -1; else if (this.s <= first + 0.5) this.dir = 1;
       }
     } else {
-      let next = null, d = 1e9; // (skip only the stop it has just left — see Tram.nextStop)
-      for (const st of this.stops) { const dd = (st.s - this.s) * this.dir; if (st.id === this.lastStop ? dd > 0.4 : dd > -0.05) { if (dd < d) { d = dd; next = st; } } }
+      const [next, d] = this.nextStop();
       if (!next) { this.dir *= -1; return; }
-      let hold = blocked ? 0 : this.tcHold ?? 1e9; // (junction: waiting for committed road traffic to clear)
+      let hold = Math.min(this.tcHold ?? 1e9, blocked === true ? 0 : blocked || blocked === 0 ? blocked : 1e9); // (junction: waiting for committed road traffic to clear; a vehicle in its path)
       for (const { c, s } of this.xings) { const dd = (s - this.s) * this.dir - gateDist(c, this.pos || c) - this.half - 0.5; if (xingBusy(c) && dd > -0.6 && dd < 40) hold = Math.min(hold, Math.max(0, dd)); }
       const vt = Math.min(6.5, Math.max(0.5, Math.sqrt(2 * 1.1 * d)), hold < 1e8 ? Math.sqrt(2 * 1.3 * hold) : 1e9);
       this.v = vt < this.v ? Math.max(vt, this.v - 2.5 * dt) : Math.min(vt, this.v + 1.1 * dt);
@@ -341,6 +350,8 @@ class Car {
   }
 }
 
+const road4 = (T) => (T.services ? T.cars.concat(T.services.vehicles, T.services.statics) : T.cars);
+
 export class TransportManager {
   constructor(world, scene) {
     this.world = world;
@@ -374,6 +385,87 @@ export class TransportManager {
     } catch (e) { console.error('[traffic] disabled:', e); this.traffic = null; this.enforcement = null; }
   }
 
+  /** Deadlock breaker (wait-for graph): every half second follow the `holder` edges (who / what holds each stationary
+   *  vehicle and tram) and resolve any ring of them waiting on each other — never by teleporting:
+   *   · a ring through a tram: the tram holds for one of them, so the road vehicles in the ring that wait for the
+   *     tram stop doing so (tramFree) — they drive on and clear its path; the footprint guards still apply
+   *   · otherwise the member held by a rule (box / give way / exit / crossing priority …) rather than physically
+   *     by a body in front of it is released from that one holder for a few seconds (freeOf / forced crossing)
+   *   · a ring of bodies only (nose to tail, footprint guards): one with room behind backs off a little */
+  breakCycles(dt, road) {
+    this._wfT = (this._wfT || 0) + dt; if (this._wfT < 0.5) return;
+    const step = this._wfT; this._wfT = 0;
+    const nodes = road.concat(this.trams);
+    for (const x of nodes) {
+      const halted = x.pos && (x.v ?? 0) < 0.05 && x.state !== 'dwell' && !x.static && !(x.service && x.state !== 'drive');
+      x._wfStill = halted ? (x._wfStill || 0) + step : 0;
+    }
+    const held = (x) => x && typeof x === 'object' && x.pos && x._wfStill > 6;
+    const walk = (this._wfWalk = (this._wfWalk || 0) + 1) * 1000;
+    let k = 0;
+    for (const x of nodes) {
+      if (!held(x) || (x._wfMark || 0) > walk) continue;
+      const id = walk + ++k, path = []; let y = x;
+      while (held(y) && (y._wfMark || 0) <= walk && path.length < 40) { y._wfMark = id; path.push(y); y = y.holder; }
+      if (held(y) && y._wfMark === id) this.resolveCycle(path.slice(path.indexOf(y)));
+    }
+  }
+  resolveCycle(ring) {
+    const tc = this.traffic;
+    if (ring.some((v) => v.backT > 0 || v._tc?.freeT > 0 || v.tramFreeT > 0 || v.forceT > 0)) return; // (a release is already under way)
+    tc.stats.cycles = (tc.stats.cycles || 0) + 1;
+    const name = (v) => v.id || (v.line ? `tram${v.line}` : `loop-${v.uid}`);
+    const log = (how) => { (this.cycleLog ??= []).push({ t: +tc.t.toFixed(1), how, ring: ring.map((v) => `${name(v)}:${v.line ? 'tram' : v.holdKind}@${v.pos.x | 0},${v.pos.z | 0}`) }); if (this.cycleLog.length > 60) this.cycleLog.shift(); };
+    const tram = ring.find((v) => v.line);
+    if (tram) { // a tram never waits on a vehicle that is itself (through others) waiting on the tram
+      let how = 'tramFree';
+      for (const v of ring) {
+        if (v.line || v.holder !== tram) continue;
+        // (held by the tram's body itself — footprint guard, e.g. swung out half onto the track: no rule to waive;
+        // it backs off a little, out of the tram's envelope, where there is room)
+        if (v.holdKind === 'guard') { if (!(v.backT > 0) && !(v.service && (v.s <= 4 || v.route?.reverse)) && this.roomBehind(v, 1.6)) { v.backT = 1.2; how = `back ${name(v)} off the track`; } }
+        else { v.tramFree = tram; v.tramFreeT = 8; }
+      }
+      tc.stats.deadlockBreaks++; return log(how);
+    }
+    // (front / oncoming / cross are predictions from the crossing check — an emergency vehicle overtaking in the
+    // oncoming lane meets a car that stops for it while it stops for the car — not bodies actually touching)
+    const soft = /^(box|yield|exit|blocked|emergency|tram|wait|cross|front|oncoming|stopline)$/;
+    const cand = ring.filter((v) => soft.test(v.holdKind || ''));
+    if (cand.length) {
+      cand.sort((a, b) => (b.emergency && b.lights ? 1 : 0) - (a.emergency && a.lights ? 1 : 0) || (tc.frontClear(b, b.holder) ? 1 : 0) - (tc.frontClear(a, a.holder) ? 1 : 0) || a.uid - b.uid);
+      const v = cand[0];
+      if (v.holdKind === 'cross' || v.holdKind === 'front') { v.forceT = 4; v.jamWith = v.holder; } else if (v._tc) { v._tc.freeOf = v.holder; v._tc.freeT = 5; }
+      tc.stats.deadlockBreaks++; return log(`free ${name(v)} of ${name(v.holder)}`);
+    }
+    // bodies only (nose to tail, footprint guards). Not by backing just anyone off — that changes nothing, and the
+    // same ring forms again a second later:
+    //  · a service vehicle that has only just set off on its leg (typically a U-turn out of a scene across a queue)
+    //    plans the leg again from where it stands, driving on round the block instead of turning across
+    for (const v of ring) if (v.service && !v.line && v.s <= 6 && !v.route?.reverse && v.holdKind === 'guard' && this.services?.replan(v)) { tc.stats.deadlockBreaks++; return log(`replan ${name(v)}`); }
+    //  · otherwise the vehicle X that holds P (P → X) backs off a couple of metres, chosen so that X backing really
+    //    clears P's way (P's path box a little ahead no longer touches X) and X has room behind it
+    for (let i = 0; i < ring.length; i++) {
+      const P = ring[i], X = P.holder;
+      if (P.line || X.line || X.static || X.backT > 0 || (X.service && (X.s <= 4 || X.route?.reverse))) continue;
+      boxOf(X, X.fwdFlipped ? 2.2 : -2.2, _bA);
+      if (boxesOverlap(poseBox(P, 1.4, 0, _bF), _bA) || boxesOverlap(poseBox(P, 0.7, 0, _bF), _bA)) continue; // (backing would not free P)
+      if (this.roomBehind(X, 2.2)) { X.backT = 1.8; tc.stats.deadlockBreaks++; return log(`back ${name(X)} for ${name(P)}`); }
+    }
+    log('stuck');
+  }
+
+  /** Is there room for road vehicle X to back off d metres (nothing but what touches its nose in the way)? */
+  roomBehind(X, d) {
+    const back = X.fwdFlipped ? d : -d;
+    boxOf(X, back, _bA); boxOf(X, 0, _bC);
+    return !this.trams.concat(road4(this)).some((o) => {
+      if (o === X || !o.pos || Math.abs(o.pos.x - X.pos.x) > 14 || Math.abs(o.pos.z - X.pos.z) > 14) return false;
+      const B = o.line ? tramBox(o, 0, _bB) : boxOf(o, 0, _bB);
+      return boxesOverlap(_bA, B) && !(boxesOverlap(_bC, B) && ((o.pos.x - X.pos.x) * X.fwd.x + (o.pos.z - X.pos.z) * X.fwd.z) * back < 0); // (touching in front is fine)
+    });
+  }
+
   get trains() { return [this.train, ...(this.skyTrains || [])]; }
   get allTrains() { return [this.train, ...this.skyTrains]; }
   tramAt(stopId) { return this.trams.find((t) => t.dwellingAt === stopId) || null; }
@@ -398,15 +490,15 @@ export class TransportManager {
     if (sv) { try { sv.update(dt, { hour, day, gameHours, focus, radius }); } catch (e) { console.error('[services]', e); this.services = null; } }
     const road = this.services ? this.cars.concat(this.services.vehicles, this.services.statics) : this.cars;
     for (const t of this.trams) {
-      let blocked = false; t.blockedBy = null; // trams yield to road vehicles that are in their swept path
+      let blocked = false, gap = 1e9; t.blockedBy = null; // trams yield to road vehicles that are in their swept path
       const half = t.half ?? 6.6, fw = t.fwd; // mesh faces the direction of travel
       if (t.pos && fw) for (const c of road) {
         if (!c.pos || c.static || c.fwd.dot(fw) < 0.5) continue; // trams have priority over oncoming/crossing traffic
         for (const k of [-2.2, 0, 2.2]) { // car body points vs the tram's swept zone ahead
           const rx = c.pos.x + c.fwd.x * k - t.pos.x, rz = c.pos.z + c.fwd.z * k - t.pos.z, along = rx * fw.x + rz * fw.z;
-          if (along > half - 0.5 && along < half + 5 && Math.abs(rx * fw.z - rz * fw.x) < 2.3) { blocked = true; t.blockedBy = c; break; }
+          // (how far it may still roll: a vehicle 8 m ahead must not stop it docking at a platform half a metre on)
+          if (along > half - 0.5 && along < half + 5 && Math.abs(rx * fw.z - rz * fw.x) < 2.3) { if (!blocked || along - half - 1.2 < gap) t.blockedBy = c; blocked = true; gap = Math.min(gap, Math.max(0, along - half - 1.2)); }
         }
-        if (blocked) break;
       }
       // … and never runs into any road vehicle's real footprint, whatever its heading (a car stuck across the
       // tracks, an emergency vehicle overtaking down the centre line)
@@ -415,7 +507,7 @@ export class TransportManager {
         tramBox(t, 0, _bC); tramBox(t, look * 0.5, _bA); tramBox(t, look, _bD);
         for (const c of road) {
           if (!c.pos || Math.abs(c.pos.x - t.pos.x) > 18 || Math.abs(c.pos.z - t.pos.z) > 18) continue;
-          boxOf(c, 0, _bB); if (!boxesOverlap(_bC, _bB) && (boxesOverlap(_bA, _bB) || boxesOverlap(_bD, _bB))) { blocked = true; t.blockedBy = c; break; }
+          boxOf(c, 0, _bB); if (!boxesOverlap(_bC, _bB) && (boxesOverlap(_bA, _bB) || boxesOverlap(_bD, _bB))) { blocked = true; gap = 0; t.blockedBy = c; break; }
         }
       }
       // a road vehicle caught in the tram's swing envelope that can neither go on (the tram's body is in its way) nor
@@ -430,15 +522,26 @@ export class TransportManager {
         }
       } else if (!bb) { t.jamT = 0; t.backed = 0; }
       if (t.backT > 0) { const d = Math.min(t.backT, 0.8 * dt); t.backT -= dt; t.backed = (t.backed || 0) + d; t.s -= d * (t.dir || 1); if (!t.half) t.s = wrapD(t.s, t.path.length); t.v = 0; t.update(0, true); continue; }
-      t.update(dt, blocked);
+      t.update(dt, blocked ? gap : false);
+      // wait-for edge of the tram: the vehicle in its path, else the committed traffic it holds for at a junction,
+      // else the tram ahead (headway)
+      let th = null;
+      if (blocked && gap < 1.5) th = t.blockedBy;
+      else if (t.tcHold != null && t.tcHold < 1.5 && t.yieldTo?.size) { for (const y of t.yieldTo) { th = y; if (y.v < 0.05) break; } }
+      else if (t.leader && wrapD(t.leader.s - t.s, t.path.length) - 16 < 1.5) th = t.leader;
+      t.holder = th;
     }
     const len = (v) => v.size?.z ?? 4.4, wid = (v) => v.size?.x ?? 2.1, rank = (v) => (v.lights ? 2 : 1);
     const tc = this.traffic;
     if (tc) { try { tc.begin(dt, road, { hour, trams: this.trams }); } catch (e) { console.error('[traffic]', e); this.traffic = null; } }
     const guardList = road.concat(this.trams);
     for (const c of road) {
-      let stop = 1e9, onc = false;
-      if (c.static || (c.service && c.state !== 'drive')) continue; // parked / waiting service vehicles stand still
+      let stop = 1e9, onc = false, hb = null, hk = '';
+      // wait-for graph: remember WHO holds us (the constraint that sets the binding stop distance) — the deadlock
+      // breaker (breakCycles) follows these edges to find vehicles / trams waiting on each other in a ring
+      const H = (d, o, k) => { if (d < stop) { stop = d; hb = o; hk = k; } };
+      if (c.static || (c.service && c.state !== 'drive')) { c.holder = null; continue; } // parked / waiting service vehicles stand still
+      if (c.tramFreeT > 0 && ((c.tramFreeT -= dt) <= 0 || !(c.tramFree?.v < 0.3))) { c.tramFree = null; c.tramFreeT = 0; } // (cycle breaker: until the tram moves)
       if (c.pos) {
         let oncoming = false, passing = c.passing || null, conflict = null;
         if (c.forceT > 0) c.forceT -= dt;
@@ -451,13 +554,13 @@ export class TransportManager {
           if (dot > 0.3 && along > 0 && along < 40) { // same direction: follow — but a vehicle parked at the kerb can be passed
             const lat = Math.abs(latS + ((c.shiftGoal || 0) - (c.shift || 0))), thr = Math.max(1.8, (wid(c) + wid(o)) / 2 + 0.15);
             const pass = o.parked || (c.lights && o.yieldT > 0), passingIt = pass && (c.shiftGoal || 0) > 0 && lat > thr && (o.parked || Math.abs(latS) > thr - 0.9); // pulled over for an emergency vehicle: passable too
-            if (!passingIt && Math.abs(latS) < thr) { stop = Math.min(stop, along - gap); if (pass && along < 16 && !passing) passing = o; }
+            if (!passingIt && Math.abs(latS) < thr) { H(along - gap, o, 'follow'); if (pass && along < 16 && !passing) passing = o; }
             if (passingIt) continue;
           }
           if (dot < 0.9) { // not straight ahead in our lane: oncoming, crossing or mid-turn
             if (dot < -0.6) { // oncoming: stop for one that is passing in our lane; note traffic for our own pass
               if (!o.static && along > 0 && along < 50 && Math.abs(latS) < 7) oncoming = true;
-              if (along > 0 && along < 30 && (o.shift || 0) > 1 && Math.abs(latS) < 3) stop = Math.min(stop, along - gap - 2);
+              if (along > 0 && along < 30 && (o.shift || 0) > 1 && Math.abs(latS) < 3 && c._tc?.freeOf !== o) H(along - gap - 2, o, 'oncoming');
             }
             if (!(c.service || o.service) || o.static) continue;
             const forced = c.forceT > 0 && o === c.jamWith; // gridlock breaker: only its body squarely ahead still stops us
@@ -470,9 +573,9 @@ export class TransportManager {
             for (const k of forced ? [-1, 0, 1] : moving ? (o.v > 3 ? [-2, 0, 2.5, 5, 9, 13, o.v > 6 ? 18 : 0] : [-2, 0, 2.5, 5]) : [-2, 0, 2]) {
               const px = rx + o.fwd.x * k, pz = rz + o.fwd.z * k, a2 = px * c.fwd.x + pz * c.fwd.z, l2 = Math.abs(px * c.fwd.z - pz * c.fwd.x);
               if (a2 <= 0 || l2 > (forced ? 2.2 : 2.6)) continue;
-              if (forced) { stop = Math.min(stop, Math.max(0, a2 - len(c) / 2 - 1.2)); continue; }
-              if (a2 < 7 && k <= 2.5) stop = Math.min(stop, Math.max(0, a2 - len(c) / 2 - 1.9)); // physically in front of us (its half-width + margin)
-              else if (!committed && a2 < 11 + c.v * 1.5 && (rank(o) > rank(c) || (rank(o) === rank(c) && o.uid < c.uid))) stop = Math.min(stop, a2 - 6.5);
+              if (forced) { H(Math.max(0, a2 - len(c) / 2 - 1.2), o, 'follow'); continue; }
+              if (a2 < 7 && k <= 2.5) H(Math.max(0, a2 - len(c) / 2 - 1.9), o, 'front'); // physically in front of us (its half-width + margin)
+              else if (!committed && a2 < 11 + c.v * 1.5 && (rank(o) > rank(c) || (rank(o) === rank(c) && o.uid < c.uid))) H(a2 - 6.5, o, 'cross');
             }
             if (stop < s0) conflict = o;
           }
@@ -507,11 +610,11 @@ export class TransportManager {
         } else if (c.shiftGoal) c.shiftGoal = 0;
         // obstacles (people, trams): routed vehicles test them against the curve they will actually drive
         const R = c.route, i0 = R ? R.idxAt(c.s) : 0;
-        const check = R ? (p, gap, lat = 1.6, far = 12) => {
+        const check = R ? (p, gap, lat = 1.6, far = 12, who = 'person') => {
           if (Math.abs(p.x - c.pos.x) > far + 3 || Math.abs(p.z - c.pos.z) > far + 3) return;
           const n = Math.min(R.n - 1, i0 + Math.ceil(far / R.ds)), l2 = lat * lat;
-          for (let i = i0 + 1; i <= n; i += 2) { const dx = R.x[i] - p.x, dz = R.z[i] - p.z; if (dx * dx + dz * dz < l2) { stop = Math.min(stop, (i - i0) * R.ds - gap); return; } }
-        } : (p, gap, lat = 1.6, far = 12) => { const rx = p.x - c.pos.x, rz = p.z - c.pos.z; const along = rx * c.fwd.x + rz * c.fwd.z; if (along > 0 && along < far && Math.abs(rx * c.fwd.z - rz * c.fwd.x) < lat) stop = Math.min(stop, along - gap); };
+          for (let i = i0 + 1; i <= n; i += 2) { const dx = R.x[i] - p.x, dz = R.z[i] - p.z; if (dx * dx + dz * dz < l2) { H((i - i0) * R.ds - gap, who, 'obstacle'); return; } }
+        } : (p, gap, lat = 1.6, far = 12, who = 'person') => { const rx = p.x - c.pos.x, rz = p.z - c.pos.z; const along = rx * c.fwd.x + rz * c.fwd.z; if (along > 0 && along < far && Math.abs(rx * c.fwd.z - rz * c.fwd.x) < lat) H(along - gap, who, 'obstacle'); };
         if (player) check(player, 3.6);
         // people: walkers anywhere near our path; someone standing still only if actually in the vehicle's way
         // (staff / officers posted on the kerb line must not hold traffic forever)
@@ -520,7 +623,8 @@ export class TransportManager {
         // trams: test points along the whole body (12 m long), not just its centre
         // (a tram that is itself waiting for us — we stand in its swing envelope — is left to the footprint guard:
         // we must clear out of its way, not wait for it)
-        for (const t of this.trams) if (t.pos && t.fwd && t.blockedBy !== c && !t.yieldTo?.has(c)) { const h = t.half ?? 6.6; for (const k of [-h, -h / 2, 0, h / 2, h]) check({ x: t.pos.x + t.fwd.x * k, z: t.pos.z + t.fwd.z * k }, 3.6, 2.4, 24); }
+        // (… nor one the deadlock breaker found waiting, through others, on us: c.tramFree)
+        for (const t of this.trams) if (t.pos && t.fwd && t.blockedBy !== c && !t.yieldTo?.has(c) && c.tramFree !== t) { const h = t.half ?? 6.6; for (const k of [-h, -h / 2, 0, h / 2, h]) check({ x: t.pos.x + t.fwd.x * k, z: t.pos.z + t.fwd.z * k }, 3.6, 2.4, 24, t); }
         onc = oncoming;
       }
       // level crossings: stop before the barrier while it warns / is down (unless already committed)
@@ -529,7 +633,7 @@ export class TransportManager {
           if (!xingBusy(x)) continue;
           const dd = s - c.s; if (dd > 60 || dd < -12) continue;
           const toStop = dd - gateDist(x, c.pos) - 3.0;
-          if (toStop > -1.2) stop = Math.min(stop, Math.max(0, toStop));
+          if (toStop > -1.2) H(Math.max(0, toStop), 'xing', 'xing');
         }
       } else if (c.pos) {
         for (const { c: x, s } of c.xings) {
@@ -537,10 +641,13 @@ export class TransportManager {
           const dd = wrapD((s - c.s) * c.dir, c.loop.length);
           if (dd > 60) continue;
           const toStop = dd - gateDist(x, c.pos) - 3.0;
-          if (toStop > -1.2) stop = Math.min(stop, Math.max(0, toStop));
+          if (toStop > -1.2) H(Math.max(0, toStop), 'xing', 'xing');
         }
       }
-      if (this.traffic) stop = this.traffic.rules(c, dt, stop, onc); // signals, give way, don't block the box, speed limits
+      if (this.traffic) { // signals, give way, don't block the box, speed limits
+        const s0 = stop; stop = this.traffic.rules(c, dt, stop, onc);
+        if (stop < s0 - 1e-6) { hb = c._tc?.holder ?? (c._tc?.why || 'rule'); hk = c._tc?.why || 'rule'; }
+      }
       // (after the traffic rules, which may still change the lane-shift goal — a yield to the kerb — or relax the stop)
       // last line of defence against clipping: never move — forward or sideways (a lane shift to overtake, to pull
       // over or to return) — into another vehicle's or a tram's real footprint. A pair that already touches may
@@ -558,11 +665,11 @@ export class TransportManager {
           boxOf(o, 0, _bB);
           if (boxesOverlap(_bC, _bB)) {
             const rx = o.pos.x - c.pos.x, rz = o.pos.z - c.pos.z, al = rx * c.fwd.x + rz * c.fwd.z, lt = rx * c.fwd.z - rz * c.fwd.x;
-            if (al > 0.3) { stop = 0; c.guardWith = o; c.guardStop = true; } // (also when already held: deadlock breakers must not override it)
+            if (al > 0.3) { stop = 0; c.guardWith = o; c.guardStop = true; hb = o; hk = 'guard'; } // (also when already held: deadlock breakers must not override it)
             if (side && side * lt > 0 && Math.abs(lt) > 0.2) c.shiftHold = true;
             continue;
           }
-          if (!c.guardStop && (boxesOverlap(_bA, _bB) || boxesOverlap(_bE, _bB))) { stop = 0; c.guardWith = o; c.guardStop = true; }
+          if (!c.guardStop && (boxesOverlap(_bA, _bB) || boxesOverlap(_bE, _bB))) { stop = 0; c.guardWith = o; c.guardStop = true; hb = o; hk = 'guard'; }
           if (side && !c.shiftHold && (boxesOverlap(_bD, _bB) || boxesOverlap(_bF, _bB))) c.shiftHold = true;
         }
       }
@@ -602,8 +709,10 @@ export class TransportManager {
       } else c.guardT = 0;
       if (c.backT > 0 && !room(-0.8)) c.backT = 0; // and keep checking while reversing
       if (stop > 0) c.guardWith = null;
+      c.holder = stop < 1.5 ? hb : null; c.holdKind = stop < 1.5 ? hk : '';
       c.update(dt, stop);
     }
+    if (tc) this.breakCycles(dt, road);
     if (this.enforcement) this.enforcement.update(dt, { gameHours });
     if (this.traffic) this.traffic.end(dt);
     if (this.services) this.services.sync(performance.now() / 1000);

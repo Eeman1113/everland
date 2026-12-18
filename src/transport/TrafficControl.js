@@ -339,6 +339,12 @@ export class TrafficControl {
         if (dF <= 0 && dR > 0) { if (!st.inside) { st.inside = p; p.j.occ.push({ c, m: p.mv }); } }
         else if (dF > 0 && dF < st.dF) { st.dF = dF; st.next = p; }
       }
+      // amber latch / red-run decisions belong to one junction pass: once the vehicle is through it they are stale
+      // (a leftover latch made trams yield to it — and a leftover `ran` skipped don't-block-the-box — at every later
+      // junction)
+      if (st.latch && st.latch !== st.next && st.latch !== st.inside) st.latch = null;
+      if (st.ran && st.ran !== st.next && st.ran !== st.inside) st.ran = null;
+      if (st.stopped && st.stopped !== st.next && st.stopped !== st.inside) st.stopped = null;
       if (st.next && st.dF < 70) {
         const p = st.next, pm = this.permit(p.j, p.mv);
         const lvl = c.emergency && c.lights ? 3 : pm.lvl + (st.wait > 20 ? 1 : 0);
@@ -381,7 +387,15 @@ export class TrafficControl {
     const brakeD = ((t.v || 0) ** 2) / (2 * 2.5) + 3;
     // how far its centre travels before it next stands at a stop: a tram stopping (or terminating) at the edge of a
     // junction only claims the part of it that it will really occupy, not the whole way through
-    let dNext = Infinity; for (const st of t.stops || []) { const dd = open ? (st.s - t.s) * dir : wrapD((st.s - t.s) * dir, L); if (dd > 0.4 && dd < dNext) dNext = dd; }
+    // (the same stop the tram itself steers for: only the stop it dwells at / has just left is skipped — a plain
+    // `dd > 0.4` dropped its stop in the last 0.4 m of the approach, so a tram creeping onto a platform whose far end
+    // touches a stop line turned into an approach to that junction, held at the line by tcHold = 0 and never docked)
+    let dNext = Infinity;
+    for (const st of t.stops || []) {
+      const dd = open ? (st.s - t.s) * dir : wrapD((st.s - t.s) * dir, L);
+      const skip = t.state === 'dwell' ? st.id === t.dwellingAt || dd < 0.4 : st.id === t.lastStop && (dd < 0.5 || dd > L - 4);
+      if (!skip && dd > -0.05 && dd < dNext) dNext = Math.max(0, dd);
+    }
     for (const p of m[dir]) {
       const dF = (open ? p.uStop - u : signedWrap(p.uStop - u, L)) - half, dR = (open ? p.uClear - u : signedWrap(p.uClear - u, L)) + half;
       if (dF <= 0 && dR > 0) {
@@ -396,7 +410,10 @@ export class TrafficControl {
         if (dF < brakeD + 6) {
           const hd = Math.max(0, dF - 1); // (stop a metre short of the line, so it stays an approach — and keeps yielding)
           for (const o of p.j.occ) if (!o.tram && this.tramConflict(p, o.m, t, sweep)) { t.yieldTo.add(o.c); t.tcHold = Math.min(t.tcHold ?? 1e9, hd); }
-          for (const a of p.j.app) if (!a.tram && a.c._tc?.latch && a.c._tc.next?.j === p.j && a.c._tc.dF < 25 && this.tramConflict(p, a.m, t, sweep)) { t.yieldTo.add(a.c); t.tcHold = Math.min(t.tcHold ?? 1e9, hd); }
+          // (committed = latched for this very pass and still rolling: a latch left over from an earlier junction, or a
+          // vehicle that stopped at the line, is not — the tram used to hold for every ring car carrying a stale latch
+          // while those stood at the red its own pre-emption gave them, for hours)
+          for (const a of p.j.app) { const s2 = a.c._tc; if (!a.tram && s2?.latch && s2.latch === s2.next && s2.next.j === p.j && s2.dF < 25 && a.c.v > 1 && this.tramConflict(p, a.m, t, sweep)) { t.yieldTo.add(a.c); t.tcHold = Math.min(t.tcHold ?? 1e9, hd); } }
         }
         // honest arrival time: a tram pulling away from a stop accelerates (1.1 m/s²) — dF / 1.5 overestimated it
         // by seconds, so cross traffic was still let into the box it was about to sweep
@@ -450,7 +467,8 @@ export class TrafficControl {
     }
     if (c.busy?.kind === 'pursuit' && c.passing?.chased) { c.shiftGoal = 0; c.passing = null; } // stays behind the car it stops
     // junction ahead
-    st.why = '';
+    st.why = ''; st.holder = null;
+    if (st.freeT > 0 && (st.freeT -= dt) <= 0) st.freeOf = null; // (deadlock breaker release: see TransportManager.breakCycles)
     if (st.next && (!c._pull || this.du(st, c._pull.u) > st.dF)) lim = Math.min(lim, this.decide(c, st, dt, (v) => { cap = Math.min(cap, v); }));
     else st.wait = 0;
     if (!c._pull) lim = this.xingRule(c, st, lim);
@@ -509,23 +527,24 @@ export class TrafficControl {
     let tramS = null; // [sweep poses, tram] of a tram we hold for
     if (go) {
       const myEta = d / Math.max(v, 1.2), gap = (c.reckless ? 2.4 : 3.6) + (v < 1 ? 0.8 : 0), aged = st.wait > 20 ? 1 : 0;
+      const freed = (o) => o === st.freeOf || (o === c.tramFree); // (released by the deadlock breaker)
       for (const o of j.occ) {
-        if (o.c === c || (o.tram && (o.c.blockedBy === c || o.c.yieldTo?.has(c)))) continue; // a tram waiting for us to clear its path
+        if (o.c === c || freed(o.c) || (o.tram && (o.c.blockedBy === c || o.c.yieldTo?.has(c)))) continue; // a tram waiting for us to clear its path
         const cf = o.tram ? this.sweepHits(o.body, m.pts, o.c) : j.conflict(m, o.m) && !(o.c.v < 0.05 && !j.nearMove(m, o.c.pos.x, o.c.pos.z, 3.4));
-        if (cf) { go = false; why = o.tram ? 'tram' : 'box'; if (o.tram) tramS = [o.body, o.c]; break; }
+        if (cf) { go = false; why = o.tram ? 'tram' : 'box'; st.holder = o.c; if (o.tram) tramS = [o.body, o.c]; break; }
       }
-      if (go && st.wait < 30) for (const b of j.blockers) if (j.nearMove(m, b.pos.x, b.pos.z, lenOf(b) / 2 + 1.2)) { go = false; why = 'blocked'; break; }
+      if (go && st.wait < 30) for (const b of j.blockers) if (b !== st.freeOf && j.nearMove(m, b.pos.x, b.pos.z, lenOf(b) / 2 + 1.2)) { go = false; why = 'blocked'; st.holder = b; break; }
       if (go && !latched) for (const a of j.app) {
-        if (a.c === c || (a.tram && (a.c.blockedBy === c || a.c.yieldTo?.has(c)))) continue;
+        if (a.c === c || freed(a.c) || (a.tram && (a.c.blockedBy === c || a.c.yieldTo?.has(c)))) continue;
         const cf = a.tram ? this.tramConflict(a.p, m, a.c, a.sweep) : a.m.i !== m.i && (j.conflict(m, a.m) || a.lvl === 3);
         if (!cf) continue;
-        if (a.lvl === 3 && lvl < 3 && a.eta < 9 && (a.tram ? a.c.v > 0.3 || a.c.state === 'dwell' || a.c.tcHold != null : a.c.v > 0.3 || (a.c._tc?.still ?? 0) < 4)) { go = false; why = a.tram ? 'tram' : 'emergency'; if (a.tram) tramS = [a.sweep || this.passSweep(a.p, a.c), a.c]; break; } // (an EV that is itself stuck doesn't hold the junction; a tram dwelling short of the box only once it is due to arrive within the window)
+        if (a.lvl === 3 && lvl < 3 && a.eta < 9 && (a.tram ? a.c.v > 0.3 || a.c.state === 'dwell' || a.c.tcHold != null : a.c.v > 0.3 || (a.c._tc?.still ?? 0) < 4)) { go = false; why = a.tram ? 'tram' : 'emergency'; st.holder = a.c; if (a.tram) tramS = [a.sweep || this.passSweep(a.p, a.c), a.c]; break; } // (an EV that is itself stuck doesn't hold the junction; a tram dwelling short of the box only once it is due to arrive within the window)
         if (a.waiting) continue;
-        if (a.lvl > lvl + aged && a.eta < gap) { go = false; why = 'yield'; break; }
-        if (a.lvl === lvl + aged && lvl < 3 && a.eta < Math.min(3, myEta - 0.4)) { go = false; why = 'yield'; break; }
+        if (a.lvl > lvl + aged && a.eta < gap) { go = false; why = 'yield'; st.holder = a.c; break; }
+        if (a.lvl === lvl + aged && lvl < 3 && a.eta < Math.min(3, myEta - 0.4)) { go = false; why = 'yield'; st.holder = a.c; break; }
       }
       // don't block the box: the exit lane must have room for the whole vehicle
-      if (go && !st.ran && this.exitBlocked(c, st, p)) { go = false; why = 'exit'; }
+      if (go && !st.ran && this.exitBlocked(c, st, p)) { go = false; why = 'exit'; st.holder = this._rbHit; }
     }
     if (!go) {
       st.why = why || 'wait'; if (v < 0.3) st.wait += dt;
@@ -552,7 +571,19 @@ export class TrafficControl {
       const rx = o.pos.x - c.pos.x, rz = o.pos.z - c.pos.z, al = rx * c.fwd.x + rz * c.fwd.z, lat = Math.abs(rx * c.fwd.z - rz * c.fwd.x);
       return al > 0 && al < half + lenOf(o) / 2 + 2 && lat < W + (o.size?.x ?? 2.1) / 2 - 0.3;
     };
-    if ((this.transport?.trams || []).some((t) => t.pos && Math.hypot(t.pos.x - c.pos.x, t.pos.z - c.pos.z) < 22)) return false; // never creep into a tram's path
+    // never creep into a tram's path: not near a moving tram at all; past a standing one only if the few metres we
+    // creep stay clear of its body and of the track just ahead of it (a blanket "no tram within 22 m" left every
+    // vehicle round a held tram — e.g. at a stop beside a junction — without any deadlock breaker)
+    for (const t of this.transport?.trams || []) {
+      if (!t.pos || Math.hypot(t.pos.x - c.pos.x, t.pos.z - c.pos.z) > 22) continue;
+      if ((t.v || 0) > 0.3 && t.state !== 'dwell') return false;
+      const tf = t.fwd || { x: 0, z: 1 }, hl = (t.size?.z ?? 12.5) / 2 + 0.5, ahead = t.state === 'dwell' ? 0.5 : 6, hw = (t.size?.x ?? 2.5) / 2 + 0.4;
+      for (const k of [0.5, 1.5, 2.5]) for (const a of [half, -half]) for (const w of [W, -W]) {
+        const px = c.pos.x + c.fwd.x * (a + k) + c.fwd.z * w - t.pos.x, pz = c.pos.z + c.fwd.z * (a + k) - c.fwd.x * w - t.pos.z;
+        const al = px * tf.x + pz * tf.z, lt = Math.abs(px * tf.z - pz * tf.x);
+        if (al > -hl && al < hl + ahead && lt < hw) return false;
+      }
+    }
     return !this.near(c.pos.x, c.pos.z, half + 8, hit); // (the hash holds statics too)
   }
   /** Something beside us on the kerb side (a van nosing out of a bay, a parked car)? Then don't swerve left. */
@@ -626,12 +657,13 @@ export class TrafficControl {
   regionBlocked(c, ux, need) {
     const P = this._p || (this._p = [0, 0, 0, 0]);
     const ex = this.lanePos(c, ux + need / 2, P), x = ex[0], z = ex[1];
+    this._rbHit = null;
     return this.near(x, z, need / 2 + 6, (o) => {
-      if (o === c || o.static || o.parked || (o.service && o.state !== 'drive') || o.v > 2.8) return;
+      if (o === c || o.static || o.parked || (o.service && o.state !== 'drive') || o.v > 2.8 || o === c._tc?.freeOf) return;
       for (let k = -0.5; k <= need; k += 1.5) {
         const q = this.lanePos(c, ux + k, P), rx = q[0] - o.pos.x, rz = q[1] - o.pos.z;
         const along = rx * o.fwd.x + rz * o.fwd.z, lat = rx * o.fwd.z - rz * o.fwd.x;
-        if (Math.abs(along) < lenOf(o) / 2 + 0.6 && Math.abs(lat) < 1.5) return true;
+        if (Math.abs(along) < lenOf(o) / 2 + 0.6 && Math.abs(lat) < 1.5) { this._rbHit = o; return true; }
       }
     });
   }
@@ -693,7 +725,9 @@ export class TrafficControl {
       }
     }
     // everybody holds for an emergency vehicle running with lights
-    if (this.near(a.pos.x, a.pos.z, 55, (o) => o.emergency && o.lights && o.state === 'drive')) { cur.why = 'emergency'; return true; }
+    // (within 55 m for real — the hash query returns whole cells — and only one that is actually on the move: walkers
+    // froze at every kerb round an ambulance stuck in a queue 70 m away, and the cars stopped for them in turn)
+    if (this.near(a.pos.x, a.pos.z, 55, (o) => o.emergency && o.lights && o.state === 'drive' && (o.pos.x - a.pos.x) ** 2 + (o.pos.z - a.pos.z) ** 2 < 55 * 55 && (o.v > 0.5 || (o._tc?.still ?? 0) < 5))) { cur.why = 'emergency'; return true; }
     const waited = now - cur.t0, mx = a.pos.x + dx * 5, mz = a.pos.z + dz * 5;
     const gap = () => !this.near(mx, mz, 34, (o) => {
       if (o.static || o.parked || o.v < 0.8) return;

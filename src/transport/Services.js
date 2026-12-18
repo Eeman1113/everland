@@ -376,7 +376,7 @@ export class Services {
         }
         if (v.at?.kind === 'bay') { const b = v.at.bay; if (b.busy === v) b.busy = null; v.at.facility.door(b, true); }
         v.at = { kind: 'road' };
-        for (let i = legs.length - 1; i > 0; i--) { const L = legs[i]; v.plan.unshift({ go: () => L }); }
+        for (let i = legs.length - 1; i > 0; i--) { const L = legs[i]; v.plan.unshift({ go: () => L, extraLeg: true }); }
         return legs[0];
       },
     }, { call: (v) => this.arrive(v) }];
@@ -384,12 +384,15 @@ export class Services {
   /** The vehicle cannot set off on its current leg (its turning space is blocked by a wreck / parked vehicle right
    *  at the start): plan the same leg again from where it stands, driving on round the block instead of turning. */
   replan(v) {
-    const leg = v._leg; if (!leg || v.state !== 'drive' || v._dest?.bay || v.route?.reverse) return false; // (bay legs queue a reverse-in leg of their own)
+    const leg = v._leg; if (!leg || v.state !== 'drive' || v.route?.reverse) return false;
     const a = v.route.at(0), b = v.route.at(Math.min(v.route.length, 2)); // the way it was heading before the turn
     const l = Math.hypot(b.x - a.x, b.z - a.z) || 1; v._fwdDir = { x: (b.x - a.x) / l, z: (b.z - a.z) / l };
     const [go] = this.legsTo(leg.to, { vmax: leg.vmax, noUturn: true });
-    const old = v.route, s0 = v.s; v.plan.unshift(go); v.next();
-    if (v.route === old) { v.s = s0; return false; }
+    // a bay leg queued its reverse-in leg behind this one: set it aside (the new plan queues its own) and restore it
+    // if no other way is found
+    const extra = []; while (v.plan[0]?.extraLeg) extra.push(v.plan.shift());
+    const old = v.route, s0 = v.s, dest = v._dest; v.plan.unshift(go); v.next();
+    if (v.route === old) { v.s = s0; v._dest = dest; v.plan.unshift(...extra); return false; }
     this.note(`${v.id} re-planned round a blocked turn`); return true;
   }
   arrive(v) {
