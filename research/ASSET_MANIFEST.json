@@ -214,6 +214,22 @@
    "license": "Original work for this project",
    "category": "audio",
    "purpose": "Ambience, rain, wind, birds, train and tram sounds"
+  },
+  {
+   "name": "Quaternius — LowPoly Public Transport (Bus, SchoolBus)",
+   "source": "https://quaternius.com/packs/publictransport.html",
+   "download": "https://opengameart.org/content/lowpoly-public-transport (author's own upload of the same CC0 pack: Public Transport_0.zip, OBJ)",
+   "category": "vehicle",
+   "format": "OBJ → glTF binary (.glb) via scripts/convert-buses.mjs (flat materials, Everland liveries)",
+   "license": "CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)",
+   "attribution": "Not required (credit given voluntarily)",
+   "commercialUse": true,
+   "modification": true,
+   "redistribution": true,
+   "compatibility": "Same orientation / scale convention as the Kenney Car Kit (×1.6 in town); one material per livery part — instanced per part by Services.FleetMeshes",
+   "files": 2,
+   "bytes": 248364,
+   "purpose": "Ever Bus city buses (Hamabe & Minato lines) and the school / kindergarten buses"
   }
  ],
  "files": [
@@ -3482,6 +3498,33 @@
    "path": "audio/environment/steam.mp3",
    "pack": "procedural-audio",
    "bytes": 14795
+  },
+  {
+   "path": "models/vehicles/bus-city.glb",
+   "pack": "quaternius-public-transport",
+   "bytes": 115372,
+   "bounds": [
+    1.625,
+    1.8,
+    6.0
+   ],
+   "animations": 0
+  },
+  {
+   "path": "models/vehicles/bus-school.glb",
+   "pack": "quaternius-public-transport",
+   "bytes": 132992,
+   "bounds": [
+    1.531,
+    1.737,
+    4.75
+   ],
+   "animations": 0
+  },
+  {
+   "path": "models/vehicles/LICENSE-quaternius-public-transport.txt",
+   "pack": "quaternius-public-transport",
+   "bytes": 943
   }
  ]
 }

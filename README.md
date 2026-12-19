@@ -41,6 +41,11 @@ live along the coast, and every few hours a humpback whale surfaces offshore.
   double-track loop on its own right-of-way that weaves through the districts, crosses the river on truss bridges,
   dives through a mountain tunnel, stops at three stations and has a depot spur with a shunting engine.
 - **Trams:** line 1 loops the centre; line 3 branches off at Kōen and shuttles south across the river.
+- **Ever Bus (えばーバス):** two city loops from the Everland Bus Depot cover what the rails don't — the **Hamabe Line**
+  (ryokan & beach, event hall, university, sports hall, Hamabe Heights) and the **Minato Line** (Minato Mansion &
+  beach, the port and fish market, the power station, the supermarket) — with kerbside shelters and real dwell times.
+  On school days two yellow **school / kindergarten buses** leave the depot before dawn, pick the children up at stops
+  by their homes, drop them at the school and Hiyoko Nursery, and bring them home after the after-school club.
 - **Citizens:** personalities, needs, daily schedules, A* pathfinding, crowd avoidance, umbrellas in the rain, chats with
   speech bubbles, and transit trips.
 - **Day/night & weather:** art-directed sun path, golden hour, blue hour, moonlit nights with real lamp light, rain with
@@ -87,6 +92,10 @@ everland stands on the generous work of many people. Thank you.
   ([i4QMw4L64D](https://poly.pizza/m/i4QMw4L64D), [qZtx0AHhcy](https://poly.pizza/m/qZtx0AHhcy),
   [b0boebSV1r](https://poly.pizza/m/b0boebSV1r)), "Bush with Flowers" ([U1ymDy8tbY](https://poly.pizza/m/U1ymDy8tbY)),
   "Bushes" ([J2h3HrO356](https://poly.pizza/m/J2h3HrO356)).
+- **[Quaternius](https://quaternius.com)** — CC0 1.0: the Ever Bus city buses and the yellow school / kindergarten
+  buses are the "Bus" and "SchoolBus" of the [LowPoly Public Transport](https://quaternius.com/packs/publictransport.html)
+  pack ([author's upload](https://opengameart.org/content/lowpoly-public-transport)), converted and re-coloured by
+  `scripts/convert-buses.mjs`.
 - **Isa Lousberg** — CC0 / Public Domain, via Poly Pizza: "Bush Large" ([VKKkva9Whj](https://poly.pizza/m/VKKkva9Whj)),
   "Hedge Straight Long" ([So5EAOMoNy](https://poly.pizza/m/So5EAOMoNy)).
 - **Poly by Google** — CC-BY 3.0, via Poly Pizza: "Factory" ([fCiJW5Qdgbf](https://poly.pizza/m/fCiJW5Qdgbf)),

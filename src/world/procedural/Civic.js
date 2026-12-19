@@ -1574,16 +1574,18 @@ function busDepot(spec = {}) {
   body(g, ow, 6.4, od, '#ece6d6', ox, oz); facade(g, { w: ow, d: od, x: ox, z: oz, floors: 2, fh: 3.2, kind: 'office', sides: 'frl', pane: 1.2, inset: 0.5, lines: '#2f8a5a' });
   parapet(g, ow, od, ox, oz, G0 + 6.4, '#2f8a5a', 0.5);
   sign(g, 'バス営業所', 'EVER BUS DEPOT', { w: ow - 0.8, h: 0.8, x: ox, y: G0 + 3.3, z: oz + od / 2 + 0.12, bg: '#2f8a5a', fg: '#ffffff' });
-  // fuel island + wash bay
-  const fz = d / 2 - 5;
-  box(g, 7, 0.25, 2.4, '#d9d6cf', cx - 4, G0, fz); for (const s of [-1, 1]) { box(g, 0.7, 1.6, 0.5, '#e0572e', cx - 4 + s * 2, G0 + 0.25, fz); box(g, 0.5, 0.4, 0.06, cached('pumpS', () => glowMat('#bff0ff', 1.4, { base: '#203040', day: 0.4 })), cx - 4 + s * 2, G0 + 1.2, fz + 0.26, 0, { cast: false }); }
-  box(g, 8, 0.3, 4, '#e8e4dc', cx - 4, G0 + 5, fz); for (const s of [-1, 1]) box(g, 0.25, 5, 0.25, '#8c9398', cx - 4 + s * 3.7, G0, fz);
-  for (const s of [-1, 1]) box(g, 0.4, 4.2, 4.6, '#c9cfd2', cx + 6 + s * 2.2, G0, fz); for (let i = 0; i < 4; i++) cyl(g, 0.25, 3.6, '#2a5fa0', cx + 6 + (i % 2 ? 1.6 : -1.6), G0 + 0.3, fz - 1.5 + Math.floor(i / 2) * 3);
+  // fuel island + wash bay — laid out ALONG the bay lanes (the buses drive straight out of their bays to the street):
+  // the pump island stands in the gap between bays 1 and 2, the drive-through wash frames bay 4's lane
+  const fz = d / 2 - 5, lane = (i) => cx - cw / 2 + (cw / n) * (i + 0.5), fx = (lane(0) + lane(1)) / 2, wx = lane(3);
+  box(g, 1.4, 0.25, 5, '#d9d6cf', fx, G0, fz); for (const s of [-1, 1]) { box(g, 0.5, 1.6, 0.7, '#e0572e', fx, G0 + 0.25, fz + s * 1.4); box(g, 0.06, 0.4, 0.5, cached('pumpS', () => glowMat('#bff0ff', 1.4, { base: '#203040', day: 0.4 })), fx + 0.26, G0 + 1.2, fz + s * 1.4, 0, { cast: false }); }
+  box(g, 3, 0.3, 6.5, '#e8e4dc', fx, G0 + 5, fz); for (const s of [-1, 1]) box(g, 0.25, 5, 0.25, '#8c9398', fx, G0, fz + s * 2.6);
+  for (const s of [-1, 1]) box(g, 0.4, 4.2, 4.6, '#c9cfd2', wx + s * 2.2, G0, fz); for (let i = 0; i < 4; i++) cyl(g, 0.25, 3.6, '#2a5fa0', wx + (i % 2 ? 1.75 : -1.75), G0 + 0.3, fz - 1.5 + Math.floor(i / 2) * 3);
+  box(g, 4.8, 0.35, 4.6, '#c9cfd2', wx, G0 + 4.2, fz); // wash gantry beam (well above the 2.9 m buses)
   barrier(g, 5.4, w / 2 - 7.2, d / 2 - 0.9);
   lampPost(g, w / 2 - 1.2, d / 2 - 1.2, 5);
   g.userData.entrance = V(ox, 0, oz + od / 2); g.userData.door = V(ox, 0, d / 2 + 0.8);
   g.userData.walkable = [[-w / 2 + 0.5, w / 2 - 0.5, -d / 2 + 0.5, d / 2 - 0.5]];
-  g.userData.staffSpots.push(V(ox, 0, oz + od / 2 + 1.2), V(cx - 4, 0, fz + 2), V(cx + 6, 0, fz + 3), V(cx, 0, cz + 7));
+  g.userData.staffSpots.push(V(ox, 0, oz + od / 2 + 1.2), V(fx + 1.15, 0, fz + 0.4), V((lane(2) + lane(3)) / 2, 0, fz + 3.5), V((lane(1) + lane(2)) / 2, 0, cz + 7));
   return g;
 }
 

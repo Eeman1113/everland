@@ -698,7 +698,7 @@ export class TrafficControl {
   // ------------------------------------------------------------------ pedestrians
   /** Should walker `a` (walking, about to leave the kerb) wait? Called every frame for walking agents. */
   walkerHold(a, then) {
-    if (!a.view || a.hop || then === 'board' || then === 'trainboard') return false;
+    if (!a.view || a.hop || then === 'board' || then === 'trainboard' || then === 'busboard') return false;
     const g = this.world.ground, t = this.t, now = this.t;
     if (a._warnUntil) { if (now < a._warnUntil) return true; a._warnUntil = 0; if (a.chatText === a._warnText) a.chatText = null; }
     const tg = a.path?.[a.pathIdx]; if (!tg) return false;

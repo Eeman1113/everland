@@ -1,0 +1,14 @@
+LowPoly Public Transport — by Quaternius (https://quaternius.com)
+
+	Source pack : https://quaternius.com/packs/publictransport.html
+	Mirror      : https://opengameart.org/content/lowpoly-public-transport (uploaded by quaternius, 2018-04-05)
+
+	License: Creative Commons Zero, CC0 1.0 (public domain dedication)
+	http://creativecommons.org/publicdomain/zero/1.0/
+	You can use these models for personal, educational and commercial purposes. No attribution required
+	(credit given voluntarily: thank you, Quaternius — patreon.com/quaternius).
+
+Files in this folder derived from the pack (scripts/convert-buses.mjs):
+	bus-city.glb    ← "Bus" (OBJ)        rotated to +z forward, stretched to a 9.6 m city bus, Ever Bus green & cream livery
+	bus-school.glb  ← "SchoolBus" (OBJ)  rotated to +z forward, 7.6 m kindergarten / school bus, yellow livery
+	(concave side panels re-triangulated by ear clipping; wheels kept round and enlarged ×1.3)

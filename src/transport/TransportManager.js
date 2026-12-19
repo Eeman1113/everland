@@ -473,6 +473,11 @@ export class TransportManager {
   tramEta(stopId) { let b = Infinity; for (const t of this.trams) { const e = t.eta ? t.eta(stopId) : Infinity; if (e < b) b = e; } return b; }
   /** Real seconds until a Hana train running in `dir` stands at the station whose centre is at arc length stS. */
   skyEta(stS, dir) { let b = Infinity; for (const t of this.skyTrains) if (t.dir === dir) b = Math.min(b, t.eta(stS)); return b; }
+  /** Ever Bus (Buses.js): the service, a bus of `line` dwelling at `stopId` that goes on to `toId`, and its ETA. */
+  get buses() { return this.services?.buses || null; }
+  busAt(stopId, line, toId) { return this.services?.buses?.at(stopId, line, toId) || null; }
+  busEta(stopId, line, toId) { return this.services?.buses?.eta(stopId, line, toId) ?? Infinity; }
+  busDue(stopId, line, toId) { return this.services?.buses?.due(stopId, line, toId) ?? { eta: Infinity, until: -Infinity }; }
   get nightService() { return SVC.night; }
   /** Real seconds until the main-line train next stands (doors open) at Everland Station. */
   trainEta() {
@@ -553,7 +558,8 @@ export class TransportManager {
           const dot = o.fwd.dot(c.fwd), gap = (len(c) + len(o)) / 2 + 1.6;
           if (dot > 0.3 && along > 0 && along < 40) { // same direction: follow — but a vehicle parked at the kerb can be passed
             const lat = Math.abs(latS + ((c.shiftGoal || 0) - (c.shift || 0))), thr = Math.max(1.8, (wid(c) + wid(o)) / 2 + 0.15);
-            const pass = o.parked || (c.lights && o.yieldT > 0), passingIt = pass && (c.shiftGoal || 0) > 0 && lat > thr && (o.parked || Math.abs(latS) > thr - 0.9); // pulled over for an emergency vehicle: passable too
+            // (a bus never swings out round another bus standing at the very stop it is heading for: it queues behind it)
+            const pass = (o.parked && !(c.bus && o.bus && o.dwellingAt && c._dest && Math.abs(c._dest.rp.x - o.pos.x) + Math.abs(c._dest.rp.z - o.pos.z) < 16)) || (c.lights && o.yieldT > 0), passingIt = pass && (c.shiftGoal || 0) > 0 && lat > thr && (o.parked || Math.abs(latS) > thr - 0.9); // pulled over for an emergency vehicle: passable too
             if (!passingIt && Math.abs(latS) < thr) { H(along - gap, o, 'follow'); if (pass && along < 16 && !passing) passing = o; }
             if (passingIt) continue;
           }

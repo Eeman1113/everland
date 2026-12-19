@@ -23,7 +23,8 @@ export class DailyLife {
 
   goal(a, hour, env) {
     const M = this.mgr, P = M.world.pois, r = M.rnd, day = M.day, rain = !!env.rain, st = a.status;
-    // --- learners
+    // --- learners (school-bus pupils: around the bus runs first — AgentManager.schoolBusGoal)
+    if (a.school && SCHOOL_HOURS[st] && schoolDay(day) && st !== 'student') { const sbg = M.schoolBusGoal?.(a, hour); if (sbg) return sbg; }
     if (a.school && SCHOOL_HOURS[st] && schoolDay(day)) {
       const [s, e] = SCHOOL_HOURS[st];
       if (inR(hour, s - 0.5, e)) {

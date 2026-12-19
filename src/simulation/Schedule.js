@@ -132,7 +132,7 @@ export const ACTIVITY_LABEL = {
   exercise: 'Morning exercise at the shrine', meet: 'Strolling around the neighbourhood', walkTogether: 'Strolling around the neighbourhood',
   sleep: 'At home', home: 'At home', work: 'Working', break: 'On a break', commute: 'Commuting', eat: 'Eating out', cafe: 'At a café', shop: 'Shopping', yatai: 'Grabbing street food',
   bench: 'Resting on a bench', square: 'Hanging out in the square', park: 'Strolling in the park', shrine: 'Visiting the shrine',
-  garden: 'Admiring the koi', stroll: 'Strolling around the neighbourhood', river: 'By the river', platform: 'Waiting for the train', tram: 'Waiting for the tram', riding: 'On the tram',
+  garden: 'Admiring the koi', stroll: 'Strolling around the neighbourhood', river: 'By the river', platform: 'Waiting for the train', tram: 'Waiting for the tram', bus: 'Waiting for the bus', riding: 'On the tram',
   away: 'Out of town (commuting)', sunbathe: 'Sunbathing on the beach', beachchair: 'Relaxing under a beach umbrella', swim: 'Swimming in the sea',
   patrol: 'On patrol', respond: 'Responding to an emergency', school: 'At school', nursery: 'At nursery', university: 'At university', recess: 'Recess in the school yard',
   schoolrun: 'On the school run', family: 'Out with the family', clinic: 'At a clinic appointment', hospital: 'At the hospital', pharmacy: 'At the pharmacy',

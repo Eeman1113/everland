@@ -136,6 +136,12 @@ export class PixelMap {
     for (let s = 0; s < rp.length; s += 2) { const p = rp.at(s); for (let k = -1.3; k <= 1.3; k += 0.5) this.put(p.x + p.dz * k, p.z - p.dx * k, [92, 72, 56], 0.75); }
     for (let s = 0; s < rp.length; s += 0.5) { const p = rp.at(s); for (const off of [-0.7, 0.7]) this.put(p.x + p.dz * off, p.z - p.dx * off, [178, 180, 188]); }
     for (const tp of [tramPath(), tram3Path()]) for (let s = 0; s < tp.length; s += 0.6) { const p = tp.at(s); for (const off of [-0.7, 0.7]) this.put(p.x + p.dz * off, p.z - p.dx * off, [126, 130, 140], 0.8); }
+    // Ever Bus loops: a thin line in each line's colour along its lane, stops as cream dots (school-bus stops yellow)
+    const bm = this.g.transport?.buses?.mapLines?.();
+    if (bm) {
+      for (const L of bm.lines) { const c = hex(L.color); for (let i = 0; i < L.pts.length; i++) { const [x, z] = L.pts[i], [nx, nz] = L.pts[Math.min(L.pts.length - 1, i + 1)], dx = nx - x, dz = nz - z, l = Math.hypot(dx, dz) || 1; for (const o of [0, 0.9]) this.put(x + (dz / l) * o, z - (dx / l) * o, c, 0.9); } } // 2 px line along the lane
+      for (const st of bm.stops) for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) this.put(st.x + dx, st.z + dz, st.school ? [240, 196, 60] : [250, 244, 226]);
+    }
     // Hana Line: warm ballast bed off-street, sleepers, twin tracks (single on the depot spur)
     const sky = skyPath(), inTunnel = (p) => terrainHeight(p.x, p.z) > 5; // the line dives under the mountain
     for (const sp of [sky, depotPath()]) {
@@ -336,6 +342,13 @@ export class PixelMap {
       for (let k = -1.5; k <= 1.5; k += 0.75) for (const w of [-0.4, 0.4]) dot(cv.pos.x + f.x * k + lx * w, cv.pos.z + f.z * k + lz * w, k > 0.6 && k < 1.2 ? pack(40, 46, 64) : pack(...c));
       if (nk) { const [x, y] = this.px(cv.pos.x + f.x * 3.5, cv.pos.z + f.z * 3.5); glow.push([x, y, 3, 0.7]); }
     });
+    // Ever Bus: oriented bodies 3 px wide (green / blue city livery, yellow school bus), lit windows at night
+    for (const v of g.transport.services?.vehicles || []) {
+      if (!v.bus || !v.pos) continue;
+      const f = v.fwd, half = (v.size?.z ?? 9.6) / 2, body = v.type === 'schoolBus' ? [246, 197, 49] : v.line?.id === 'E' ? [236, 240, 244] : [241, 236, 224], band = v.type === 'schoolBus' ? [60, 52, 40] : hex(v.line?.color || '#2f8a5a');
+      for (let k = -half; k <= half; k += 0.5) for (let w = -1; w <= 1; w++) { const win = w !== 0 && Math.abs(k) < half - 0.8 && ((k * 2) | 0) % 3 !== 0; dot(v.pos.x + f.x * k + f.z * w, v.pos.z + f.z * k - f.x * w, w === 0 ? pack(...band) : win && nk > 0.3 ? pack(255, 226, 150) : pack(...body)); }
+      if (nk) { const [x, y] = this.px(v.pos.x + f.x * (half + 1), v.pos.z + f.z * (half + 1)); glow.push([x, y, 3, 0.7]); }
+    }
     // trams: cream body with a green waistband
     for (const tr of g.transport.trams) if (tr.path) car(tr.path, tr.s, 10, [238, 228, 196], [60, 120, 86], tr.dir || 1);
     // Hana Line (花線): white cars with a sakura stripe

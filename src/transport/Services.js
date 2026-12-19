@@ -21,9 +21,12 @@
 // =====================================================================================================
 import * as THREE from 'three';
 import { bus } from '../core/EventBus.js';
-import { glowMat } from '../renderer/materials.js';
+import { glowMat, nightMaterials } from '../renderer/materials.js';
 import { polyRoute, KERB, Route } from './RoadNetwork.js';
 import { S } from '../world/Ground.js';
+import { BusService } from './Buses.js';
+import { BUS_KERB } from '../data/buses.js';
+import { patchMaterial } from '../renderer/shaderPatch.js';
 
 const SCALE = 1.6;
 const game = () => globalThis.__lala;
@@ -43,10 +46,13 @@ const FLEET = {
   'port:fish': [{ type: 'reefer', key: 'delivery-flat', role: 'deliveryDriver', n: 1 }],
   'port:ferry': [],
   municipalWorks: [{ type: 'tow', key: 'truck-flat', role: 'towTruckDriver', n: 1 }], // clears wrecks / impounded cars (Enforcement.js)
+  // Ever Bus: two city loops × 3 buses, two school / kindergarten buses (Buses.js)
+  busDepot: [{ type: 'cityBus', key: 'bus-city', role: 'busDriver', n: 6 }, { type: 'schoolBus', key: 'bus-school', role: 'busDriver', n: 2 }],
 };
-const fleetOf = (p) => (p.kind === 'port' ? FLEET[`port:${p.variant || (/fish/.test(p.id) ? 'fish' : /ferry/.test(p.id) ? 'ferry' : 'cargo')}`] || FLEET.port : FLEET[p.kind]);
+const NO_BUS = typeof location !== 'undefined' && /[?&]nobus\b/.test(location.search); // (debug: ?nobus runs the town without Ever Bus)
+const fleetOf = (p) => (NO_BUS && p.kind === 'busDepot') ? [] : (p.kind === 'port' ? FLEET[`port:${p.variant || (/fish/.test(p.id) ? 'fish' : /ferry/.test(p.id) ? 'ferry' : 'cargo')}`] || FLEET.port : FLEET[p.kind]);
 // which vehicleBays (POI bay.kind) each vehicle type may use, best first; '' = untyped bay
-const BAY_KINDS = { ambulance: ['ambulance', 'car'], fireEngine: ['fireEngine', 'fire'], patrol: ['police', 'car'], refuse: ['garbageTruck', 'garbage', 'works'], reefer: ['reefer', 'delivery', 'truck', ''], container: ['truck', 'container', ''], freight: ['truck', 'delivery', ''], delivery: ['delivery', 'truck', ''], tow: ['truck', 'works', 'delivery', ''] };
+const BAY_KINDS = { ambulance: ['ambulance', 'car'], fireEngine: ['fireEngine', 'fire'], patrol: ['police', 'car'], refuse: ['garbageTruck', 'garbage', 'works'], reefer: ['reefer', 'delivery', 'truck', ''], container: ['truck', 'container', ''], freight: ['truck', 'delivery', ''], delivery: ['delivery', 'truck', ''], tow: ['truck', 'works', 'delivery', ''], cityBus: ['bus'], schoolBus: ['bus'] };
 function bayFor(dep, v) {
   const want = BAY_KINDS[v.type] || [''];
   for (const k of want) { const b = dep.bays.find((q) => q.busy === v && q.kind === k) || dep.bays.find((q) => !q.busy && q.kind === k); if (b) return b; }
@@ -66,7 +72,7 @@ function baysOf(poi) {
       const r = plot.rot || 0, c = Math.cos(r), s = Math.sin(r), wx = plot.x + x * c + z * s, wz = plot.z - x * s + z * c;
       if (Math.hypot(wx - door.x, wz - door.z) + 4 < Math.hypot(x - door.x, z - door.z)) { x = wx; z = wz; rot += r; }
     }
-    if (Number.isFinite(x) && Number.isFinite(z) && !/^(tram|bus|train)$/i.test(b.kind || '')) out.push({ x, z, rot, kind: b.kind || '', busy: null });
+    if (Number.isFinite(x) && Number.isFinite(z) && !/^(tram|train)$/i.test(b.kind || '')) out.push({ x, z, rot, kind: b.kind || '', busy: null });
   }
   return out;
 }
@@ -127,10 +133,19 @@ class FleetMeshes {
     const by = new Map(); for (const v of vehicles) { if (!by.has(v.key)) by.set(v.key, []); by.get(v.key).push(v); }
     for (const [key, list] of by) {
       const t = this.template(key); if (!t) continue;
-      const meshes = t.parts.map((p) => { const im = new THREE.InstancedMesh(p.geometry, p.material, list.length); im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.name = `fleet:${key}`; this.scene.add(im); return im; });
+      const meshes = t.parts.map((p) => { const im = new THREE.InstancedMesh(p.geometry, this.lit(key, p.material), list.length); im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.name = `fleet:${key}`; this.scene.add(im); return im; });
       list.forEach((v, i) => { v.slot = i; v.size = t.size.clone().multiplyScalar(SCALE); });
       this.groups.set(key, { list, meshes });
     }
+  }
+  /** Buses: windows glow warm and the lamps light up at night (one shared material per part; DayNight drives it). */
+  lit(key, m) {
+    if (!/^bus-/.test(key) || !/-(Windows|Lights)$/.test(m.name || '')) return m;
+    this.litCache ??= new Map(); if (this.litCache.has(m.name)) return this.litCache.get(m.name);
+    const w = /Windows$/.test(m.name), g = m.clone();
+    g.emissive = new THREE.Color(w ? '#ffd9a0' : '#fff2c8'); g.emissiveIntensity = 0;
+    g.userData = { nightIntensity: w ? 0.55 : 2.2, dayIntensity: w ? 0 : 0.15 }; patchMaterial(g);
+    nightMaterials.add(g); this.litCache.set(m.name, g); return g;
   }
   sync() {
     for (const { list, meshes } of this.groups.values()) {
@@ -155,7 +170,7 @@ export class ServiceVehicle {
     this.pos = new THREE.Vector3(); this.fwd = new THREE.Vector3(0, 0, 1); this.heading = 0;
     this.v = 0; this.s = 0; this.route = null; this.state = 'park'; this.parked = true; this.lights = false;
     this.shift = 0; this.shiftGoal = 0; this.plan = []; this.wait = 0; this.busy = null; this.task = 'idle';
-    this.vmax = def.emergency ? 11.5 : def.type === 'patrol' ? 7 : 8.5;
+    this.vmax = def.emergency ? 11.5 : def.type === 'patrol' ? 7 : /Bus$/.test(def.type) ? 8 : 8.5;
     this.acc = 0; this.far = false; this.dirty = true; this.cargo = null;
     this.bay = bayFor(depot, this); if (this.bay) this.bay.busy = this;
     this.home = this.bay; this.parkAtStart();
@@ -164,7 +179,8 @@ export class ServiceVehicle {
   parkAtStart() {
     const d = this.depot;
     if (this.bay) { this.heading = this.bay.rot; this.pos.set(this.bay.x, 0.02, this.bay.z); this.at = { kind: 'bay', bay: this.bay, facility: d }; }
-    else { const k = d.kerbSpot(this.depot.fleet.length); this.pos.set(k.x, 0.02, k.z); this.heading = k.heading; this.at = { kind: 'kerb', rp: k.rp, dir: k.dir }; }
+    else if (/^bus-/.test(this.key) && this.svc.buses?.parkSpot(this)) { const p = this.svc.buses.parkSpot(this); this.pos.set(p.kerb.x, 0.02, p.kerb.z); this.heading = Math.atan2(p.dir[0], p.dir[1]); this.at = { kind: 'kerb', rp: p.rp, dir: p.rp.dir, extra: BUS_KERB }; }
+    else { const k = d.kerbSpot(this.depot.fleet.length, this.key === 'bus-city' ? 9.6 : this.key === 'bus-school' ? 7.6 : 0, /^bus-/.test(this.key) ? BUS_KERB : KERB); this.pos.set(k.x, 0.02, k.z); this.heading = k.heading; this.at = { kind: 'kerb', rp: k.rp, dir: k.dir, extra: /^bus-/.test(this.key) ? BUS_KERB : 0 }; }
     this.fwd.set(Math.sin(this.heading), 0, Math.cos(this.heading)); this.dirty = true;
   }
 
@@ -256,19 +272,19 @@ class Depot {
   /** Point straight out in front of a bay (bay rot = yaw of a vehicle parked nose-out). */
   apron(b) { const l = Math.hypot(b.rp.x - b.x, b.rp.z - b.z), a = Math.max(3, Math.min(7, l * 0.5)); return [b.x + b.ox * a, b.z + b.oz * a]; }
   /** i-th kerbside parking spot in a row on the depot's side of the street (left of travel faces the door). */
-  kerbSpot(i) {
+  kerbSpot(i, len = 0, extra = KERB) {
     const rp = this.rp, e = rp.edge, side = (this.pos.x - rp.x) * e.dz - (this.pos.z - rp.z) * e.dx; // > 0: door left of a→b
     const dir = side >= 0 ? 1 : -1;
-    // spots 8.5 m apart along the kerb, skipping the mouths of the bay driveways
-    const spots = [];
+    // spots 8.5 m apart along the kerb (a bus's length + 2.5 m for buses), skipping the mouths of the bay driveways
+    const spots = [], gap = Math.max(8.5, len + 2.5);
     for (let k = 0; k < 24 && spots.length <= i; k++) {
-      const t = rp.t + (k % 2 ? -1 : 1) * Math.ceil(k / 2) * 8.5 * dir; if (t < 3 || t > e.len - 3) continue;
+      const t = rp.t + (k % 2 ? -1 : 1) * Math.ceil(k / 2) * gap * dir; if (t < 3 || t > e.len - 3) continue;
       const x0 = e.a.x + e.dx * t, z0 = e.a.z + e.dz * t;
       if (this.bays.some((b) => b.rp && Math.hypot(b.rp.x - x0, b.rp.z - z0) < 11)) continue;
       spots.push(t);
     }
-    const t = spots[i] ?? Math.max(3, Math.min(e.len - 3, rp.t + (i + 2) * 8.5 * dir));
-    const p = { edge: e, t, x: e.a.x + e.dx * t, z: e.a.z + e.dz * t }; const [x, z] = this.svc.net.lanePoint(p, dir, KERB);
+    const t = spots[i] ?? Math.max(3, Math.min(e.len - 3, rp.t + (i + 2) * gap * dir));
+    const p = { edge: e, t, x: e.a.x + e.dx * t, z: e.a.z + e.dz * t }; const [x, z] = this.svc.net.lanePoint(p, dir, extra);
     return { x, z, heading: Math.atan2(e.dx * dir, e.dz * dir), rp: p, dir };
   }
   door(b, open) { if (b?.door) b.door.hold = open ? 3.5 : 0; }
@@ -285,6 +301,7 @@ export class Services {
     const crew = (d) => { const id = d?.agentId ?? d?.driverAgentId; if (id != null) this.assignCrew(d.vehicleId, id); };
     bus.on('vehicle:crewAssign', crew); bus.on('vehicle:crewAssigned', crew);
     this.statics = network.staticObstacles();
+    try { this.buses = new BusService(this); } catch (e) { console.error('[buses] disabled:', e); this.buses = null; }
     this.scan();
   }
 
@@ -302,10 +319,11 @@ export class Services {
       const d = new Depot(this, poi); if (!d.rp && !d.bays.length) continue;
       if (!d.rp) d.rp = d.bays[0].rp;
       this.depots.set(d.id, d); this.paveDriveways(d);
-      for (const def of fleetOf(poi)) for (let i = 0; i < def.n; i++) { const v = new ServiceVehicle(this, def, d, d.fleet.length); d.fleet.push(v); this.vehicles.push(v); }
+      for (const def of fleetOf(poi)) for (let i = 0; i < def.n; i++) { const v = new ServiceVehicle(this, def, d, d.fleet.length); d.fleet.push(v); this.vehicles.push(v); if (/Bus$/.test(def.type)) this.buses?.attach(v); }
       added = true;
       console.info(`[services] ${poi.kind} ${d.id}: ${d.fleet.length} vehicles, ${d.bays.length} bays, ${d.dyn.doors.length} doors${d.dyn.crane.length ? ', crane' : ''}`);
     }
+    if (added && this.buses && this.vehicles.some((v) => v.bus) && !this.busAudit) { this.busAudit = this.buses.audit(); if (this.busAudit.length) console.warn('[buses] clearance audit:', this.busAudit); else console.info('[buses] clearance audit: every stop and depot bay clear'); }
     if (added) { this.mesh.rebuild(this.vehicles); this.buildContainers(); for (const v of this.vehicles) if (v.state === 'park' && !v.busy) this.idle(v); this.crewT = 0.5; }
   }
   buildContainers() {
@@ -411,8 +429,9 @@ export class Services {
   destFacility(dep, v) {
     const b = bayFor(dep, v);
     if (b) { b.busy = v; return { rp: b.rp, bay: b, facility: dep }; }
-    const k = dep.kerbSpot(Math.max(0, dep.fleet.indexOf(v)));
-    return { rp: k.rp, kerb: KERB };
+    const pk = v.bus && this.buses?.parkSpot(v); if (pk) return { rp: pk.rp, kerb: BUS_KERB }; // buses: the depot's side-street kerb
+    const k = dep.kerbSpot(Math.max(0, dep.fleet.indexOf(v)), v.bus ? v.size?.z ?? 9.6 : 0, v.bus ? BUS_KERB : KERB);
+    return { rp: k.rp, kerb: v.bus ? BUS_KERB : KERB };
   }
   destPoint(pos, { kerb = KERB, scene = false } = {}) {
     const rp = this.net.nearest(pos.x, pos.z, { maxD: 70, avoid: (e) => this.loopEdge(e) ? 12 : 0 }); if (!rp) return null;
@@ -644,6 +663,7 @@ export class Services {
       if (v.busy || v.state !== 'park') continue;
       if (v.type === 'refuse') { const start = 7 + v.depot.fleet.indexOf(v) * 1.5; if (hour >= start && hour < 15 && v.lastRound !== this.day()) this.refuseRound(v); }
       else if (['freight', 'delivery', 'reefer', 'container'].includes(v.type) && hour >= 6 && hour < 20) { if ((v.idleT = (v.idleT ?? 10) - dt) <= 0) { v.idleT = 20 + this.rng() * 50; this.freightTrip(v); } }
+      else if (v.type === 'cityBus' || v.type === 'schoolBus') this.buses?.maybeDepart(v, hour);
       else if (v.type === 'patrol' && v.state === 'park') { if ((v.idleT = (v.idleT ?? 4 + v.depot.fleet.indexOf(v) * 25) - dt) <= 0) { v.idleT = 0; this.patrol(v); } }
     }
     for (const v of this.vehicles) { v.tick(dt); v.far = focus ? Math.abs(v.pos.x - focus.x) + Math.abs(v.pos.z - focus.z) > R : false; }

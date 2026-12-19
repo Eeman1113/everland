@@ -326,6 +326,7 @@
 .sw-hana { background: #f29ab6; border-radius: 50%; box-shadow: 0 0 0 2px #7a2440; border: 0; width: 10px; height: 10px; margin: 0 2px; }
 .sw-people { border: 0; background: radial-gradient(circle at 25% 30%, #d65a5a 0 2px, transparent 2.5px), radial-gradient(circle at 70% 40%, #5a82d6 0 2px, transparent 2.5px), radial-gradient(circle at 45% 78%, #f0c85a 0 2px, transparent 2.5px), #77a356; }
 .sw-train { border: 0; height: 6px; border-radius: 1px; background: repeating-linear-gradient(90deg, #d6e0ec 0 5px, #2c3e68 5px 6px); box-shadow: 0 0 0 1px var(--ink); }
+.sw-bus { border: 0; height: 4px; border-radius: 1px; background: linear-gradient(90deg, #2f8a5a 0 45%, #f1ece0 45% 55%, #2a6fb0 55%); box-shadow: 0 0 0 1px var(--ink); }
 .map-help { margin: 18px 0 0; font-size: 12px; line-height: 1.9; color: var(--ink-2); }
 
 /* ---------- responsive ---------- */

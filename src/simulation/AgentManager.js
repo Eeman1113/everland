@@ -4,7 +4,8 @@ import { decide, ACTIVITY, ACTIVITY_LABEL, OUTDOOR } from './Schedule.js';
 import { CHAR_SCALE } from './CharacterViews.js';
 import { PERSONALITIES, CHARACTER_MODELS, CHATTER, CHATTER_BY } from '../data/citizens.js';
 import { OCC, OCCUPATIONS, SECTOR_LABEL } from '../data/occupations.js';
-import { STATUS, STATUS_OCC, SCHOOL_KIND } from './population/Demographics.js';
+import { STATUS, STATUS_OCC, SCHOOL_KIND, SCHOOL_HOURS } from './population/Demographics.js';
+import { SCHOOL_STOP, HOME_R } from '../data/buses.js';
 import { HouseholdGenerator } from './population/HouseholdGenerator.js';
 import { PopulationLOD, NEAR, FAR } from './population/PopulationLOD.js';
 import { DailyLife } from './population/DailyLife.js';
@@ -26,13 +27,14 @@ const SIT_BACK = 0.62;       // bench POIs sit in front of the bench: shift sitt
 const SIT_Y = 0.0;           // extra root height while sitting
 const PLATFORM_EDGE_Z = STATION.platformZ - 1.8; // last walkable strip before the tracks
 const TRAIN_HALF = 13;       // half length of the train's door zone along the platform
-const SOCIAL = new Set(['square', 'park', 'bench', 'garden', 'river', 'platform', 'tram', 'hana', 'yatai', 'shrine', 'break', 'stroll', 'recess', 'family', 'sightsee', 'schoolrun', 'sports']);
+const SOCIAL = new Set(['square', 'park', 'bench', 'garden', 'river', 'platform', 'tram', 'bus', 'hana', 'yatai', 'shrine', 'break', 'stroll', 'recess', 'family', 'sightsee', 'schoolrun', 'sports']);
 const HANA_EDGE = (SKY?.gauge ?? 1.9) + 2.25; // Hana platform edge offset from the line's centreline (SkyLine.buildPlatforms)
-const SCRIPTED = new Set(['hanaWait', 'hanaBoard', 'hanaExit', 'board']);
+const SCRIPTED = new Set(['hanaWait', 'hanaBoard', 'hanaExit', 'board', 'busboard']);
 // Transit vs the compressed clock (1 game hour = 30 real s while vehicles move in real time): a rider only heads
 // for a stop if a vehicle is due within TRANSIT_SLACK real seconds of their arrival there, and gives up after WAIT_MAX.
 const WALK_MS = 1.3, TRANSIT_SLACK = 15, WAIT_MAX = 25;
-const SPREAD = { yatai: 1.6, square: 2.4, park: 2.2, platform: 1.2, tram: 1.1, river: 1.4, garden: 1.6, shrine: 1.5, work: 0.6, break: 1.6, station: 1.0, stroll: 1.8, recess: 2.6, sightsee: 2, sports: 3, family: 1.2, schoolrun: 2.2, respond: 2, patrol: 1.2 };
+const BUS_SLACK = 19; // a bus may be this much later than our arrival at the stop (< WAIT_MAX: nobody waits in vain)
+const SPREAD = { yatai: 1.6, square: 2.4, park: 2.2, platform: 1.2, tram: 1.1, bus: 1.1, river: 1.4, garden: 1.6, shrine: 1.5, work: 0.6, break: 1.6, station: 1.0, stroll: 1.8, recess: 2.6, sightsee: 2, sports: 3, family: 1.2, schoolrun: 2.2, respond: 2, patrol: 1.2 };
 
 const CIVVY = CHARACTER_MODELS.filter((k) => k !== 'character-worker'); // the hard-hat model is for workers only
 const hashStr = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
@@ -526,6 +528,8 @@ export class AgentManager {
     a.goal = goal; a.chatWith && this.endChat(a); a.waitT = 0;
     const dest = this.destFor(a, goal);
     a.legs = [];
+    // the school bus really carries its pupils (even far from the camera: no hop for them)
+    if (a.sbGo) { const go = a.sbGo; a.sbGo = null; if (this.schoolBusTrip(a, goal, go)) return; }
     if (!a.friend && this.lod.hop(a, dest.x, dest.z, 'arrive', this.offscreenTrip(a, goal, dest))) return; // far from the camera: a timed hop, no A*
     const d = Math.hypot(dest.x - a.pos.x, dest.z - a.pos.z);
     const stops = this.world.pois.tramStop;
@@ -558,6 +562,13 @@ export class AgentManager {
         if (eta - a0.pos.distanceTo(a.pos) / WALK_MS > TRANSIT_SLACK) continue;
         best = walk; A = a0; B = b0;
       }
+      // Ever Bus city loops (the reclamation's harbour, beaches, campus and civic streets): when that saves more walking
+      const bp = this.cityBusPick(a, dest, d, A && B ? best : Math.min(d * (a.occupation.id === 'visitor' ? 0.8 : 0.65), hana ? hana.walk : 1e9));
+      if (bp) {
+        a.legs = [{ type: 'bus', line: bp.line, from: bp.from, to: bp.to }, { type: 'walk', dest: new THREE.Vector3(dest.x, 0, dest.z) }];
+        const w = this.busSpot(a, bp.from); this.requestPath(a, w.x, w.z, 'buswait'); (bp.from.coming ??= new Set()).add(a);
+        return;
+      }
       if (A && B) {
         a.legs = [{ type: 'tram', from: A, to: B }, { type: 'walk', dest: new THREE.Vector3(dest.x, 0, dest.z) }];
         const w = this.claim(a, A.pos.x, A.pos.z, 'tram') || A.pos;
@@ -572,6 +583,91 @@ export class AgentManager {
     }
     a.legs = [];
     this.requestPath(a, dest.x, dest.z, 'arrive');
+  }
+
+  /** The best city-bus trip that walks less than `best` m: { line, from, to } — only when a bus is due about when we
+   *  reach the stop (TRANSIT_SLACK), and the ride is no slower than walking the whole way. */
+  cityBusPick(a, dest, d, best) {
+    const BS = this.transport?.buses; if (!BS || a.friend || a.scripted || d < 70) return null;
+    let pick = null;
+    for (const L of BS.lines.values()) {
+      if (L.kind !== 'city' || !L.vehicles.length) continue;
+      let a0 = null, b0 = null, da = 1e9, db = 1e9;
+      for (const id of L.stops) { const st = BS.stops.get(id), x = Math.hypot(st.pos.x - a.pos.x, st.pos.z - a.pos.z), y = Math.hypot(st.pos.x - dest.x, st.pos.z - dest.z); if (x < da) { da = x; a0 = st; } if (y < db) { db = y; b0 = st; } }
+      if (!a0 || a0 === b0 || da + db >= best) continue;
+      const reach = da / WALK_MS, { eta, until } = BS.due(a0.id, L.id, b0.id);
+      if (!(eta - reach <= BUS_SLACK && until >= reach * 0.8 + 1)) continue; // due when we get there, and still there
+      // door to door it must beat walking: walk to the stop, wait, ride (round the loop), walk on
+      if (Math.max(reach, eta) + BS.rideTime(L.id, a0.id, b0.id) + db / WALK_MS > d / WALK_MS * 0.9) continue;
+      best = da + db; pick = { line: L.id, from: a0, to: b0 };
+    }
+    return pick;
+  }
+  /** The school bus this pupil rides (cached): home within HOME_R of a line's home stops, school served by it. */
+  schoolBusOf(a) {
+    if (a._sb !== undefined) return a._sb;
+    const BS = this.transport?.buses; if (!BS) return null; // (not ready yet: ask again later)
+    a._sb = null;
+    if (a.friend || !a.school || !SCHOOL_STOP[a.school.kind] || !SCHOOL_HOURS[a.status] || a.home?.offIsland || !a.home?.pos) return null;
+    if (Math.hypot(a.home.pos.x - a.school.pos.x, a.home.pos.z - a.school.pos.z) < 110) return null; // a short walk: on foot
+    for (const L of BS.lines.values()) {
+      if (L.kind !== 'school' || !L.vehicles.length) continue;
+      const amFrom = BS.stops.get(L.homes.am), pmTo = BS.stops.get(L.homes.pm);
+      if (Math.hypot(amFrom.pos.x - a.home.pos.x, amFrom.pos.z - a.home.pos.z) > HOME_R) continue;
+      const sid = SCHOOL_STOP[a.school.kind], amTo = L.am.stops.find((id) => sid.includes(id)), pmFrom = L.pm.stops.find((id) => sid.includes(id));
+      if (!amTo || !pmFrom) continue;
+      a.wakeAt = Math.min(a.wakeAt, L.am.hold - 1.1); // up early for the bus
+      return (a._sb = { line: L.id, amFrom, amTo: BS.stops.get(amTo), pmFrom: BS.stops.get(pmFrom), pmTo });
+    }
+    return null;
+  }
+  /** School-day goals of a school-bus pupil around the runs (DailyLife asks first): home until the morning bus is
+   *  nearly due, then to school by bus; after school, in the after-school club until the afternoon bus, then home. */
+  schoolBusGoal(a, hour) {
+    const sb = this.schoolBusOf(a), T = this.transport; if (!sb || !T?.buses) return null;
+    const L = T.buses.lines.get(sb.line), [s, e] = SCHOOL_HOURS[a.status], day = this.day;
+    const kind = a.status === 'toddler' ? 'nursery' : 'school';
+    const near = (p, r) => Math.hypot(p.x - a.pos.x, p.z - a.pos.z) < r;
+    if (hour >= L.am.hold - 1.05 && hour < s && a.sbAM !== day && near(a.home.pos, 25)) {
+      const { eta, until } = T.busDue(sb.amFrom.id, sb.line, sb.amTo.id), reach = Math.hypot(sb.amFrom.pos.x - a.pos.x, sb.amFrom.pos.z - a.pos.z) / WALK_MS;
+      if (!Number.isFinite(eta) || until < reach * 0.8 + 1) { a.sbAM = day; return null; } // no bus today / it has gone: walk as usual
+      if (eta - (reach * 1.4 + 6) > 9 && until - reach * 1.4 > 16) return { kind: 'home', poi: a.home, duration: 0.06 }; // breakfast, the satchel…
+      a.sbAM = day; a.sbGo = 'am';
+      return { kind, poi: a.school, indoors: true, duration: Math.max(0.15, Math.min(e, 10.3) - hour) };
+    }
+    if (hour >= e - 0.05 && hour < L.pm.at + 1.0 && a.sbPM !== day && near(a.school.pos, 30)) {
+      const { eta, until } = T.busDue(sb.pmFrom.id, sb.line, sb.pmTo.id), reach = Math.hypot(sb.pmFrom.pos.x - a.pos.x, sb.pmFrom.pos.z - a.pos.z) / WALK_MS;
+      if (!Number.isFinite(eta) || until < reach * 0.8 + 1) { a.sbPM = day; return null; }
+      if (eta - (reach * 1.4 + 6) > 9 && until - reach * 1.4 > 16) return { kind, poi: a.school, indoors: true, duration: 0.06 }; // after-school club until the bus
+      a.sbPM = day; a.sbGo = 'pm';
+      return { kind: 'home', poi: a.home, duration: 0.5 + this.rnd() * 0.5 };
+    }
+    return null;
+  }
+  /** Walk to the school bus stop (the bus must be due about when we get there); false → go on foot. */
+  schoolBusTrip(a, goal, go) {
+    const sb = this.schoolBusOf(a), T = this.transport; if (!sb || !T?.buses) return false;
+    if (go === 'am' ? goal.poi !== a.school : goal.kind !== 'home') return false;
+    const from = go === 'am' ? sb.amFrom : sb.pmFrom, to = go === 'am' ? sb.amTo : sb.pmTo;
+    const reach = Math.hypot(from.pos.x - a.pos.x, from.pos.z - a.pos.z) / WALK_MS, { eta, until } = T.busDue(from.id, sb.line, to.id);
+    if (!(eta - reach <= TRANSIT_SLACK + 4 && until >= reach * 0.8 + 1)) return false;
+    a.legs = [{ type: 'bus', line: sb.line, from, to, school: true }, { type: 'walk' }];
+    const w = this.busSpot(a, from); this.requestPath(a, w.x, w.z, 'buswait'); (from.coming ??= new Set()).add(a); // (the school bus waits for its pupils)
+    return true;
+  }
+  /** A free waiting spot along the kerb at a bus stop (reserved as the agent's slot). */
+  busSpot(a, stop) {
+    for (const [x, z] of stop.spots) if (!this.slotTaken(a, x, z, 0.8)) { a.slot = { x, z }; return a.slot; }
+    return this.claim(a, stop.pos.x, stop.pos.z, 'bus') || stop.pos;
+  }
+  /** Leave bus v at its front door (on the kerb side) and walk on to the goal. */
+  alightBus(a, v) {
+    const p = this.transport.buses.door(v, {});
+    const [lx, lz] = [v.fwd.z, -v.fwd.x];
+    a.pos.set(p.x, 0, p.z); a.prev.copy(a.pos); a.yaw = Math.atan2(lx, lz); a.tram = null; a.state = 'idle'; a.alightT = undefined; a._evict = false;
+    v.riders?.delete(a); this.transport.buses.stats.alighted++;
+    a.legs = []; a.waitFor = null;
+    const d = this.destFor(a, a.goal); this.requestPath(a, d.x, d.z, 'arrive');
   }
 
   onArrive(a, then) {
@@ -601,6 +697,18 @@ export class AgentManager {
     if (then === 'hanaExit') {
       a.plat = null; a.scripted = false; a.legs = [];
       const d = this.destFor(a, a.goal); this.requestPath(a, d.x, d.z, 'arrive'); return;
+    }
+    if (then === 'buswait') { // at the stop: face the road, wait for our line
+      const leg = a.legs.shift(); a.state = 'waiting'; a.activity = 'bus'; a.waitFor = leg; a.boardT = undefined; a.waitT = a.waitT ?? 0; leg.from.coming?.delete(a);
+      a.yaw = Math.atan2(-leg.from.left[0], -leg.from.left[1]); leg.from.waiters.add(a); return;
+    }
+    if (then === 'busboard') {
+      const v = a.boardBus, leg = a.waitFor; a.boardBus = null; v?.boarding?.delete(a);
+      if (v && leg && v.dwellingAt === leg.from.id && this.transport.buses.serves(v, leg.from.id, leg.to.id)) { // step in (pop)
+        a.state = 'riding'; a.tram = v; a.rideTo = leg.to; a.slot = null; a.alightT = undefined; leg.from.waiters.delete(a);
+        v.riders.add(a); this.transport.buses.stats.boarded++; return;
+      }
+      if (leg) { a.legs.unshift(leg); const w = this.busSpot(a, leg.from); this.requestPath(a, w.x, w.z, 'buswait'); return; } // doors shut: back to the stop
     }
     if (then === 'tramwait') { const leg = a.legs.shift(); a.state = 'waiting'; a.activity = 'tram'; a.waitFor = leg; a.boardT = undefined; a.waitT = a.waitT ?? 0; a.yaw = this.trackYaw(a, leg.from); return; }
     if (then === 'board') {
@@ -654,6 +762,7 @@ export class AgentManager {
       const e = a.legs[0].eA; a.state = 'walking'; a.activity = 'walking'; a.path = [e.top, e.bottom, e.foot]; a.pathIdx = 0; a.then = 'hanaExit'; a.reqSeq++;
       return;
     }
+    if (a.activity === 'bus') a.waitFor?.from?.waiters?.delete(a);
     a.waitFor = null; a.legs = []; a.slot = null;
     const d = this.destFor(a, a.goal); this.requestPath(a, d.x, d.z, 'arrive');
   }
@@ -783,7 +892,7 @@ export class AgentManager {
           // ... and keep pace when the clock is sped up (on-screen walkers always move at real walking speed)
           // (at night the unrendered ones near the camera too: the few drawn walkers are the night's life, the rest go home)
           const unseen = a.tier ? Math.min(12, 6 * TS) : !a.view ? (lateNight || Math.abs(a.pos.x - this.focus.x) + Math.abs(a.pos.z - this.focus.z) > this.focusRadius + 25 ? Math.min(12, 3 * TS) : Math.min(8, TS)) : 1;
-          if (a.step(dt, unseen * hurry * (a.goal?.run ? 1.75 : 1) * (a.throttle ?? 1) * (a.then === 'board' || a.then === 'trainboard' ? 1.15 : 1), SCRIPTED.has(a.then) ? null : this.nav)) this.onArrive(a, a.then);
+          if (a.step(dt, unseen * hurry * (a.goal?.run ? 1.75 : 1) * (a.throttle ?? 1) * (a.then === 'board' || a.then === 'trainboard' || a.then === 'busboard' ? 1.15 : 1), SCRIPTED.has(a.then) ? null : this.nav)) this.onArrive(a, a.then);
           break;
         case 'activity': case 'indoors':
           a.satisfy(a.activity, dh);
@@ -815,6 +924,18 @@ export class AgentManager {
                 a.state = 'walking'; a.activity = 'walking'; a.path = [[x, z]]; a.pathIdx = 0; a.then = 'hanaBoard'; a.reqSeq++;
               }
             } else a.boardT = undefined;
+          } else if (a.activity === 'bus') {
+            const leg = a.waitFor, T = this.transport, v = leg && T?.busAt(leg.from.id, leg.line, leg.to.id);
+            a.waitT = (a.waitT || 0) + dt;
+            if (!leg || (!v && this.waitTooLong(a, (T?.busEta ? T.busEta(leg.from.id, leg.line, leg.to.id) : Infinity) - (BUS_SLACK - TRANSIT_SLACK)))) { this.abandonWait(a); break; }
+            if (v?.pos) {
+              if (a.boardT === undefined) a.boardT = 0.2 + this.rnd() * 1.4;
+              a.boardT -= dt;
+              if (a.boardT <= 0) { // step up to the front door
+                this.endChat(a); a.boardT = undefined; a.boardBus = v; v.boarding.add(a);
+                const p = T.buses.door(v, {}); this.walkTo(a, p.x, p.z, 'busboard');
+              }
+            } else a.boardT = undefined;
           } else if (a.activity === 'tram') {
             const tram = this.transport?.tramAt(a.waitFor.from.id);
             a.waitT = (a.waitT || 0) + dt;
@@ -835,6 +956,14 @@ export class AgentManager {
           if (a.inCab) { if (this.gameTime >= (a.shiftEnd || 0)) { this.shifts.clockOut(a); this.jobs.exitCab(a); } break; } // in a vehicle (vehicles agent): shift over → hand over at the depot
           if (a.sky) { this.rideSky(a, dt); break; }
           if (a.tram?.pos) a.pos.set(a.tram.pos.x, 0, a.tram.pos.z);
+          if (a.tram?.bus) { // Ever Bus: off at our stop (or wherever the run ends / the bus stops serving our stop)
+            const v = a.tram, here = v.dwellingAt === a.rideTo.id, lost = a._evict || (!v.trip && v.v < 0.05) || (v.dwellingAt && !here && !this.transport.buses.serves(v, v.dwellingAt, a.rideTo.id));
+            if (here || lost) {
+              if (a.alightT === undefined) a.alightT = 0.3 + this.rnd() * 1.6;
+              a.alightT -= dt; if (a.alightT <= 0 || (lost && v.state === 'drive')) this.alightBus(a, v);
+            }
+            break;
+          }
           if (a.tram && a.tram.dwellingAt === a.rideTo.id) {
             if (a.alightT === undefined) a.alightT = 0.4 + this.rnd() * 2;
             a.alightT -= dt;
@@ -1190,10 +1319,11 @@ export class AgentManager {
 
   describe(a) {
     let act = a.chatWith ? `Chatting with ${a.chatWith.name.split(' ')[0]}` : ACTIVITY_LABEL[a.activity] || a.activity;
-    if (a.state === 'riding') act = a.sky ? 'On the Hana Line' : ACTIVITY_LABEL.riding;
+    if (a.state === 'riding') act = a.sky ? 'On the Hana Line' : a.tram?.bus ? (a.tram.type === 'schoolBus' ? 'On the school bus' : `On the ${a.tram.line?.name || 'bus'}`) : ACTIVITY_LABEL.riding;
+    else if (a.activity === 'bus') act = `Waiting for the ${a.waitFor?.school ? 'school bus' : this.transport?.buses?.lines.get(a.waitFor?.line)?.name || 'bus'} · ${a.waitFor?.from?.name || ''}`;
     else if (a.activity === 'hana') act = `Waiting for the Hana Line · ${a.legs[0]?.A.st.name || ''}`; else if (a.state === 'away') act = ACTIVITY_LABEL.away;
     else if (a.blocked) act = 'Waiting at the crossing';
-    else if (a.state === 'walking' && (a.then === 'board' || a.then === 'trainboard')) act = ACTIVITY_LABEL.boarding;
+    else if (a.state === 'walking' && (a.then === 'board' || a.then === 'trainboard' || a.then === 'busboard')) act = ACTIVITY_LABEL.boarding;
     else if (a.state === 'walking' && a.goal) act = `Heading to ${(ACTIVITY_LABEL[a.goal.kind] || a.goal.kind).toLowerCase()}`;
     if (this.rain && a.state === 'walking') act += ' (hurrying, rain)';
     const where = a.goal?.poi?.name ? ` · ${a.goal.poi.name}` : a.goal?.poi?.project?.name ? ` · ${a.goal.poi.project.name}` : '';

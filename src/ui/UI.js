@@ -444,7 +444,7 @@ export class UI {
     this.$('credits').innerHTML = this.paper('Credits', '謝辞 · with thanks', `
       <dl class="credit-list">
         <div><dt>Engine</dt><dd>Built with ${a('https://threejs.org', 'three.js')}, ${a('https://gsap.com', 'GSAP')} and ${a('https://howlerjs.com', 'Howler.js')}.</dd></div>
-        <div><dt>Models &amp; sounds</dt><dd>${a('https://kenney.nl', 'Kenney')} (CC0). Trees and bushes by Quaternius and Isa Lousberg (CC0, via Poly Pizza). Factory models: “Factory” by Poly by Google (CC-BY) and “Factory” by Robert Schlyter (CC-BY), via Poly Pizza.</dd></div>
+        <div><dt>Models &amp; sounds</dt><dd>${a('https://kenney.nl', 'Kenney')} (CC0). Trees and bushes by Quaternius and Isa Lousberg (CC0, via Poly Pizza); the buses are Quaternius’ LowPoly Public Transport “Bus” and “SchoolBus” (CC0). Factory models: “Factory” by Poly by Google (CC-BY) and “Factory” by Robert Schlyter (CC-BY), via Poly Pizza.</dd></div>
         <div><dt>Textures</dt><dd>HDRIs and textures by ${a('https://polyhaven.com', 'Poly Haven')} (CC0).</dd></div>
         <div><dt>Pixel map</dt><dd>Drawn with the ${a('https://github.com/mankidev/codixel', 'codixel')} core (MIT).</dd></div>
         <div><dt>Type</dt><dd>Shippori Mincho, Zen Kaku Gothic New and DM Mono, via Google Fonts (SIL OFL).</dd></div>
@@ -613,7 +613,7 @@ export class UI {
           <h4>Legend</h4>
           <ul>
             ${sw('sw-you', 'You')}${sw('sw-fac', 'Featured factory')}${sw('sw-found', 'Factory · discovered')}${sw('sw-visit', 'Project · visited')}
-            ${sw('sw-tram', 'Tram stop')}${sw('sw-hana', 'Hana Line station')}${sw('sw-people', 'Citizens, live')}${sw('sw-train', 'Trains &amp; trams, live')}
+            ${sw('sw-tram', 'Tram stop')}${sw('sw-hana', 'Hana Line station')}${sw('sw-people', 'Citizens, live')}${sw('sw-train', 'Trains &amp; trams, live')}${sw('sw-bus', 'Ever Bus lines · stops')}
           </ul>
           <p class="map-help"><kbd>Scroll</kbd> zoom · <kbd>Drag</kbd> pan · <kbd>Click</kbd> a marker to open it · zoom in to read every project name</p>
         </aside>
