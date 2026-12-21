@@ -445,7 +445,7 @@ export class UI {
   renderResLog() {
     const res = this.game.resident, name = res?.agent?.name || 'The resident';
     this.$('reslog').innerHTML = this.paper(`${esc(name)}'s life`, '日記 · the life log', `
-      <p class="rl-sub" id="rlSub">Everything ${esc(name.split(' ')[0])} has done, thought and said: written on the server as it happens, whether or not anyone is watching.</p>
+      <p class="rl-sub" id="rlSub">Everything ${esc(name.split(' ')[0])} has done, thought and said: written on the server as it happens, whether or not anyone is watching.${res?.url ? ` <a href="${esc(res.url)}/lifelog" target="_blank" rel="noopener">Open the whole life: searchable log, his live brain, charts ↗</a>` : ''}</p>
       <ol class="rl-list" id="rlList"><li class="rl-empty">Reading the log…</li></ol>`, 'reslog');
     const load = async () => {
       if (this.open !== 'reslog' && this.rlLoaded) return;

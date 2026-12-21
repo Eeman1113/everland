@@ -6,6 +6,9 @@
 //   GET /api/brain/health     { ok, mode: 'hosted' }
 //   GET /api/brain/world      { clock }
 //   GET /api/brain/presence   the presence JSON of server/TOWN_FORMAT.md
+//   GET /api/brain/mind       the live mind (identity, beliefs, goals, story, people, memories, plan, wallet) + body
+//   GET /api/brain/logfile    log.txt itself from byte ?from=N (gzip when asked; x-log-size = whole size)
+//   GET /lifelog              the life-log page (dist/lifelog.html): full searchable log, live brain graph, charts
 // Nothing else is served (no chat, state, log or budget over HTTP); the Groq proxy (server/brain-core.mjs) is
 // called in-process.
 //
@@ -20,6 +23,7 @@
 // =====================================================================================================
 import fs from 'node:fs';
 import http from 'node:http';
+import zlib from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Mind } from '../src/mind/Mind.js';
@@ -191,10 +195,30 @@ const loop = setInterval(() => {
 
 // ------------------------------------------------------------------ HTTP (read-only, public)
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, OPTIONS', 'access-control-allow-headers': '*', 'access-control-max-age': '86400' };
-function send(res, status, obj) {
+function send(res, status, obj, req = null) {
   const s = JSON.stringify(obj);
+  if (req && s.length > 8e3 && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+    const z = zlib.gzipSync(s);
+    res.writeHead(status, { ...CORS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'content-encoding': 'gzip', vary: 'accept-encoding', 'content-length': z.length });
+    return res.end(z);
+  }
   res.writeHead(status, { ...CORS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'content-length': Buffer.byteLength(s) });
   res.end(s);
+}
+
+/** log.txt from byte `from` to the end (at most 16 MB per call; the page keeps asking from where it got to). */
+function sendLogFile(req, res) {
+  let size = 0; try { size = fs.statSync(LOG).size; } catch { /* no log yet */ }
+  const from = Math.max(0, Math.min(size, Math.floor(+new URL(req.url, 'http://x').searchParams.get('from') || 0)));
+  const end = Math.min(size, from + 16 * 1024 * 1024);
+  const head = { ...CORS, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-log-size': String(size), 'x-log-end': String(end), 'access-control-expose-headers': 'x-log-size, x-log-end' };
+  if (end <= from) { res.writeHead(200, { ...head, 'content-length': 0 }); return res.end(); }
+  const buf = Buffer.alloc(end - from);
+  const fd = fs.openSync(LOG, 'r'); try { fs.readSync(fd, buf, 0, buf.length, from); } finally { fs.closeSync(fd); }
+  if (buf.length > 4e3 && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+    const z = zlib.gzipSync(buf); res.writeHead(200, { ...head, 'content-encoding': 'gzip', vary: 'accept-encoding', 'content-length': z.length }); return res.end(z);
+  }
+  res.writeHead(200, { ...head, 'content-length': buf.length }); res.end(buf);
 }
 // the game itself (the `vite build` output in <repo>/dist, or WEB_DIR): open http://host:5673/ and watch the resident
 const WEB = path.resolve(process.env.WEB_DIR || path.join(ROOT, 'dist'));
@@ -236,6 +260,9 @@ const server = http.createServer((req, res) => {
       if (route === '/api/brain/health') return send(res, 200, { ok: true, mode: 'hosted' });
       if (route === '/api/brain/world') return send(res, 200, { clock: body.worldClock() });
       if (route === '/api/brain/presence') return send(res, 200, body.presence());
+      if (route === '/api/brain/mind') { const sn = snapshot(); return send(res, 200, { v: 1, mind: sn.mind, body: sn.body, presence: body.presence(), serverNow: Date.now() }, req); }
+      if (route === '/api/brain/logfile') return sendLogFile(req, res);
+      if (route === '/lifelog') { req.url = '/lifelog.html'; if (serveStatic(req, res)) return; }
       if (route === '/api/brain/log') { // the life log (log.txt), read-only: the last N lines
         const n = Math.max(1, Math.min(2000, +new URL(req.url, 'http://x').searchParams.get('lines') || 400));
         return send(res, 200, { name: body.name, lines: tailLines(LOG, n) });
