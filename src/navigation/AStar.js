@@ -1,7 +1,13 @@
 // Weighted A* over the NavGrid (8-connected, octile heuristic, binary heap) + line-of-sight smoothing.
 class Heap {
-  constructor(n) { this.items = new Int32Array(n); this.f = new Float32Array(n); this.size = 0; }
+  // grows on demand (doubling) up to `max`: searches are budgeted, so the full 2 × cells (8 MB) is rarely touched
+  constructor(max, initial = 1 << 15) { this.max = max; this.items = new Int32Array(Math.min(max, initial)); this.f = new Float32Array(this.items.length); this.size = 0; }
+  grow() {
+    const n = Math.min(this.max, this.items.length * 2), items = new Int32Array(n), f = new Float32Array(n);
+    items.set(this.items); f.set(this.f); this.items = items; this.f = f;
+  }
   push(id, f) {
+    if (this.size === this.items.length && this.items.length < this.max) this.grow();
     let i = this.size++; this.items[i] = id; this.f[i] = f;
     while (i > 0) { const p = (i - 1) >> 1; if (this.f[p] <= this.f[i]) break; this.swap(i, p); i = p; }
   }

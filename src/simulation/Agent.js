@@ -1,11 +1,21 @@
 import * as THREE from 'three';
 
+// Spatial hash of reserved standing spots (agent.slot) so "is this spot free?" is O(1), not O(population).
+export const SLOT_CELL = 2;
+export const SLOT_GRID = new Map();
+const FUN = new Set(['park', 'shrine', 'garden', 'river', 'shop', 'sunbathe', 'swim', 'beachball', 'sandcastle', 'beachwalk', 'beachchair', 'library', 'museum', 'sightsee', 'sports', 'recess', 'family', 'gym', 'event']);
+const slotKey = (x, z) => Math.floor(x / SLOT_CELL) * 65536 + Math.floor(z / SLOT_CELL);
+
 // One citizen. Pure simulation state: no meshes. The view (pooled skinned mesh) is attached by
 // AgentManager only while the citizen is visible.
 export class Agent {
   constructor(id, data) {
     this.id = id;
-    Object.assign(this, data); // name, occupation, personality, model, home, workPoi, workSpot, sleepAt, wakeAt, homeBy, lunchAt, size
+    // uid (persistent, seeded), name, age, status (Demographics), household, home, occupation (job def or status pseudo-def),
+    // job ({ id, occ, wp, shift, rota, spot, beat?, sites?, perch? } from EmploymentManager), personality, model, size, uniform
+    Object.assign(this, data);
+    this.tier = 0;           // PopulationLOD tier (0 near · 1 mid · 2 far)
+    this.onShift = 0;        // absolute start time of the shift being worked (0 = off duty)
     this.pos = new THREE.Vector3(); this.prev = new THREE.Vector3();
     this.yaw = 0; this.prevYaw = 0;
     this.needs = { hunger: Math.random() * 0.5, energy: 0.6 + Math.random() * 0.4, social: Math.random() * 0.6, fun: Math.random() * 0.6 };
@@ -18,12 +28,20 @@ export class Agent {
     this.speed = 1.75 + Math.random() * 0.4;
     this.view = null;
     this.chatWith = null; this.chatText = null; this.chatUntil = 0; this.speaking = false;
-    this.doneWork = false; this.day = 1;
+    this.day = 1;
     this.slot = null;        // reserved standing/sitting spot {x,z} (keeps people from stacking)
     this.sitting = false;
     this.vel = 0;            // measured ground speed (m/s) → walk-cycle rate
     this.ghost = 0;          // seconds of forced invisibility (discreet repositioning)
     this.blocked = false;    // waiting at a closed level crossing
+  }
+
+  get slot() { return this._slot; }
+  set slot(v) {
+    const o = this._slot;
+    if (o) { const k = slotKey(o.x, o.z), c = SLOT_GRID.get(k); if (c) { c.delete(this); if (!c.size) SLOT_GRID.delete(k); } }
+    this._slot = v || null;
+    if (v) { const k = slotKey(v.x, v.z); let c = SLOT_GRID.get(k); if (!c) SLOT_GRID.set(k, (c = new Set())); c.add(this); }
   }
 
   get visibleInWorld() { return this.ghost <= 0 && this.state !== 'indoors' && this.state !== 'riding' && this.state !== 'away'; }
@@ -41,8 +59,8 @@ export class Agent {
     if (kind === 'eat' || kind === 'yatai' || kind === 'kiosk') n.hunger = Math.max(0, n.hunger - dh * 1.6);
     if (kind === 'sleep') n.energy = Math.min(1, n.energy + dh * 0.14);
     if (kind === 'bench' || kind === 'beachchair' || kind === 'sunbathe') n.energy = Math.min(1, n.energy + dh * 0.3);
-    if (kind === 'cafe' || kind === 'square' || kind === 'chat' || kind === 'break') n.social = Math.max(0, n.social - dh * 1.2);
-    if (['park', 'shrine', 'garden', 'river', 'shop', 'sunbathe', 'swim', 'beachball', 'sandcastle', 'beachwalk', 'beachchair'].includes(kind)) n.fun = Math.max(0, n.fun - dh * 1.1);
+    if (kind === 'cafe' || kind === 'square' || kind === 'chat' || kind === 'break' || kind === 'event' || kind === 'recess' || kind === 'family' || kind === 'school') n.social = Math.max(0, n.social - dh * 1.2);
+    if (FUN.has(kind)) n.fun = Math.max(0, n.fun - dh * 1.1);
   }
 
   /** Advance along the current path. Returns true on arrival. With `nav`, every move is collision-checked:

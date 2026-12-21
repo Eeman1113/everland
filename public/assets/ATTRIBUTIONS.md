@@ -8,6 +8,12 @@ City Kit (Commercial), City Kit (Suburban), City Kit (Industrial), City Kit (Roa
 Train Kit, Car Kit, Mini Characters, Nature Kit.
 Each folder contains the original `LICENSE-<pack>.txt`.
 
+## 3D models — Quaternius (quaternius.com) — CC0 1.0
+- "Bus" and "SchoolBus" from the LowPoly Public Transport pack — https://quaternius.com/packs/publictransport.html
+  (author's upload: https://opengameart.org/content/lowpoly-public-transport) → `models/vehicles/bus-city.glb`,
+  `models/vehicles/bus-school.glb` (converted, re-coloured into the Ever Bus and school-bus liveries by
+  `scripts/convert-buses.mjs`). Licence: `models/vehicles/LICENSE-quaternius-public-transport.txt`.
+
 ## 3D models — Poly Pizza (poly.pizza)
 CC0 / Public Domain (no attribution required):
 - Trees (`models/polypizza/trees/tree_a|b|c.glb`) — Quaternius — https://poly.pizza/m/i4QMw4L64D, /m/qZtx0AHhcy, /m/b0boebSV1r

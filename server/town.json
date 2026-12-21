@@ -1,21 +1,11 @@
 {
  "version": 1,
- "exportedAt": "2026-12-17T09:53:36.173Z",
+ "exportedAt": "2026-12-21T13:51:02.251Z",
  "places": [
   {
-   "id": "eat:Ramen Hoshi",
+   "id": "eat:Izakaya Tsuki",
    "kind": "eat",
-   "name": "Ramen Hoshi",
-   "x": -80.7,
-   "z": -3.9,
-   "district": "Market District",
-   "indoors": true,
-   "face": 3.142
-  },
-  {
-   "id": "eat:Pan-ya Mugi",
-   "kind": "eat",
-   "name": "Pan-ya Mugi",
+   "name": "Izakaya Tsuki",
    "x": -64.7,
    "z": -3.9,
    "district": "Market District",
@@ -23,9 +13,9 @@
    "face": 3.142
   },
   {
-   "id": "eat:Izakaya Tsuki",
+   "id": "eat:Ramen Hoshi",
    "kind": "eat",
-   "name": "Izakaya Tsuki",
+   "name": "Ramen Hoshi",
    "x": -66.7,
    "z": 3.9,
    "district": "Market District",
@@ -33,9 +23,69 @@
    "face": 0
   },
   {
-   "id": "shop:Sakana-ya Umi",
+   "id": "cafe:Kissa Komorebi",
+   "kind": "cafe",
+   "name": "Kissa Komorebi",
+   "x": -80.7,
+   "z": -3.9,
+   "district": "Market District",
+   "indoors": true,
+   "face": 3.142
+  },
+  {
+   "id": "cafe:Everland General Hospital Café",
+   "kind": "cafe",
+   "name": "Everland General Hospital Café",
+   "x": 63.8,
+   "z": 246.6,
+   "district": "Medical & Safety Quarter",
+   "indoors": true,
+   "face": 3.142
+  },
+  {
+   "id": "cafe:Everland University Campus Café",
+   "kind": "cafe",
+   "name": "Everland University Campus Café",
+   "x": -58,
+   "z": 352.1,
+   "district": "University Quarter",
+   "indoors": true,
+   "face": 3.142
+  },
+  {
+   "id": "cafe:Ryokan Shiokaze Tea Lounge",
+   "kind": "cafe",
+   "name": "Ryokan Shiokaze Tea Lounge",
+   "x": -176.5,
+   "z": 403.7,
+   "district": "Hamabe Seaside",
+   "indoors": true,
+   "face": 0
+  },
+  {
+   "id": "cafe:Everland Public Library Reading Café",
+   "kind": "cafe",
+   "name": "Everland Public Library Reading Café",
+   "x": -78.7,
+   "z": 236.8,
+   "district": "Civic Quarter",
+   "indoors": true,
+   "face": 3.142
+  },
+  {
+   "id": "cafe:Island History Museum Museum Café",
+   "kind": "cafe",
+   "name": "Island History Museum Museum Café",
+   "x": -71,
+   "z": 308.6,
+   "district": "Civic Quarter",
+   "indoors": true,
+   "face": 0
+  },
+  {
+   "id": "shop:Hana Florist",
    "kind": "shop",
-   "name": "Sakana-ya Umi",
+   "name": "Hana Florist",
    "x": -32.2,
    "z": -3.9,
    "district": "Market District",
@@ -596,8 +646,8 @@
    "id": "beach#0",
    "kind": "beach",
    "name": null,
-   "x": 174.3,
-   "z": 257.8,
+   "x": 79.3,
+   "z": 477.7,
    "district": "the edge of town",
    "indoors": false,
    "face": 0
@@ -606,39 +656,39 @@
    "id": "beach#1",
    "kind": "beach",
    "name": null,
-   "x": 169.8,
-   "z": 265.1,
+   "x": 73.9,
+   "z": 482.5,
    "district": "the edge of town",
    "indoors": false,
-   "face": 3.076
+   "face": 0.14
   },
   {
    "id": "beach#2",
    "kind": "beach",
    "name": null,
-   "x": 153.8,
-   "z": 263.7,
+   "x": 77.4,
+   "z": 487.2,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0
+   "face": -1.571
   },
   {
    "id": "beach#3",
    "kind": "beach",
    "name": null,
-   "x": 158,
-   "z": 283.9,
-   "district": "the edge of town",
+   "x": 71.6,
+   "z": 469.4,
+   "district": "Minato Harbour",
    "indoors": false,
-   "face": -1.591
+   "face": 3.142
   },
   {
    "id": "beach#4",
    "kind": "beach",
    "name": null,
-   "x": 143.3,
-   "z": 272.5,
-   "district": "the edge of town",
+   "x": 65,
+   "z": 465.7,
+   "district": "Minato Harbour",
    "indoors": false,
    "face": 0
   },
@@ -646,78 +696,78 @@
    "id": "beach#5",
    "kind": "beach",
    "name": null,
-   "x": 129.2,
-   "z": 256.2,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": 0
-  },
-  {
-   "id": "beach#6",
-   "kind": "beach",
-   "name": null,
-   "x": 133.8,
-   "z": 284.2,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": -1.603
-  },
-  {
-   "id": "beach#7",
-   "kind": "beach",
-   "name": null,
-   "x": 119,
-   "z": 274.7,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": 0
-  },
-  {
-   "id": "beach#8",
-   "kind": "beach",
-   "name": null,
-   "x": 119.7,
-   "z": 289.1,
+   "x": 63.1,
+   "z": 488,
    "district": "the edge of town",
    "indoors": false,
    "face": -1.571
   },
   {
+   "id": "beach#6",
+   "kind": "beach",
+   "name": null,
+   "x": 52.4,
+   "z": 461,
+   "district": "Minato Harbour",
+   "indoors": false,
+   "face": 0.093
+  },
+  {
+   "id": "beach#7",
+   "kind": "beach",
+   "name": null,
+   "x": 47.6,
+   "z": 483.3,
+   "district": "the edge of town",
+   "indoors": false,
+   "face": 1.538
+  },
+  {
+   "id": "beach#8",
+   "kind": "beach",
+   "name": null,
+   "x": 45.5,
+   "z": 481.8,
+   "district": "the edge of town",
+   "indoors": false,
+   "face": 0.097
+  },
+  {
    "id": "beach#9",
    "kind": "beach",
    "name": null,
-   "x": 113.2,
-   "z": 269.9,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": 3.142
-  },
-  {
-   "id": "beach#10",
-   "kind": "beach",
-   "name": null,
-   "x": 92.9,
-   "z": 260.3,
+   "x": -7.7,
+   "z": 461.9,
    "district": "the edge of town",
    "indoors": false,
    "face": 0
   },
   {
-   "id": "beach#11",
+   "id": "beach#10",
    "kind": "beach",
    "name": null,
-   "x": 88.7,
-   "z": 267.6,
+   "x": -11.9,
+   "z": 469.2,
    "district": "the edge of town",
    "indoors": false,
    "face": -0.127
   },
   {
+   "id": "beach#11",
+   "kind": "beach",
+   "name": null,
+   "x": -19.9,
+   "z": 471.1,
+   "district": "the edge of town",
+   "indoors": false,
+   "face": 0
+  },
+  {
    "id": "beach#12",
    "kind": "beach",
    "name": null,
-   "x": 88.2,
-   "z": 289.5,
+   "x": -18.8,
+   "z": 496,
    "district": "the edge of town",
    "indoors": false,
    "face": 0
@@ -726,38 +776,38 @@
    "id": "beach#13",
    "kind": "beach",
    "name": null,
-   "x": 78.6,
-   "z": 262.9,
+   "x": -32.2,
+   "z": 476.1,
    "district": "the edge of town",
    "indoors": false,
-   "face": -0.127
+   "face": 3.142
   },
   {
    "id": "beach#14",
    "kind": "beach",
    "name": null,
-   "x": 82,
-   "z": 289.3,
+   "x": -35.4,
+   "z": 474.7,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0
+   "face": 0.4
   },
   {
    "id": "beach#15",
    "kind": "beach",
    "name": null,
-   "x": 64.7,
-   "z": 275.8,
+   "x": -45.9,
+   "z": 483.3,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0
+   "face": 0.009
   },
   {
    "id": "beach#16",
    "kind": "beach",
    "name": null,
-   "x": 69.9,
-   "z": 289.5,
+   "x": -45.7,
+   "z": 495.9,
    "district": "the edge of town",
    "indoors": false,
    "face": 0
@@ -766,158 +816,158 @@
    "id": "beach#17",
    "kind": "beach",
    "name": null,
-   "x": 65.4,
-   "z": 287.9,
+   "x": -46.9,
+   "z": 481.4,
    "district": "the edge of town",
    "indoors": false,
-   "face": -1.571
+   "face": -0.245
   },
   {
    "id": "beach#18",
    "kind": "beach",
    "name": null,
-   "x": 64,
-   "z": 271.6,
+   "x": -52.7,
+   "z": 488.6,
    "district": "the edge of town",
    "indoors": false,
-   "face": 2.951
+   "face": 1.538
   },
   {
    "id": "beach#19",
    "kind": "beach",
    "name": null,
-   "x": 61.5,
-   "z": 288.4,
+   "x": -52.4,
+   "z": 495.6,
    "district": "the edge of town",
    "indoors": false,
-   "face": -1.571
+   "face": 0
   },
   {
    "id": "beach#20",
    "kind": "beach",
    "name": null,
-   "x": 49.3,
-   "z": 265,
+   "x": -63.7,
+   "z": 472.3,
    "district": "the edge of town",
    "indoors": false,
-   "face": 3.082
+   "face": 0
   },
   {
    "id": "beach#21",
    "kind": "beach",
    "name": null,
-   "x": 43.1,
-   "z": 283.3,
+   "x": -62.8,
+   "z": 495.1,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.692
+   "face": 0
   },
   {
    "id": "beach#22",
    "kind": "beach",
    "name": null,
-   "x": 29.6,
-   "z": 284.2,
+   "x": -70.4,
+   "z": 472.7,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0.122
+   "face": 0
   },
   {
    "id": "beach#23",
    "kind": "beach",
    "name": null,
-   "x": 32.4,
-   "z": 287.1,
+   "x": -73.5,
+   "z": 487.3,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.571
+   "face": 1.704
   },
   {
    "id": "beach#24",
    "kind": "beach",
    "name": null,
-   "x": -7.3,
-   "z": 276.2,
+   "x": -78.6,
+   "z": 462.7,
    "district": "the edge of town",
    "indoors": false,
-   "face": 3.142
+   "face": 0.058
   },
   {
    "id": "beach#25",
    "kind": "beach",
    "name": null,
-   "x": -10.5,
-   "z": 274.8,
+   "x": -94.7,
+   "z": 477.8,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0.4
+   "face": 0
   },
   {
    "id": "beach#26",
    "kind": "beach",
    "name": null,
-   "x": -17.2,
-   "z": 266,
+   "x": -97.3,
+   "z": 486.4,
    "district": "the edge of town",
    "indoors": false,
-   "face": -0.025
+   "face": 1.663
   },
   {
    "id": "beach#27",
    "kind": "beach",
    "name": null,
-   "x": -10.5,
-   "z": 287.8,
+   "x": -103.5,
+   "z": 467.7,
    "district": "the edge of town",
    "indoors": false,
-   "face": -1.56
+   "face": 3.178
   },
   {
    "id": "beach#28",
    "kind": "beach",
    "name": null,
-   "x": -13.2,
-   "z": 296,
+   "x": -108.5,
+   "z": 485.5,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0
+   "face": 1.622
   },
   {
    "id": "beach#29",
    "kind": "beach",
    "name": null,
-   "x": -24.8,
-   "z": 266.2,
+   "x": -117.9,
+   "z": 476.5,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0
+   "face": 0.146
   },
   {
    "id": "beach#30",
    "kind": "beach",
    "name": null,
-   "x": -21.5,
-   "z": 289.2,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": -1.477
-  },
-  {
-   "id": "beach#31",
-   "kind": "beach",
-   "name": null,
-   "x": -24.9,
-   "z": 296.1,
+   "x": -125.3,
+   "z": 475.2,
    "district": "the edge of town",
    "indoors": false,
    "face": 0
   },
   {
+   "id": "beach#31",
+   "kind": "beach",
+   "name": null,
+   "x": -129,
+   "z": 480.9,
+   "district": "the edge of town",
+   "indoors": false,
+   "face": 2.914
+  },
+  {
    "id": "beach#32",
    "kind": "beach",
    "name": null,
-   "x": -30.3,
-   "z": 256.6,
+   "x": -136.3,
+   "z": 465.7,
    "district": "the edge of town",
    "indoors": false,
    "face": 0
@@ -926,18 +976,18 @@
    "id": "beach#33",
    "kind": "beach",
    "name": null,
-   "x": -34.9,
-   "z": 264,
+   "x": -135.3,
+   "z": 470,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0.06
+   "face": -0.174
   },
   {
    "id": "beach#34",
    "kind": "beach",
    "name": null,
-   "x": -29.1,
-   "z": 296,
+   "x": -146.4,
+   "z": 464.9,
    "district": "the edge of town",
    "indoors": false,
    "face": 0
@@ -946,58 +996,58 @@
    "id": "beach#35",
    "kind": "beach",
    "name": null,
-   "x": -44.9,
-   "z": 260.9,
+   "x": -144.6,
+   "z": 468.7,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0
+   "face": 0.08
   },
   {
    "id": "beach#36",
    "kind": "beach",
    "name": null,
-   "x": -43.1,
-   "z": 288.1,
+   "x": -161.4,
+   "z": 464.7,
    "district": "the edge of town",
    "indoors": false,
-   "face": -1.421
+   "face": 0
   },
   {
    "id": "beach#37",
    "kind": "beach",
    "name": null,
-   "x": -45.8,
-   "z": 295.7,
+   "x": -158.5,
+   "z": 481.5,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0
+   "face": 1.571
   },
   {
    "id": "beach#38",
    "kind": "beach",
    "name": null,
-   "x": -55.2,
-   "z": 270.8,
+   "x": -159.5,
+   "z": 484.8,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0
+   "face": -1.571
   },
   {
    "id": "beach#39",
    "kind": "beach",
    "name": null,
-   "x": -58,
-   "z": 288.1,
+   "x": -167.5,
+   "z": 465.2,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.552
+   "face": 3.142
   },
   {
    "id": "beach#40",
    "kind": "beach",
    "name": null,
-   "x": -58.2,
-   "z": 295.3,
+   "x": -169.6,
+   "z": 472.7,
    "district": "the edge of town",
    "indoors": false,
    "face": 0
@@ -1006,8 +1056,8 @@
    "id": "beach#41",
    "kind": "beach",
    "name": null,
-   "x": -66.1,
-   "z": 275.2,
+   "x": -186,
+   "z": 468.6,
    "district": "the edge of town",
    "indoors": false,
    "face": 0
@@ -1016,188 +1066,188 @@
    "id": "beach#42",
    "kind": "beach",
    "name": null,
-   "x": -76.1,
-   "z": 280.8,
+   "x": -191.1,
+   "z": 479.4,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0
+   "face": 1.571
   },
   {
    "id": "beach#43",
    "kind": "beach",
    "name": null,
-   "x": -80.9,
-   "z": 289,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": 1.571
-  },
-  {
-   "id": "beach#44",
-   "kind": "beach",
-   "name": null,
-   "x": -97.4,
-   "z": 277.5,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": 0
-  },
-  {
-   "id": "beach#45",
-   "kind": "beach",
-   "name": null,
-   "x": -99.3,
-   "z": 284.7,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": 1.515
-  },
-  {
-   "id": "beach#46",
-   "kind": "beach",
-   "name": null,
-   "x": -106,
-   "z": 287.7,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": 1.571
-  },
-  {
-   "id": "beach#47",
-   "kind": "beach",
-   "name": null,
-   "x": -109,
-   "z": 271.4,
+   "x": 294.1,
+   "z": -200.8,
    "district": "the edge of town",
    "indoors": false,
    "face": 3.142
   },
   {
+   "id": "beach#44",
+   "kind": "beach",
+   "name": null,
+   "x": 280.6,
+   "z": -183,
+   "district": "the edge of town",
+   "indoors": false,
+   "face": 1.571
+  },
+  {
+   "id": "beach#45",
+   "kind": "beach",
+   "name": null,
+   "x": 262.7,
+   "z": -170.9,
+   "district": "the edge of town",
+   "indoors": false,
+   "face": 1.571
+  },
+  {
+   "id": "beach#46",
+   "kind": "beach",
+   "name": null,
+   "x": 268.8,
+   "z": -170.6,
+   "district": "the edge of town",
+   "indoors": false,
+   "face": 1.547
+  },
+  {
+   "id": "beach#47",
+   "kind": "beach",
+   "name": null,
+   "x": 264.8,
+   "z": -149.4,
+   "district": "the edge of town",
+   "indoors": false,
+   "face": 1.571
+  },
+  {
    "id": "beach#48",
    "kind": "beach",
    "name": null,
-   "x": -112.2,
-   "z": 270,
+   "x": 269.1,
+   "z": -150,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0.4
+   "face": 4.655
   },
   {
    "id": "beach#49",
    "kind": "beach",
    "name": null,
-   "x": -117.7,
-   "z": 279.3,
+   "x": 290.5,
+   "z": -146.7,
    "district": "the edge of town",
    "indoors": false,
-   "face": -0.142
+   "face": 3.045
   },
   {
    "id": "beach#50",
    "kind": "beach",
    "name": null,
-   "x": -128,
-   "z": 263.6,
+   "x": 276.4,
+   "z": -133.8,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0
+   "face": 1.571
   },
   {
    "id": "beach#51",
    "kind": "beach",
    "name": null,
-   "x": -127.2,
-   "z": 270.7,
+   "x": 292.2,
+   "z": -132,
    "district": "the edge of town",
    "indoors": false,
-   "face": -0.134
+   "face": -3.062
   },
   {
    "id": "beach#52",
    "kind": "beach",
    "name": null,
-   "x": -137.8,
-   "z": 276.5,
+   "x": 270.3,
+   "z": -113.3,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0
+   "face": 1.674
   },
   {
    "id": "beach#53",
    "kind": "beach",
    "name": null,
-   "x": -142.7,
-   "z": 280.7,
+   "x": 298.9,
+   "z": -113.8,
    "district": "the edge of town",
    "indoors": false,
-   "face": 3.277
+   "face": 0
   },
   {
    "id": "beach#54",
    "kind": "beach",
    "name": null,
-   "x": -150.3,
-   "z": 256.1,
+   "x": 280.9,
+   "z": -107.8,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0
+   "face": 4.712
   },
   {
    "id": "beach#55",
    "kind": "beach",
    "name": null,
-   "x": -151.9,
-   "z": 280.3,
+   "x": 274,
+   "z": -104.1,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.554
+   "face": 1.571
   },
   {
    "id": "beach#56",
    "kind": "beach",
    "name": null,
-   "x": -165.2,
-   "z": 271.2,
+   "x": 294.9,
+   "z": -100.2,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0.103
+   "face": 3.142
   },
   {
    "id": "beach#57",
    "kind": "beach",
    "name": null,
-   "x": -164.7,
-   "z": 284.4,
+   "x": 301.1,
+   "z": -100.2,
    "district": "the edge of town",
    "indoors": false,
-   "face": -1.571
+   "face": 1.571
   },
   {
    "id": "beach#58",
    "kind": "beach",
    "name": null,
-   "x": -170.3,
-   "z": 266.2,
+   "x": 282.6,
+   "z": -87.6,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0.238
+   "face": 4.884
   },
   {
    "id": "beach#59",
    "kind": "beach",
    "name": null,
-   "x": -192,
-   "z": 252.5,
+   "x": 301.7,
+   "z": -86.4,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0
+   "face": 1.571
   },
   {
    "id": "beach#60",
    "kind": "beach",
    "name": null,
-   "x": -190,
-   "z": 280.9,
+   "x": 279.5,
+   "z": -67,
    "district": "the edge of town",
    "indoors": false,
    "face": 1.571
@@ -1206,48 +1256,48 @@
    "id": "beach#61",
    "kind": "beach",
    "name": null,
-   "x": 270.1,
-   "z": -206.2,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": 4.612
-  },
-  {
-   "id": "beach#62",
-   "kind": "beach",
-   "name": null,
-   "x": 297,
-   "z": -202.4,
+   "x": 300.4,
+   "z": -67.7,
    "district": "the edge of town",
    "indoors": false,
    "face": 0
   },
   {
+   "id": "beach#62",
+   "kind": "beach",
+   "name": null,
+   "x": 284.8,
+   "z": -50.7,
+   "district": "the edge of town",
+   "indoors": false,
+   "face": 1.368
+  },
+  {
    "id": "beach#63",
    "kind": "beach",
    "name": null,
-   "x": 294.1,
-   "z": -173.7,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": 3.142
-  },
-  {
-   "id": "beach#64",
-   "kind": "beach",
-   "name": null,
-   "x": 264,
-   "z": -164,
+   "x": 261.8,
+   "z": -9.4,
    "district": "the edge of town",
    "indoors": false,
    "face": 1.571
   },
   {
+   "id": "beach#64",
+   "kind": "beach",
+   "name": null,
+   "x": 295.9,
+   "z": -10,
+   "district": "the edge of town",
+   "indoors": false,
+   "face": 0.088
+  },
+  {
    "id": "beach#65",
    "kind": "beach",
    "name": null,
-   "x": 270.8,
-   "z": -152,
+   "x": 270.4,
+   "z": 6.7,
    "district": "the edge of town",
    "indoors": false,
    "face": 1.571
@@ -1256,18 +1306,18 @@
    "id": "beach#66",
    "kind": "beach",
    "name": null,
-   "x": 291.1,
-   "z": -155.8,
+   "x": 294.5,
+   "z": 9.1,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0.108
+   "face": -3.128
   },
   {
    "id": "beach#67",
    "kind": "beach",
    "name": null,
-   "x": 264.6,
-   "z": -137.9,
+   "x": 269,
+   "z": 103.5,
    "district": "the edge of town",
    "indoors": false,
    "face": 1.571
@@ -1276,18 +1326,18 @@
    "id": "beach#68",
    "kind": "beach",
    "name": null,
-   "x": 294.6,
-   "z": -138.9,
+   "x": 277.9,
+   "z": 126,
    "district": "the edge of town",
    "indoors": false,
-   "face": 3.142
+   "face": 1.571
   },
   {
    "id": "beach#69",
    "kind": "beach",
    "name": null,
-   "x": 274.7,
-   "z": -117.7,
+   "x": 276.7,
+   "z": 147,
    "district": "the edge of town",
    "indoors": false,
    "face": 1.571
@@ -1296,8 +1346,8 @@
    "id": "beach#70",
    "kind": "beach",
    "name": null,
-   "x": 298.8,
-   "z": -118.4,
+   "x": 288.8,
+   "z": 145.1,
    "district": "the edge of town",
    "indoors": false,
    "face": 0
@@ -1306,18 +1356,18 @@
    "id": "beach#71",
    "kind": "beach",
    "name": null,
-   "x": 281,
-   "z": -105.6,
+   "x": 282.9,
+   "z": 168.4,
    "district": "the edge of town",
    "indoors": false,
-   "face": 4.712
+   "face": 1.786
   },
   {
    "id": "beach#72",
    "kind": "beach",
    "name": null,
-   "x": 275.5,
-   "z": -85.2,
+   "x": 274.3,
+   "z": 184.4,
    "district": "the edge of town",
    "indoors": false,
    "face": 1.571
@@ -1326,8 +1376,8 @@
    "id": "beach#73",
    "kind": "beach",
    "name": null,
-   "x": 297.3,
-   "z": -83.4,
+   "x": 285.7,
+   "z": 188,
    "district": "the edge of town",
    "indoors": false,
    "face": 3.142
@@ -1336,88 +1386,88 @@
    "id": "beach#74",
    "kind": "beach",
    "name": null,
-   "x": 301.7,
-   "z": -79.7,
+   "x": 269.8,
+   "z": 197.2,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.571
+   "face": 4.712
   },
   {
    "id": "beach#75",
    "kind": "beach",
    "name": null,
-   "x": 288.8,
-   "z": -66.3,
+   "x": 268.4,
+   "z": 200.4,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.571
+   "face": 1.971
   },
   {
    "id": "beach#76",
    "kind": "beach",
    "name": null,
-   "x": 302,
-   "z": -71.9,
+   "x": 279,
+   "z": 229.4,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.571
+   "face": 4.932
   },
   {
    "id": "beach#77",
    "kind": "beach",
    "name": null,
-   "x": 271.4,
-   "z": -55.2,
+   "x": -152.2,
+   "z": -269,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.571
+   "face": 3.142
   },
   {
    "id": "beach#78",
    "kind": "beach",
    "name": null,
-   "x": 276.1,
-   "z": -54.1,
+   "x": -151.4,
+   "z": -285.2,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.37
+   "face": 1.571
   },
   {
    "id": "beach#79",
    "kind": "beach",
    "name": null,
-   "x": 283.8,
-   "z": -0.2,
+   "x": -135.5,
+   "z": -252.4,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.571
+   "face": 6.202
   },
   {
    "id": "beach#80",
    "kind": "beach",
    "name": null,
-   "x": 294.7,
-   "z": -2.9,
+   "x": -127.7,
+   "z": -278.9,
    "district": "the edge of town",
    "indoors": false,
-   "face": -0.06
+   "face": -1.598
   },
   {
    "id": "beach#81",
    "kind": "beach",
    "name": null,
-   "x": 278.3,
-   "z": 9.4,
+   "x": -111.1,
+   "z": -260.8,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.571
+   "face": 3.303
   },
   {
    "id": "beach#82",
    "kind": "beach",
    "name": null,
-   "x": 277,
-   "z": 102.8,
+   "x": -114,
+   "z": -286.8,
    "district": "the edge of town",
    "indoors": false,
    "face": 1.571
@@ -1426,168 +1476,168 @@
    "id": "beach#83",
    "kind": "beach",
    "name": null,
-   "x": 282.8,
-   "z": 106,
+   "x": -96,
+   "z": -271.3,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.362
+   "face": 3.061
   },
   {
    "id": "beach#84",
    "kind": "beach",
    "name": null,
-   "x": 276.7,
-   "z": 129.1,
+   "x": -71.6,
+   "z": -277.2,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.571
+   "face": 3.142
   },
   {
    "id": "beach#85",
    "kind": "beach",
    "name": null,
-   "x": 288.6,
-   "z": 128.3,
+   "x": -66.6,
+   "z": -267.5,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0
+   "face": 6.283
   },
   {
    "id": "beach#86",
    "kind": "beach",
    "name": null,
-   "x": 279.3,
-   "z": 148.1,
+   "x": -68.7,
+   "z": -266.5,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.459
+   "face": 2.742
   },
   {
    "id": "beach#87",
    "kind": "beach",
    "name": null,
-   "x": 262.1,
-   "z": 168,
+   "x": -54.1,
+   "z": -272.1,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.571
+   "face": 3.142
   },
   {
    "id": "beach#88",
    "kind": "beach",
    "name": null,
-   "x": 268,
-   "z": 168.4,
+   "x": -54.2,
+   "z": -283.5,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.364
+   "face": -1.571
   },
   {
    "id": "beach#89",
    "kind": "beach",
    "name": null,
-   "x": 275.3,
-   "z": 191.3,
+   "x": -42.7,
+   "z": -255.1,
    "district": "the edge of town",
    "indoors": false,
-   "face": 4.722
+   "face": 3.105
   },
   {
    "id": "beach#90",
    "kind": "beach",
    "name": null,
-   "x": 269.3,
-   "z": 198.9,
+   "x": -17.4,
+   "z": -272.6,
    "district": "the edge of town",
    "indoors": false,
-   "face": 4.712
+   "face": 3.05
   },
   {
    "id": "beach#91",
    "kind": "beach",
    "name": null,
-   "x": 268.3,
-   "z": 196.8,
+   "x": -2.9,
+   "z": -247.7,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.171
+   "face": 3.142
   },
   {
    "id": "beach#92",
    "kind": "beach",
    "name": null,
-   "x": 275.4,
-   "z": 207.6,
+   "x": -7,
+   "z": -278.1,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.571
+   "face": 3.142
   },
   {
    "id": "beach#93",
    "kind": "beach",
    "name": null,
-   "x": 287.9,
-   "z": 205.7,
+   "x": 14.9,
+   "z": -250.2,
    "district": "the edge of town",
    "indoors": false,
-   "face": 0
+   "face": 3.142
   },
   {
    "id": "beach#94",
    "kind": "beach",
    "name": null,
-   "x": 277,
-   "z": 224.4,
+   "x": 17.6,
+   "z": -254.8,
    "district": "the edge of town",
    "indoors": false,
-   "face": 4.555
+   "face": 3.322
   },
   {
    "id": "beach#95",
    "kind": "beach",
    "name": null,
-   "x": 280.7,
-   "z": 229.2,
+   "x": 17.5,
+   "z": -275.4,
    "district": "the edge of town",
    "indoors": false,
-   "face": 3.064
+   "face": 3.142
   },
   {
    "id": "beach#96",
    "kind": "beach",
    "name": null,
-   "x": -150.6,
-   "z": -265.2,
+   "x": 31.1,
+   "z": -257.5,
    "district": "the edge of town",
    "indoors": false,
-   "face": 3.11
+   "face": 3.142
   },
   {
    "id": "beach#97",
    "kind": "beach",
    "name": null,
-   "x": -149.2,
-   "z": -285.2,
+   "x": 32,
+   "z": -269.1,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.571
+   "face": -1.571
   },
   {
    "id": "beach#98",
    "kind": "beach",
    "name": null,
-   "x": -134.6,
-   "z": -278.2,
+   "x": 48.7,
+   "z": -257.6,
    "district": "the edge of town",
    "indoors": false,
-   "face": 3.33
+   "face": 3.142
   },
   {
    "id": "beach#99",
    "kind": "beach",
    "name": null,
-   "x": -116.3,
-   "z": -271.4,
+   "x": 62.6,
+   "z": -261.4,
    "district": "the edge of town",
    "indoors": false,
    "face": 3.142
@@ -1596,28 +1646,28 @@
    "id": "beach#100",
    "kind": "beach",
    "name": null,
-   "x": -112.6,
-   "z": -281.6,
+   "x": 64.5,
+   "z": -271.8,
    "district": "the edge of town",
    "indoors": false,
-   "face": -1.549
+   "face": 1.571
   },
   {
    "id": "beach#101",
    "kind": "beach",
    "name": null,
-   "x": -96.8,
-   "z": -274.4,
+   "x": 77.6,
+   "z": -253.3,
    "district": "the edge of town",
    "indoors": false,
-   "face": 3.142
+   "face": 6.283
   },
   {
    "id": "beach#102",
    "kind": "beach",
    "name": null,
-   "x": -80.3,
-   "z": -259.2,
+   "x": 83.3,
+   "z": -251.3,
    "district": "the edge of town",
    "indoors": false,
    "face": 3.142
@@ -1626,8 +1676,8 @@
    "id": "beach#103",
    "kind": "beach",
    "name": null,
-   "x": -76.7,
-   "z": -284.4,
+   "x": 85.3,
+   "z": -268.2,
    "district": "the edge of town",
    "indoors": false,
    "face": -1.571
@@ -1636,28 +1686,28 @@
    "id": "beach#104",
    "kind": "beach",
    "name": null,
-   "x": -64,
-   "z": -267.1,
+   "x": 136.1,
+   "z": -253.3,
    "district": "the edge of town",
    "indoors": false,
-   "face": 6.283
+   "face": 3.142
   },
   {
    "id": "beach#105",
    "kind": "beach",
    "name": null,
-   "x": -66.1,
-   "z": -266.1,
+   "x": 135.9,
+   "z": -269,
    "district": "the edge of town",
    "indoors": false,
-   "face": 2.742
+   "face": 1.441
   },
   {
    "id": "beach#106",
    "kind": "beach",
    "name": null,
-   "x": -58.1,
-   "z": -253.9,
+   "x": 156.2,
+   "z": -262.8,
    "district": "the edge of town",
    "indoors": false,
    "face": 3.142
@@ -1666,8 +1716,8 @@
    "id": "beach#107",
    "kind": "beach",
    "name": null,
-   "x": -37.8,
-   "z": -269,
+   "x": 174,
+   "z": -257,
    "district": "the edge of town",
    "indoors": false,
    "face": 3.142
@@ -1676,28 +1726,28 @@
    "id": "beach#108",
    "kind": "beach",
    "name": null,
-   "x": -37.1,
-   "z": -283,
+   "x": 172.9,
+   "z": -273.2,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.571
+   "face": -1.571
   },
   {
    "id": "beach#109",
    "kind": "beach",
    "name": null,
-   "x": -15.6,
-   "z": -275.2,
+   "x": 196,
+   "z": -265.6,
    "district": "the edge of town",
    "indoors": false,
-   "face": 2.91
+   "face": 6.051
   },
   {
    "id": "beach#110",
    "kind": "beach",
    "name": null,
-   "x": 17.7,
-   "z": -254.3,
+   "x": 214.7,
+   "z": -262,
    "district": "the edge of town",
    "indoors": false,
    "face": 3.142
@@ -1706,98 +1756,98 @@
    "id": "beach#111",
    "kind": "beach",
    "name": null,
-   "x": 19.7,
-   "z": -266.4,
+   "x": 212.9,
+   "z": -268.2,
    "district": "the edge of town",
    "indoors": false,
-   "face": -1.668
+   "face": 3.345
   },
   {
    "id": "beach#112",
    "kind": "beach",
    "name": null,
-   "x": 20.3,
-   "z": -275.3,
+   "x": -282.1,
+   "z": 218.6,
    "district": "the edge of town",
    "indoors": false,
-   "face": 3.142
+   "face": -1.571
   },
   {
    "id": "beach#113",
    "kind": "beach",
    "name": null,
-   "x": 44.5,
-   "z": -262.5,
+   "x": -286.6,
+   "z": 216.1,
    "district": "the edge of town",
    "indoors": false,
-   "face": 3.142
+   "face": -1.559
   },
   {
    "id": "beach#114",
    "kind": "beach",
    "name": null,
-   "x": 42.6,
-   "z": -272.3,
+   "x": -292.9,
+   "z": 190.8,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.571
+   "face": 0
   },
   {
    "id": "beach#115",
    "kind": "beach",
    "name": null,
-   "x": 55,
-   "z": -266.3,
+   "x": -295.3,
+   "z": 191.7,
    "district": "the edge of town",
    "indoors": false,
-   "face": 3.043
+   "face": -3.142
   },
   {
    "id": "beach#116",
    "kind": "beach",
    "name": null,
-   "x": 54.2,
-   "z": -271.9,
+   "x": -281.7,
+   "z": 176.4,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.571
+   "face": -1.643
   },
   {
    "id": "beach#117",
    "kind": "beach",
    "name": null,
-   "x": 78.3,
-   "z": -258.1,
+   "x": -282.7,
+   "z": 147.3,
    "district": "the edge of town",
    "indoors": false,
-   "face": 2.901
+   "face": -1.385
   },
   {
    "id": "beach#118",
    "kind": "beach",
    "name": null,
-   "x": 127.7,
-   "z": -255.1,
+   "x": -276.4,
+   "z": 134.6,
    "district": "the edge of town",
    "indoors": false,
-   "face": 6.283
+   "face": 1.571
   },
   {
    "id": "beach#119",
    "kind": "beach",
    "name": null,
-   "x": 133.4,
-   "z": -262,
+   "x": -275.4,
+   "z": 136.7,
    "district": "the edge of town",
    "indoors": false,
-   "face": 3.142
+   "face": -1.971
   },
   {
    "id": "beach#120",
    "kind": "beach",
    "name": null,
-   "x": 136.2,
-   "z": -270.7,
+   "x": -270.1,
+   "z": 15.2,
    "district": "the edge of town",
    "indoors": false,
    "face": -1.571
@@ -1806,58 +1856,58 @@
    "id": "beach#121",
    "kind": "beach",
    "name": null,
-   "x": 151,
-   "z": -257.2,
+   "x": -280.3,
+   "z": 21.3,
    "district": "the edge of town",
    "indoors": false,
-   "face": 6.125
+   "face": -3.049
   },
   {
    "id": "beach#122",
    "kind": "beach",
    "name": null,
-   "x": 167.2,
-   "z": -261,
+   "x": -261.1,
+   "z": -0.4,
    "district": "the edge of town",
    "indoors": false,
-   "face": 3.095
+   "face": -1.571
   },
   {
    "id": "beach#123",
    "kind": "beach",
    "name": null,
-   "x": 192.5,
-   "z": -262.4,
+   "x": -287,
+   "z": 1.5,
    "district": "the edge of town",
    "indoors": false,
-   "face": 3.142
+   "face": -3.142
   },
   {
    "id": "beach#124",
    "kind": "beach",
    "name": null,
-   "x": 186.6,
-   "z": -272,
+   "x": -272.3,
+   "z": -16.8,
    "district": "the edge of town",
    "indoors": false,
-   "face": 1.555
+   "face": 1.385
   },
   {
    "id": "beach#125",
    "kind": "beach",
    "name": null,
-   "x": 209.5,
-   "z": -256.9,
+   "x": -282.4,
+   "z": -19.5,
    "district": "the edge of town",
    "indoors": false,
-   "face": 3.142
+   "face": 0.081
   },
   {
    "id": "beach#126",
    "kind": "beach",
    "name": null,
-   "x": -269.6,
-   "z": 221.2,
+   "x": -278.2,
+   "z": -48.5,
    "district": "the edge of town",
    "indoors": false,
    "face": -1.571
@@ -1866,141 +1916,11 @@
    "id": "beach#127",
    "kind": "beach",
    "name": null,
-   "x": -290.4,
-   "z": 217.3,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": 0
-  },
-  {
-   "id": "beach#128",
-   "kind": "beach",
-   "name": null,
-   "x": -291.4,
-   "z": 202.7,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": 0
-  },
-  {
-   "id": "beach#129",
-   "kind": "beach",
-   "name": null,
-   "x": -270.9,
-   "z": 180,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": -1.541
-  },
-  {
-   "id": "beach#130",
-   "kind": "beach",
-   "name": null,
-   "x": -276.2,
-   "z": 159.8,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": -1.571
-  },
-  {
-   "id": "beach#131",
-   "kind": "beach",
-   "name": null,
-   "x": -283.4,
-   "z": 161.2,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": -1.387
-  },
-  {
-   "id": "beach#132",
-   "kind": "beach",
-   "name": null,
-   "x": -290.2,
-   "z": 153.1,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": -0.067
-  },
-  {
-   "id": "beach#133",
-   "kind": "beach",
-   "name": null,
-   "x": -270.7,
-   "z": 128.2,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": -1.63
-  },
-  {
-   "id": "beach#134",
-   "kind": "beach",
-   "name": null,
-   "x": -262.9,
-   "z": 19.6,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": -1.571
-  },
-  {
-   "id": "beach#135",
-   "kind": "beach",
-   "name": null,
-   "x": -286.9,
-   "z": 18.8,
+   "x": -288.8,
+   "z": -46.6,
    "district": "the edge of town",
    "indoors": false,
    "face": -3.142
-  },
-  {
-   "id": "beach#136",
-   "kind": "beach",
-   "name": null,
-   "x": -271.8,
-   "z": 4.6,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": -1.705
-  },
-  {
-   "id": "beach#137",
-   "kind": "beach",
-   "name": null,
-   "x": -280.8,
-   "z": -1.8,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": 0.005
-  },
-  {
-   "id": "beach#138",
-   "kind": "beach",
-   "name": null,
-   "x": -267.8,
-   "z": -25.1,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": -1.445
-  },
-  {
-   "id": "beach#139",
-   "kind": "beach",
-   "name": null,
-   "x": -263.4,
-   "z": -47.8,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": -1.571
-  },
-  {
-   "id": "beach#140",
-   "kind": "beach",
-   "name": null,
-   "x": -283.8,
-   "z": -49.5,
-   "district": "the edge of town",
-   "indoors": false,
-   "face": 0.118
   }
  ],
  "buildings": [
@@ -8451,7 +8371,7 @@
    "id": "ekimae",
    "name": "Ekimae",
    "line": 1,
-   "x": 7,
+   "x": 18,
    "z": -25.9
   },
   {
@@ -8465,7 +8385,7 @@
    "id": "koen",
    "name": "Kōen",
    "line": 1,
-   "x": -7,
+   "x": -18,
    "z": 26
   },
   {
@@ -8480,53 +8400,44 @@
    "name": "Kawabe",
    "line": 3,
    "x": -4.1,
-   "z": 96.6
+   "z": 97.8
   },
   {
    "id": "t3-writers",
    "name": "Writers Lane",
    "line": 3,
    "x": -4.1,
-   "z": 112.5
+   "z": 111.8
   },
   {
    "id": "t3-south",
-   "name": "Minami Terminus",
+   "name": "Minami",
    "line": 3,
    "x": -4.1,
-   "z": 205
+   "z": 206.5
+  },
+  {
+   "id": "t3-civic",
+   "name": "Shiyakusho-mae",
+   "line": 3,
+   "x": -4.1,
+   "z": 262.4
+  },
+  {
+   "id": "t3-shimin",
+   "name": "Shimin-dōri",
+   "line": 3,
+   "x": -4.1,
+   "z": 342.2
+  },
+  {
+   "id": "t3-minato",
+   "name": "Minato Ferry",
+   "line": 3,
+   "x": -4.1,
+   "z": 402
   }
  ],
- "resident": {
-  "homeIdx": 3,
-  "home": {
-   "x": -29,
-   "z": -63.3,
-   "district": "Kita Residential"
-  },
-  "work": {
-   "name": "Ramen Hoshi",
-   "kind": "food",
-   "title": "Counter staff",
-   "placeKind": "a small restaurant",
-   "x": -80.7,
-   "z": -3.9,
-   "shift": [
-    7,
-    16
-   ],
-   "daysOff": [
-    0,
-    3
-   ],
-   "wagePerHour": 1100,
-   "spot": {
-    "x": -80.7,
-    "z": -2.8
-   }
-  },
-  "model": "character-male-b"
- },
  "npcs": [
   {
    "id": 0,
@@ -8771,8 +8682,8 @@
    },
    "work": {
     "name": "Ramen Hoshi",
-    "x": -80.7,
-    "z": -3.9
+    "x": -66.7,
+    "z": 3.9
    },
    "sleepAt": 23.92,
    "wakeAt": 5.95,
@@ -9089,7 +9000,7 @@
     "district": "Library Lane"
    },
    "work": {
-    "name": "Sakana-ya Umi",
+    "name": "Hana Florist",
     "x": -32.2,
     "z": -3.9
    },
@@ -9193,7 +9104,7 @@
     "district": "Kita Residential"
    },
    "work": {
-    "name": "Sakana-ya Umi",
+    "name": "Hana Florist",
     "x": -32.2,
     "z": -3.9
    },
@@ -9260,7 +9171,7 @@
     "district": "Writers Lane"
    },
    "work": {
-    "name": "Sakana-ya Umi",
+    "name": "Hana Florist",
     "x": -32.2,
     "z": -3.9
    },
@@ -9297,7 +9208,7 @@
     "district": "Arcade Street"
    },
    "work": {
-    "name": "Pan-ya Mugi",
+    "name": "Izakaya Tsuki",
     "x": -64.7,
     "z": -3.9
    },
@@ -9557,8 +9468,8 @@
    },
    "work": {
     "name": "Izakaya Tsuki",
-    "x": -66.7,
-    "z": 3.9
+    "x": -64.7,
+    "z": -3.9
    },
    "sleepAt": 23.67,
    "wakeAt": 6.7,
@@ -9809,8 +9720,8 @@
    },
    "work": {
     "name": "Ramen Hoshi",
-    "x": -80.7,
-    "z": -3.9
+    "x": -66.7,
+    "z": 3.9
    },
    "sleepAt": 23.72,
    "wakeAt": 5.52,
@@ -9942,7 +9853,7 @@
     "district": "Kita Residential"
    },
    "work": {
-    "name": "Pan-ya Mugi",
+    "name": "Izakaya Tsuki",
     "x": -64.7,
     "z": -3.9
    },
@@ -10655,8 +10566,8 @@
    },
    "work": {
     "name": "Izakaya Tsuki",
-    "x": -66.7,
-    "z": 3.9
+    "x": -64.7,
+    "z": -3.9
    },
    "sleepAt": 23.86,
    "wakeAt": 6,
@@ -10944,8 +10855,8 @@
    },
    "work": {
     "name": "Ramen Hoshi",
-    "x": -80.7,
-    "z": -3.9
+    "x": -66.7,
+    "z": 3.9
    },
    "sleepAt": 23.57,
    "wakeAt": 6.69,
@@ -11604,7 +11515,7 @@
     "district": "Kita Residential"
    },
    "work": {
-    "name": "Pan-ya Mugi",
+    "name": "Izakaya Tsuki",
     "x": -64.7,
     "z": -3.9
    },
@@ -11924,8 +11835,8 @@
    },
    "work": {
     "name": "Izakaya Tsuki",
-    "x": -66.7,
-    "z": 3.9
+    "x": -64.7,
+    "z": -3.9
    },
    "sleepAt": 22.81,
    "wakeAt": 6.4,
@@ -12437,5 +12348,36 @@
    "lunchAt": 12.71,
    "model": "character-worker"
   }
- ]
+ ],
+ "resident": {
+  "homeIdx": 3,
+  "home": {
+   "x": -29,
+   "z": -63.3,
+   "district": "Kita Residential"
+  },
+  "work": {
+   "name": "Ramen Hoshi",
+   "kind": "food",
+   "title": "Counter staff",
+   "placeKind": "a small restaurant",
+   "x": -66.8,
+   "z": 3.9,
+   "shift": [
+    7,
+    16
+   ],
+   "daysOff": [
+    0,
+    3
+   ],
+   "wagePerHour": 1100,
+   "spot": {
+    "x": -66.8,
+    "z": 2.8
+   }
+  },
+  "model": "character-male-b"
+ },
+ "_probe": true
 }

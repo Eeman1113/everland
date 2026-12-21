@@ -281,7 +281,8 @@ export class Beach {
   // ------------------------------------------------------------------ dunes, headland, reefs
   palms() {
     const r = this.r, keys = ['beach/kenney_palm-detailed-straight', 'beach/kenney_palm-detailed-bend', 'beach/kenney_palm-bend', 'beach/palm_tree_b'];
-    const set = this.kit.nodes('beach/palm_trees_set'); for (const n of set) keys.push({ set: n });
+    // each palm of the set is one node whose trunk and leaves are separate meshes (PalmTree_N_1 / _2): place whole trees
+    const set = new Set(this.kit.nodes('beach/palm_trees_set').map((n) => n.replace(/_\d+$/, ''))); for (const n of set) keys.push({ set: n });
     for (const Z of ZONES) for (let t = Z.t0; t < Z.t1; t += 0.0035 + r() * 0.004) {
       if ((0.5 + 0.5 * Math.sin(t * TAU * 31 + Math.sin(t * 40))) < 0.35) continue; // clumps
       const f = frameAt(t), cf = coastFrame(f.x, f.z), sandW = cf.w - cf.dune;

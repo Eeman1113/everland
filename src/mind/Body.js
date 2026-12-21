@@ -75,13 +75,15 @@ export class Resident {
     const homeIdx = sb.homeIdx ?? (kita.length ? kita[Math.floor(kita.length * 0.37)][1] : 0);
     const home = P.home[homeIdx] || P.home[0];
     // work: Kissa Komorebi if the shōtengai has it, otherwise the nearest café, otherwise a restaurant
-    const cafe = P.cafe.find((c) => c.name === (sb.cafeName || 'Kissa Komorebi')) || P.cafe[0] || P.food[0];
+    // (by name first, among cafés and eateries alike: a resident keeps their job even if the town gains new cafés)
+    const want = sb.cafeName || 'Kissa Komorebi';
+    const cafe = [...(P.cafe || []), ...(P.food || [])].find((c) => c.name === want) || P.cafe[0] || P.food[0];
     this.homeIdx = homeIdx; this.cafeName = cafe?.name || 'the café';
     // the job follows the real workplace (the shōtengai may have no café left: then it's a counter at a ramen-ya)
     const isCafe = !!cafe && P.cafe.includes(cafe);
     this.job = { ...JOB, title: isCafe ? 'Café staff' : 'Counter staff', kindOfPlace: isCafe ? 'a little kissa (coffee house)' : 'a small restaurant' };
     this.agent = this.mgr.addResident({
-      name: sb.name || 'New resident',
+      uid: 'resident', status: 'employed', age: sb.age ?? 40, name: sb.name || 'New resident',
       occupation: { id: 'resident', label: this.job.title, work: isCafe ? 'cafe' : 'food', shift: JOB.shift, weight: 0 },
       personality: PERSONALITIES.find((p) => p.id === 'social'),
       model: sb.model || 'character-female-c',

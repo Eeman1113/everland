@@ -15,12 +15,15 @@ import * as A from './procedural/Architecture.js';
 import * as T from './procedural/TransportModels.js';
 import { buildFactories } from '../portfolio/Factories.js';
 import { signBoard } from './procedural/ProjectBuildings.js';
-import { PROJECT_STREETS, DISTRICT_INFO, TRAM3_STOPS, RING, MOUNTAIN, DISTRICTS } from '../data/layout.js';
+import { PROJECT_STREETS, DISTRICT_INFO, TRAM3_STOPS, RING, LAND, MOUNTAIN, DISTRICTS } from '../data/layout.js';
+import { BUS_STOPS, DIRS } from '../data/buses.js';
+import { buildInfrastructure } from './infrastructure/InfrastructureBuilder.js';
 import { FEATURED_PROJECTS } from '../data/projects.js';
 import REPOS from '../data/repos.json';
 // Tree & foliage generator from norio/tokyo-platform (MIT © 2026 norio) — see src/vendor/tokyo-platform/LICENSE
 import { woodland } from '../vendor/tokyo-platform/wildTrees.ts';
 import { patchMaterial } from '../renderer/shaderPatch.js';
+import { pmark } from '../core/prof.js';
 
 // Kenney models used in the city (key → path under public/assets/models/)
 const K = (dir, names) => names.map((n) => [`${dir.split('/').pop()}/${n}`, `models/${dir}/${n}.glb`]);
@@ -30,7 +33,7 @@ export const MODEL_LIST = [
   ...K('buildings/industrial', [...[...'abcdefghijklmnopqrst'].map((c) => `building-${c}`), 'chimney-medium', 'chimney-large', 'detail-tank', 'detail-tank-large', 'water-tower', 'shipping-container-a', 'shipping-container-b', 'shipping-container-c', 'solar-panel-landscape-group']),
   ...K('props/factory', ['box-large', 'box-small', 'robot-arm-a', 'hopper-high-round', 'scanner-high', 'conveyor-long', 'crane']),
   ...K('props/street', ['light-curved', 'light-curved-double', 'traffic-light', 'dumpster', 'construction-cone', 'bridge-pillar-wide', 'road-bridge']),
-  ...K('vehicles', ['sedan', 'taxi', 'van', 'delivery', 'truck', 'suv', 'police', 'garbage-truck', 'race', 'hatchback-sports']),
+  ...K('vehicles', ['sedan', 'taxi', 'van', 'delivery', 'truck', 'suv', 'police', 'garbage-truck', 'race', 'hatchback-sports', 'ambulance', 'firetruck', 'delivery-flat', 'truck-flat', 'bus-city', 'bus-school']), // buses: Quaternius CC0 (scripts/convert-buses.mjs)
   ...K('environment', ['tree_default', 'tree_default_dark', 'tree_detailed', 'tree_oak', 'tree_oak_dark', 'tree_fat', 'tree_small', 'tree_tall', 'tree_thin', 'tree_simple', 'tree_plateau', 'tree_pineRoundA', 'tree_pineRoundB', 'tree_pineRoundC', 'tree_pineSmallA', 'tree_cone', 'plant_bush', 'plant_bushDetailed', 'plant_bushLarge', 'plant_bushSmall', 'flower_redA', 'flower_redB', 'flower_purpleA', 'flower_purpleB', 'flower_yellowA', 'flower_yellowC', 'grass', 'grass_large', 'rock_largeA', 'rock_largeC', 'rock_largeE', 'rock_smallA', 'rock_smallC', 'rock_smallE', 'lily_large', 'lily_small', 'crops_bambooStageA', 'crops_bambooStageB', 'stump_old', 'log_stack', 'pot_large']),
   ...K('trains', ['train-electric-city-a', 'train-electric-city-c', 'train-electric-bullet-a', 'train-carriage-box', 'train-diesel-a']),
   // Poly Pizza downloads (Quaternius / Isa Lousberg CC0; factories CC-BY — see ATTRIBUTIONS.md)
@@ -40,11 +43,15 @@ export const MODEL_LIST = [
 ];
 
 const TREE_SWAY = 0.012, BUSH_SWAY = 0.12;
+/** Next animation frame (so the loading screen repaints), or a short timeout when the tab is hidden (no rAF). */
+const yieldFrame = () => new Promise((r) => { const t = setTimeout(r, 40); requestAnimationFrame(() => { clearTimeout(t); r(); }); });
 
 export class World {
-  constructor(scene, assets) {
+  constructor(scene, assets, groundRaster = null) {
     this.scene = scene; this.assets = assets;
-    this.ground = new Ground();
+    this.ground = new Ground(groundRaster); // (raster pre-classified by the boot workers when available)
+    this.coastData = groundRaster?.coast || null; // ocean coast texture, baked by a boot worker
+    this.groundGeometry = groundRaster?.geometry || null; // (promise) terrain + paved-layer arrays from a boot worker
     this.inst = new Instancer(assets);
     this.batch = new StaticBatch();
     this.blockers = []; // {minX,maxX,minZ,maxZ}
@@ -55,52 +62,106 @@ export class World {
     this.clockFaces = [];
     this.projectBuildings = [];
     this.treePts = []; // [x, z, kind 0 broadleaf | 1 sakura | 2 pine] for the pixel map
-    this.woods = new THREE.Group(); this.wl = woodland(this.woods); this.wlSakura = woodland(this.woods, { blossom: true }); // generated 2000 m east, shifted back before batching
+    // wild trees are generated 2000 m east (clear of the generator's platform test) and shifted back when batched; the
+    // sink keeps only (geometry, material, local matrix) per part — no Mesh objects survive until the batch
+    this.woods = { parts: [], m: [], add(o) { o.updateMatrix(); this.parts.push(o.geometry, o.material); this.m.push(...o.matrix.elements); } };
+    this.wl = woodland(this.woods); this.wlSakura = woodland(this.woods, { blossom: true });
     const featured = new Set(FEATURED_PROJECTS.map((p) => p.repo.toLowerCase()));
     this.repoQueue = REPOS.filter((r) => !featured.has(r.name.toLowerCase()));
   }
 
-  async build(tex) {
+  async build(tex, onStep, gpu = null, focus = null) {
     const t0 = performance.now();
+    // between groups of steps: report progress and let the browser paint the loading bar
+    const step = (f, msg) => { onStep?.(f, msg); return yieldFrame(); };
     this.tex = tex;
-    this.ground.build(this.scene, tex);
-    this.water = buildWater(this.scene);
+    this.ground.build(this.scene, tex, await this.groundGeometry); this.groundGeometry = null;
+    pmark('ground.build');
+    this.water = buildWater(this.scene, this.coastData); this.coastData = null;
+    pmark('water');
+    await step(0.1, 'Paving streets and laying the railway…');
     this.roadMarkings();
+    pmark('roadMarkings');
     this.railway(tex);
+    pmark('railway');
     this.bridges();
+    pmark('bridges');
     this.square();
+    pmark('square');
     this.shotengai();
+    pmark('shotengai');
+    await step(0.25, 'Raising the project districts…');
     this.projectDistricts();
+    pmark('projectDistricts');
+    await step(0.45, 'Building homes, factories and the shrine…');
     this.marketBlocks();
+    pmark('marketBlocks');
     this.residentialNorth();
+    pmark('residentialNorth');
     this.residentialSouth();
+    pmark('residentialSouth');
     this.factories = buildFactories({ instancer: this.inst, batch: this.batch, scene: this.scene });
+    pmark('factories');
     for (const f of this.factories) {
       this.block(f.footprint.x - f.footprint.hx + 0.8, f.footprint.x + f.footprint.hx - 0.8, f.footprint.z - f.footprint.hz + 0.8, f.footprint.z + f.footprint.hz - 0.8);
       this.pois.factory.push({ id: f.project.id, pos: f.gate.clone(), spots: f.workSpots, factory: f });
     }
     this.industrialExtras();
+    pmark('industrialExtras');
     this.communityCentre();
+    pmark('communityCentre');
     this.park();
+    pmark('park');
     this.shrineHill();
+    pmark('shrineHill');
     this.tex = this.tex || null;
     this.sky = buildSkyLine(this);
+    pmark('skyline');
     for (const c of this.sky.crossings) { // Hana gates: one per approach, on the kerb left of inbound traffic
       crossingGates(this, c, { E: 5.4, hw: ROAD_W / 2 });
       this.crossings.push(Object.assign(c, { closed: 0, axis: 'none' }));
     }
     this.crossingArms = buildCrossingArms(this.scene, this.crossings);
+    pmark('crossings');
+    await step(0.6, 'Opening hospitals, schools and the harbour…');
+    await buildInfrastructure(this); // public services, utilities, port & new housing (plots reserved before lamps / fillers / nav)
+    pmark('infrastructure');
+    this.busStops(); // (before the lamps / trees, which keep clear of the shelters)
+    pmark('busStops');
+    await step(0.75, 'Planting trees, lamps and benches…');
     this.streetFurniture();
+    pmark('streetFurniture');
     this.fillVoids();
+    pmark('fillVoids');
+    this.clearBusYard(); // filler crates / trees out of the depot's bay lanes; then the bus-stop shelters block the nav
+    for (const b of this._busBlocks || []) this.block(...b);
     this.outskirts();
+    pmark('outskirts');
     this.farTrees = false;
-    this.woods.position.x = -2000;
-    this.woods.traverse((o) => { if (o.isMesh && !o.material.userData.lalaPatched) { patchMaterial(o.material); o.castShadow = true; } });
-    this.batch.addObject(this.woods);
-    const nb = this.batch.build(this.scene);
+    this.flushWoods();
+    pmark('woods.add');
+    await step(0.9, 'Merging the town into the scene…');
+    const nb = this.batch.build(this.scene, gpu, focus);
+    pmark('batch.build');
     const ni = this.inst.build(this.scene);
+    pmark('inst.build');
     for (const fp of this.inst.footprints) if (fp.box.max.y - fp.box.min.y > 0.6) this.block(fp.box.min.x + fp.pad, fp.box.max.x - fp.pad, fp.box.min.z + fp.pad, fp.box.max.z - fp.pad);
     console.info(`[world] built in ${(performance.now() - t0).toFixed(0)} ms — ${nb} batched meshes, ${ni.draws} instanced draws (${ni.count} instances)`);
+  }
+
+  /** Wild trees → static batch, in generation order, with the -2000 m shift (same maths as a parent Group at x = -2000). */
+  flushWoods() {
+    const P = this.woods.parts, M = this.woods.m, shift = new THREE.Matrix4().compose(new THREE.Vector3(-2000, 0, 0), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1));
+    const local = new THREE.Matrix4(), world = new THREE.Matrix4();
+    for (let i = 0, j = 0; i < P.length; i += 2, j += 16) {
+      const material = P[i + 1];
+      // (as before: only the first part of each material casts a shadow — the patch flag short-circuited the rest)
+      const first = !material.userData.lalaPatched;
+      if (first) patchMaterial(material);
+      world.multiplyMatrices(shift, local.fromArray(M, j));
+      this.batch.add(P[i], material, world, { shadow: first, receive: true });
+    }
+    this.woods.parts = []; this.woods.m = [];
   }
 
   block(minX, maxX, minZ, maxZ) { if (maxX > minX && maxZ > minZ) this.blockers.push({ minX, maxX, minZ, maxZ }); }
@@ -351,7 +412,8 @@ export class World {
 
   // ---------------------------------------------------------------- shōtengai
   shotengai() {
-    const r = this.rand; let si = 0;
+    const r = this.rand; let si = 0, stall = 0;
+    const STALL_ORDER = [1, 5, 0, 3, 8, 2, 6, 13, 10, 4]; // Kissa, Izakaya, Ramen, Florist, Wagashi, Pan-ya, Yaoya, Tea, Soba, Hon-ya
     const segments = [[-84, -58], [-42, -25]];
     for (const [x0, x1] of segments) {
       for (const side of [-1, 1]) {
@@ -359,7 +421,9 @@ export class World {
         while (x < x1 - 5) {
           const w = Math.min(x1 - x, 6.5 + Math.floor(r() * 3)), cx = x + w / 2;
           const web = (si % 5 === 1 || si % 5 === 3 || si % 5 === 4) ? this.takeRepo('web') : null;
-          const shop = web ? { name: web.name, jp: web.shipped2026 ? '二〇二六' : 'ウェブ', color: ['#2f5d62', '#7a2a2a', '#4f8a3c', '#3a6fb0', '#a8557a'][si % 5], kind: 'project' } : SHOPS[si % SHOPS.length];
+          // the stalls that aren't web-project studios follow a curated order, so the street always has a kissaten,
+          // an izakaya, a ramen bar and a florist (si % SHOPS.length never landed on a café slot)
+          const shop = web ? { name: web.name, jp: web.shipped2026 ? '二〇二六' : 'ウェブ', color: ['#2f5d62', '#7a2a2a', '#4f8a3c', '#3a6fb0', '#a8557a'][si % 5], kind: 'project' } : SHOPS[STALL_ORDER[(stall++) % STALL_ORDER.length]];
           si++;
           const g = A.machiya(shop, w - 0.3, 9.5, si);
           const z = side * (SHOTENGAI.halfW + 5.2);
@@ -667,6 +731,58 @@ export class World {
     for (let i = 0; i < 6; i++) this.pois.garden.push({ pos: new THREE.Vector3(POND.x + Math.cos(i) * (POND.rx + 2.6), 0, POND.z + Math.sin(i) * (POND.rz + 2.6)), face: Math.atan2(-Math.cos(i), -Math.sin(i)) });
   }
 
+  // ---------------------------------------------------------------- Ever Bus stops
+  /** Ever Bus stops (src/data/buses.js): a kerbside shelter with a bench and a lit name board, and the round
+   *  バス停 pole sign beside the bus's front door (green for the city lines, yellow for school-bus stops). Static
+   *  batch; the shelter is a nav blocker; the waiting spots line the kerb in front of it. */
+  busStops() {
+    const list = (this.pois.busStop = []); this._busBlocks = [];
+    const discTex = (bg, fg, txt) => canvasTex(128, 128, (g, w, h) => {
+      g.fillStyle = bg; g.fillRect(0, 0, w, h); g.strokeStyle = fg; g.lineWidth = 9; g.beginPath(); g.arc(w / 2, h / 2, w / 2 - 10, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = fg; g.font = `bold 40px ${JP_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, w / 2, h / 2 + 2);
+    });
+    const discMat = (t) => { const m = new THREE.MeshStandardMaterial({ color: '#ffffff', map: t, roughness: 0.5 }); patchMaterial(m); return m; };
+    const discCity = discMat(discTex('#2f8a5a', '#ffffff', 'バス')), discSchool = discMat(discTex('#f2c230', '#3a2a10', '園バス'));
+    const pole = mat('#9aa1a6', { metalness: 0.4, roughness: 0.45 }), frame = mat('#2f8a5a'), frameS = mat('#d9a521'), roofM = mat('#e9e5da'), glass = mat('#9fc0c8', { roughness: 0.2, metalness: 0.1 });
+    const plate = mat('#f4f1ea');
+    for (const st of BUS_STOPS) {
+      const [dx, dz] = DIRS[st.dir], nx = dz, nz = -dx; // left of travel = the kerb the bus pulls in to
+      const at = (along, lat) => [st.x + dx * along + nx * lat, st.z + dz * along + nz * lat];
+      const free = (along, lat, hl, hw) => [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw], [0, 0]].every(([a, l]) => { const [x, z] = at(along + a, lat + l); return this.ground.classAt(x, z) === S.WALK && !this.blockers.some((b) => x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ); });
+      // the shelter wholly on sidewalk, a little behind the front door; slid along the kerb if a driveway / plot is in the way
+      let sa = null; for (const d of [-0.6, 1.4, -2.6, 3.4, -4.6, 5.4]) if (free(d, 6.15, 1.75, 0.65)) { sa = d; break; }
+      if (sa == null) { sa = -0.6; console.warn(`[buses] stop ${st.id}: shelter not on a clear sidewalk`); }
+      const L = ROAD_W / 2, school = !!st.school;
+      const g = new THREE.Group(), fm = school ? frameS : frame;
+      box(g, 3.5, 0.1, 1.5, roofM, 0, 2.38, -0.08); box(g, 3.5, 0.06, 1.56, fm, 0, 2.32, -0.08);
+      for (const sx of [-1.65, 1.65]) { box(g, 0.08, 2.32, 0.08, fm, sx, 0, 0.55); box(g, 0.08, 2.32, 0.08, fm, sx, 0, -0.55); }
+      box(g, 3.3, 1.5, 0.04, glass, 0, 0.62, 0.56, 0, { cast: false }); box(g, 0.04, 1.5, 1.0, glass, 1.65, 0.62, 0.05, 0, { cast: false }); // back + upstream side
+      box(g, 3.0, 0.42, 0.05, glowMat('#ffffff', 1.0, { map: signTex(`${st.jp}  ${st.name.replace(/ \(school bus\)/, '')}`, school ? '#b8860b' : '#2f6b4f', '#f6efd8', { vertical: false, w: 512, h: 72 }), base: '#fff', day: 0.6 }), 0, 1.9, 0.53);
+      const bench = A.bench('#5d4a3a'); bench.position.set(0, 0, 0.22); bench.rotation.y = Math.PI; g.add(bench);
+      const [sx, sz] = at(sa, 6.15); g.position.set(sx, 0.15, sz); g.rotation.y = Math.atan2(dx, dz) + Math.PI / 2; this.batch.addObject(g);
+      // 3.5 m along × 1.2 m deep footprint (roads are axis-aligned: so is the box)
+      // (registered after the lamps / trees / fillers: they keep clear of the stops without drawing the town's random
+      // stream any differently — see streetFurniture)
+      const c0 = at(sa - 1.75, 5.5), c1 = at(sa + 1.75, 6.8);
+      this._busBlocks.push([Math.min(c0[0], c1[0]), Math.max(c0[0], c1[0]), Math.min(c0[1], c1[1]), Math.max(c0[1], c1[1])]);
+      // pole sign beside the front door (the bus's centre stands at along 0)
+      const pa = school ? 2.6 : 3.8, [px, pz] = at(pa, L + 0.55);
+      const ps = new THREE.Group();
+      cyl(ps, 0.05, 2.55, pole, 0, 0, 0);
+      const disc = cyl(ps, 0.34, 0.05, school ? discSchool : discCity, 0, 2.4, 0); disc.rotation.x = Math.PI / 2; disc.position.y = 2.42; // faces up / down the road
+      box(ps, 0.36, 0.5, 0.04, plate, 0, 1.3, 0.04); box(ps, 0.4, 0.08, 0.06, fm, 0, 1.82, 0.04); // timetable
+      cyl(ps, 0.2, 0.12, '#6b6f72', 0, 0, 0);
+      ps.position.set(px, 0.15, pz); ps.rotation.y = Math.atan2(dx, dz); this.batch.addObject(ps);
+      this._busBlocks.push([px - 0.15, px + 0.15, pz - 0.15, pz + 0.15]);
+      // waiting spots: a row along the kerb in front of the shelter, then beside it (clear of the bus's swept lane)
+      const spots = [];
+      for (const a of [0.2, 1.0, -0.6, 1.8, -1.4, 2.6, -2.2]) spots.push(at(sa + a, 5.05));
+      for (const a of [2.5, 3.2, -2.5]) spots.push(at(sa + a, 6.2));
+      const [wx, wz] = at(sa + 0.6, 5.05);
+      list.push({ id: st.id, name: st.name, jp: st.jp, school, x: st.x, z: st.z, dir: [dx, dz], left: [nx, nz], pos: new THREE.Vector3(wx, 0.15, wz), spots: spots.filter(([x, z]) => this.ground.classAt(x, z) === S.WALK), waiters: new Set() });
+    }
+  }
+
   // ---------------------------------------------------------------- lamps, poles, trees along streets
   streetFurniture() {
     const r = this.rand;
@@ -677,14 +793,22 @@ export class World {
           const off = ROAD_W / 2 + 0.5; const x = ax + dx * s + dz * side * off, z = az + dz * s - dx * side * off;
           if (this.ground.classAt(x, z) !== S.WALK || this.nearTrack(x, z)) continue;
           if (this.blockers.some((b) => x > b.minX - 0.5 && x < b.maxX + 0.5 && z > b.minZ - 0.5 && z < b.maxZ + 0.5)) continue;
+          // nothing in the buses' driveways in front of the depot nor at a bus stop (placements skipped, the random stream
+          // drawn exactly as before so the rest of the town is unchanged)
+          const sup = this.busYard(x, x, z, z, 7.5) || this.nearBusStop(x, z, 1.2);
           const face = Math.atan2(-dz * side, dx * side) - Math.PI / 2;
           if ((Math.floor(s / 17) + (side > 0 ? 1 : 0)) % 2 === 0) {
+            if (sup) continue;
             this.k('street/light-curved', x, z, face + Math.PI, 9, { block: false });
             this.block(x - 0.2, x + 0.2, z - 0.2, z + 0.2);
             this.lamps.push(new THREE.Vector3(x - dz * side * 1.6, 0.17, z + dx * side * 1.6));
           } else if (road.name !== 'Higashi-dōri' && road.name !== 'Minami-dōri' && r() < 0.8) {
             const tx = x + dz * side * 1.3, tz = z - dx * side * 1.3;
-            if (this.ground.classAt(tx, tz) === S.WALK) { this.tree(tx, tz, ['tree_simple', 'tree_small', 'tree_thin'][Math.floor(r() * 3)], 4.2); }
+            if (this.ground.classAt(tx, tz) === S.WALK) {
+              const kind = ['tree_simple', 'tree_small', 'tree_thin'][Math.floor(r() * 3)];
+              if (!sup && !this.nearBusStop(tx, tz, 2.6)) this.tree(tx, tz, kind, 4.2); // (no crown hanging into a bus shelter)
+              else if (!this.nearTrack(tx, tz, 3.2 + 4.2 * 0.25, 5.5 + 4.2 * 0.25)) r(); // (the draw tree() would have made)
+            }
           }
         }
       }
@@ -710,11 +834,9 @@ export class World {
       }
     }
     // traffic lights at main junctions
-    for (const [x, z, r2] of [[5.8, -24.5, Math.PI], [-5.8, -35.5, 0], [44.2, -24.5, Math.PI / 2], [55.8, 24.5, -Math.PI / 2], [-44.2, 24.5, Math.PI / 2], [5.8, 35.5, Math.PI]]) {
-      if (this.ground.classAt(x, z) === S.WALK) this.k('street/traffic-light', x, z, r2, 9, { pad: 0 });
-    }
-    // parked cars
-    for (const [x, z, rot, key] of [[-88.5, -10, 0, 'van'], [-88.5, 12, Math.PI, 'sedan'], [83.5, -40, 0, 'truck'], [76.5, 30, Math.PI, 'suv'], [-3.0, 80, 0, 'hatchback-sports'], [96, 84.5, Math.PI / 2, 'sedan']]) this.k(`vehicles/${key}`, x, z, rot, 1.8);
+    // (the old decorative Kenney traffic lights here are replaced by live signals: world/procedural/TrafficProps.js)
+    // parked cars (none within a junction: the Kōjō-dōri one moved up the kerb, the one on the Minami avenue tram street removed)
+    for (const [x, z, rot, key] of [[-88.5, -10, 0, 'van'], [-88.5, 12, Math.PI, 'sedan'], [83.5, -40, 0, 'truck'], [76.5, 8, Math.PI, 'suv'], [96, 84.5, Math.PI / 2, 'sedan']]) this.k(`vehicles/${key}`, x, z, rot, 1.8);
     // tram stop shelters
     for (const [line, tp, stops] of [[1, tramPath(), TRAM_STOPS], [3, tram3Path(), TRAM3_STOPS]]) for (const st of stops) {
       // slide the stop along the line until the shelter stands wholly on sidewalk (not across a side street)
@@ -811,6 +933,26 @@ export class World {
     return this.blockers.some((b) => x1 > b.minX && x0 < b.maxX && z1 > b.minZ && z0 < b.maxZ)
       || this.inst.footprints.some(({ box: b }) => x1 > b.min.x && x0 < b.max.x && z1 > b.min.z && z0 < b.max.z);
   }
+  /** Drop filler props (instanced placements) that landed in the bus depot's yard — its bays and lanes out. */
+  clearBusYard() {
+    for (const [k, mats] of this.inst.placements) {
+      const keep = mats.filter((m) => { const x = m.elements[12], z = m.elements[14]; return !this.busYard(x, x, z, z, 0.5); });
+      if (keep.length !== mats.length) this.inst.placements.set(k, keep);
+    }
+    this.inst.footprints = this.inst.footprints.filter((f) => !this.busYard(f.box.min.x, f.box.max.x, f.box.min.z, f.box.max.z, -0.5) || f.box.max.y - f.box.min.y > 8);
+  }
+  /** Within r m of a bus-stop shelter or pole sign? */
+  nearBusStop(x, z, r) { return (this.pois.busStop || []).some((s) => Math.hypot(s.pos.x - x, s.pos.z - z) < r + 3); }
+  /** The bus depot's yard (bays, fuel island, wash lane: the buses' way out to the street) gets no filler clutter. */
+  busYard(x0, x1, z0, z1, pad = 1) {
+    for (const f of this.facilities?.values?.() || []) {
+      if (f.kind !== 'busDepot') continue;
+      const p = f.plot || f.facility?.plot; if (!p) continue;
+      const q = Math.abs(Math.sin(p.rot || 0)) > 0.5, hw = (q ? p.d : p.w) / 2 + pad, hd = (q ? p.w : p.d) / 2 + pad;
+      if (x1 > p.x - hw && x0 < p.x + hw && z1 > p.z - hd && z0 < p.z + hd) return true;
+    }
+    return false;
+  }
   districtAt(x, z) {
     for (const d of DISTRICTS) {
       if (d.circle) { if (Math.hypot(x - d.circle[0], z - d.circle[1]) < d.circle[2]) return d.id; }
@@ -821,7 +963,7 @@ export class World {
   fillVoids() {
     const C = 13, h = C / 2, r = this.rand; const tally = {};
     const lawn = (x, z) => { for (let dx = -h; dx <= h; dx += h / 2) for (let dz = -h; dz <= h; dz += h / 2) { const c = this.ground.classAt(x + dx, z + dz); if ((c !== S.GRASS && c !== S.PARK) || Math.abs(terrainHeight(x + dx, z + dz)) > 0.25) return false; } return true; };
-    for (let x = RING.minX + 12; x <= RING.maxX - 12; x += C) for (let z = RING.minZ + 12; z <= RING.maxZ - 12; z += C) {
+    for (let x = LAND.minX + 12; x <= LAND.maxX - 12; x += C) for (let z = LAND.minZ + 12; z <= LAND.maxZ - 12; z += C) {
       if (!lawn(x, z) || this.occupied(x - h - 1, x + h + 1, z - h - 1, z + h + 1)) continue;
       const d = this.districtAt(x, z); tally[d] = (tally[d] || 0) + 1;
       const rot = Math.floor(r() * 4) * Math.PI / 2, jx = (r() - 0.5) * 2, jz = (r() - 0.5) * 2;
@@ -838,7 +980,7 @@ export class World {
           tree(-3.2, 2, 'tree_small', 4);
           break;
         }
-        case 'sim': // little container & crate yard
+        case 'sim': case 'logistics': case 'utilities': // little container & crate yard
           this.k(`industrial/shipping-container-${'abc'[Math.floor(r() * 3)]}`, x + jx, z - 1.5, rot, 6);
           this.k('factory/box-large', x + 3.5, z + 3, rot, 1.4); this.k('factory/box-small', x + 2, z + 4, rot + 0.4, 1.4);
           tree(-4, 4, 'tree_pineRoundB', 4.5);

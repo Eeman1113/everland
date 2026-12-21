@@ -36,6 +36,9 @@ const BlendShader = {
     }`,
 };
 
+/** Texture.onUpdate: the equirect HDRs are only sampled on the GPU (env blend) once uploaded — free the 4 MB half-float copies. */
+function dropTexData(t) { if (t.image?.data) t.image.data = null; t.onUpdate = null; }
+
 /** Mean upper-hemisphere luminance (sun clamped) and the azimuth (u) of the brightest point. */
 function analyseHDR(tex) {
   const { width: w, height: h, data } = tex.image;
@@ -88,7 +91,7 @@ export class Lighting {
     const U = BlendShader.uniforms, info = {};
     for (const [k, slot, i] of [['day', 'tDay', 'x'], ['dusk', 'tDusk', 'y'], ['night', 'tNight', 'z']]) {
       const t = hdris[k];
-      if (t) { t.wrapS = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true; info[k] = analyseHDR(t); }
+      if (t) { t.wrapS = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true; info[k] = analyseHDR(t); t.onUpdate = dropTexData; }
       else info[k] = { scale: 1, u: 0.5 };
       U[slot].value = t || fallback; U.uScale.value[i] = info[k].scale;
     }

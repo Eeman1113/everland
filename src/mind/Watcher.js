@@ -11,10 +11,11 @@
 // The town's clock follows the server's clock (the resident's day must match the sky), so time-speed settings
 // don't apply while watching.
 // =====================================================================================================
+import * as THREE from 'three';
 import { Resident } from './Body.js';
 
 /** Default backend (the Cloudflare tunnel in front of port 5673 on the resident server). */
-export const HOSTED_URL = 'https://pavilion-buzz-laws-altered.trycloudflare.com';
+export const HOSTED_URL = 'https://singh-courses-duties-privilege.trycloudflare.com';
 const KEY = 'everland.resident.url';
 const POLL_S = 2;
 
@@ -119,13 +120,13 @@ class RemoteMind {
       if (first) a.until = Math.min(a.until, res.mgr.gameTime + 0.02);
     }
     // conversations and speech bubbles, replayed
-    if (p.chat && !res.chat) res.startChat(p.chat.with);
+    if (p.chat && !res.chat) res.startChat(p.chat.with, p.chat.name, p.chat.job);
     if (!p.chat && res.chat && !first) res.endChat('done');
     for (const b of p.bubbles || []) {
       const k = `${b.t}|${b.who}|${b.text}`; if (this.seen.has(k)) continue;
       this.seen.add(k);
       const left = (b.untilMs - Date.now()) / 1000; if (first || left < 0.8) continue;
-      if (b.who !== 'me' && res.chat?.b?.id !== b.who) res.startChat(b.who);
+      if (b.who !== 'me' && res.chat?.b?.castAs !== b.who) res.startChat(b.who, p.chat?.with === b.who ? p.chat.name : null, p.chat?.with === b.who ? p.chat.job : null);
       res.say(b.who, b.text, Math.min(9, left));
     }
     if (this.seen.size > 200) this.seen = new Set([...this.seen].slice(-100));
@@ -135,8 +136,8 @@ class RemoteMind {
 export class WatchedResident extends Resident {
   constructor(game, url, presence) {
     const r = presence.resident;
-    super(game, { v: 1, mind: null, body: { name: r.name, model: r.model } });
-    this.url = url; this.presence = presence;
+    super(game, { v: 1, mind: null, body: { name: r.name, model: r.model, cafeName: r.work?.name } }); // the server's workplace, not a guess
+    this.url = url; this.presence = presence; this.cast = new Map();
   }
 
   async wake() {
@@ -150,6 +151,49 @@ export class WatchedResident extends Resident {
     const a = this.agent; if (!a || !r) return;
     if (r.name && a.name !== r.name) a.name = r.name;
     if (r.model && r.model !== a.model) { a.model = r.model; if (a.view) { this.mgr.views.release(a.view); a.view = null; this.mgr.viewTimer = 0; } }
+  }
+
+  // The server's townspeople (its town.json roster: the people the resident has known all along) aren't this tab's
+  // citizens, so whoever stands right beside the resident plays the part for the visit: they take the name, and the
+  // conversation's bubbles appear over them. Friends of the maker are never cast (they're always themselves).
+  castFor(sid, name, job) {
+    const a = this.agent, m = this.mgr; if (!a) return null;
+    const near = (x) => (x.pos.x - a.pos.x) ** 2 + (x.pos.z - a.pos.z) ** 2 < 25;
+    const free = (x) => x !== a && !x.friend && !x.resident && !x.chatWith && x.visibleInWorld && (x.state === 'activity' || x.state === 'waiting');
+    let b = this.cast.get(sid);
+    if (b && m.agents.includes(b) && !b.chatWith && b.visibleInWorld && (b.goal?.kind === 'chat' || (near(b) && free(b)))) return b; // on their way over, or right here
+    if (b) this.uncast(sid);
+    let bd = Infinity; b = null;
+    for (const x of m.agents) {
+      if (x.castAs != null || !free(x) || !near(x)) continue;
+      const d = (x.pos.x - a.pos.x) ** 2 + (x.pos.z - a.pos.z) ** 2; if (d < bd) { bd = d; b = x; }
+    }
+    if (!b) { // nobody standing beside them: the nearest passer-by in sight (out of doors, on foot) comes over to talk
+      bd = 18 * 18;
+      for (const x of m.agents) {
+        if (x === a || x.friend || x.resident || x.castAs != null || x.chatWith || x.scripted || !x.visibleInWorld || !['walking', 'activity', 'waiting'].includes(x.state)) continue;
+        const d = (x.pos.x - a.pos.x) ** 2 + (x.pos.z - a.pos.z) ** 2; if (d < bd) { bd = d; b = x; }
+      }
+      if (!b) return null;
+      const f = a.yaw, spot = new THREE.Vector3(a.pos.x + Math.sin(f) * 1.2, 0, a.pos.z + Math.cos(f) * 1.2);
+      m.travel(b, { kind: 'chat', poi: { pos: spot }, spot, duration: 0.6 });
+    }
+    if (name) { b.realName ??= b.name; b.name = name; }
+    if (job) b.castJob = job;
+    b.castAs = sid; this.cast.set(sid, b); return b;
+  }
+
+  uncast(sid) {
+    const b = this.cast.get(sid); this.cast.delete(sid); if (!b) return;
+    if (b.realName != null) { b.name = b.realName; b.realName = undefined; }
+    b.castAs = undefined; b.castJob = undefined;
+  }
+
+  startChat(sid, name, job) { const b = this.castFor(sid, name, job); return b && b.state !== 'walking' ? super.startChat(b.id) : false; }
+
+  say(who, text, seconds) {
+    if (who === 'me') return super.say('me', text, seconds);
+    const b = this.cast.get(who); return b ? super.say(b.id, text, seconds) : false;
   }
 
   applyProfile() {}

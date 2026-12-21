@@ -8,9 +8,9 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 
 export const QUALITY = {
-  low: { dpr: 1, shadow: 1024, gtao: false, bloom: false, tilt: false, smaa: false, agents: 110, visible: 18, particles: 0.4 },
-  medium: { dpr: 1.25, shadow: 2048, gtao: true, bloom: true, tilt: true, smaa: true, agents: 180, visible: 32, particles: 0.7 },
-  high: { dpr: 1.5, shadow: 4096, gtao: true, bloom: true, tilt: true, smaa: true, agents: 260, visible: 48, particles: 1 },
+  low: { dpr: 1, minScale: 0.75, shadow: 1024, gtao: false, bloom: false, tilt: false, smaa: false, agents: 110, visible: 18, particles: 0.4, lights: 2 },
+  medium: { dpr: 1.25, minScale: 0.7, shadow: 2048, gtao: true, bloom: true, tilt: true, smaa: true, agents: 180, visible: 32, particles: 0.7, lights: 6 },
+  high: { dpr: 1.5, minScale: 0.65, shadow: 4096, gtao: true, bloom: true, tilt: true, smaa: true, agents: 260, visible: 48, particles: 1, lights: 12 },
 };
 
 // Depth-aware tilt-shift (miniature / macro depth of field).
@@ -134,6 +134,22 @@ export class Renderer {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.quality = QUALITY.medium;
+    this.dynScale = 1; // dynamic resolution: fraction of the quality's pixel ratio actually rendered (UI is DOM: stays crisp)
+  }
+
+  /** Pixel ratio for the 3D buffer: quality cap x dynamic-resolution scale. */
+  pixelRatio() { return Math.max(0.5, Math.min(devicePixelRatio, this.quality.dpr) * this.dynScale); }
+
+  /** Lowest dynamic-resolution scale: the quality's floor, but never under 0.85 buffer px per CSS px (on a 1x display
+   *  the governor has almost nothing to give; on retina it can trade the surplus density). */
+  dynFloor() { const base = Math.min(devicePixelRatio, this.quality.dpr); return Math.min(1, Math.max(this.quality.minScale ?? 0.7, 0.85 / base)); }
+
+  /** Dynamic resolution step (called by the frame-rate governor). Returns true if the scale changed. */
+  setDynScale(k) {
+    k = Math.round(THREE.MathUtils.clamp(k, this.dynFloor(), 1) * 100) / 100;
+    if (k === this.dynScale) return false;
+    this.dynScale = k; this.renderer.setPixelRatio(this.pixelRatio()); this.resize();
+    return true;
   }
 
   setup(scene, camera, qualityName) {
@@ -164,7 +180,7 @@ export class Renderer {
   setQuality(name) {
     this.qualityName = QUALITY[name] ? name : 'medium';
     const q = (this.quality = QUALITY[this.qualityName]);
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, q.dpr));
+    this.dynScale = 1; this.renderer.setPixelRatio(this.pixelRatio());
     this.gtao.enabled = q.gtao; this.bloom.enabled = q.bloom; this.smaa.enabled = q.smaa;
     this.tiltEnabled = q.tilt; this.tiltH.enabled = this.tiltV.enabled = q.tilt;
     this.resize();

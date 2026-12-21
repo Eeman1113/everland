@@ -5,7 +5,8 @@ export const GIVEN = ['Aoi', 'Haru', 'Ren', 'Yui', 'Sora', 'Mei', 'Kaito', 'Hina
 export const FAMILY = ['Sato', 'Suzuki', 'Takahashi', 'Tanaka', 'Watanabe', 'Ito', 'Yamamoto', 'Nakamura', 'Kobayashi', 'Kato',
   'Yoshida', 'Yamada', 'Sasaki', 'Matsumoto', 'Inoue', 'Kimura', 'Hayashi', 'Shimizu', 'Mori', 'Ikeda', 'Hashimoto', 'Ishikawa'];
 
-// occupation: workplace kind, shift [start,end] hours, weight
+// LEGACY archetypes (pre-expansion). Jobs now live in src/data/occupations.js and demographics in
+// src/simulation/population/Demographics.js; this table is kept only for reference / old saves.
 export const OCCUPATIONS = [
   { id: 'factory', label: 'Factory engineer', work: 'factory', shift: [8, 17], weight: 30, model: 'character-worker' },
   { id: 'shop', label: 'Shopkeeper', work: 'shop', shift: [9.5, 19], weight: 18 },
@@ -44,5 +45,8 @@ export const CHATTER_BY = {
   evening: ['long day, huh?', '🍻 later?', 'finally done', '🌇 pretty sunset', 'izakaya tonight?'],
   night: ['good night', '🌙', 'see you tomorrow', 'so late!'],
   rain: ['☔ ugh, rain', 'raining again…', '🌧 again', 'got an umbrella?', "I'm soaked"],
+  kids: ['tag, you\'re it!', '⚽ pass!', 'race you!', 'recess!!', '🍙 snack?', 'my turn!', 'look, a bug!', 'homework…', '🎒', 'hehe'],
+  teen: ['so much homework', 'beach later?', '📱 did you see?', 'ugh, maths', 'club after school?', '🎧'],
+  shift: ['busy day', 'break time', '☕ need one', 'nearly done', 'quiet shift', 'see you tomorrow'],
   work: ['📈 ship it', 'meeting?', '🔧 almost there', 'deadline…', '✅ done!', 'PR review?'],
 };

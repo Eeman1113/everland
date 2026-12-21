@@ -335,8 +335,9 @@ export class AbstractBody {
       } else {
         A = lerp(from, to, 0.2); B = lerp(from, to, 0.88); wA = T * 0.2; wB = T * 0.12;
         const sa = [...this.stops].sort((p, q) => dist(p, from) - dist(q, from))[0], sb = [...this.stops].sort((p, q) => dist(p, to) - dist(q, to))[0];
-        names = { line: `tram ${sa?.line || 1}`, from: sa?.name || 'the stop', to: sb?.name || 'the next stop' };
+        names = sa && sb && sa !== sb && sa.name !== sb.name ? { line: `tram ${sa.line || 1}`, from: sa.name, to: sb.name } : null; // the same stop at both ends: no tram
       }
+      if (!names) { legs.push({ mode: 'walk', from, to, t0: r3(t), t1: r3(t + d / WALK_MS / SECONDS_PER_HOUR) }); this.goal = g; this.trip = { from, to, departT: r3(t), arriveT: legs[0].t1, legs, leg: 0 }; this.state = 'walking'; this._travelTick(t); return; }
       const rest = Math.max(20 / SECONDS_PER_HOUR, T - wA - wB), wait = Math.min(rest * 0.35, 20 / SECONDS_PER_HOUR);
       let t0 = t;
       const push = (mode, p, q, h, extra = {}) => { legs.push({ mode, from: xz(p), to: xz(q), t0: r3(t0), t1: r3(t0 + h), ...extra }); t0 += h; };
@@ -688,8 +689,9 @@ export class AbstractBody {
       indoors: this.state === 'indoors',
       legs: tr ? tr.legs.map(({ started, ...l }) => l) : null,
       pos: here, doing: this._doing(),
+      work: { name: this.cafeName, title: this.job.title },
     };
-    const chat = this.chat ? { with: this.chat.id, name: this.chat.name } : null;
+    const cn = this.chat && this.npcById.get(this.chat.id), chat = this.chat ? { with: this.chat.id, name: this.chat.name, job: cn ? [cn.occupation?.label, cn.work?.name].filter(Boolean).join(' · ') || null : null } : null;
     const bubbles = this.bubbles.slice(-MAX_BUBBLES);
     const { pos, doing, ...sigRes } = resident;
     const sig = JSON.stringify([sigRes, chat, bubbles, this.weather.state]);

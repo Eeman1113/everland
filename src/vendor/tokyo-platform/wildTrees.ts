@@ -1,5 +1,7 @@
 // Vendored from https://github.com/norio/tokyo-platform (MIT, see LICENSE in this folder).
 // everland change: optional `blossom` palette in woodland()/leaves()/spray() for cherry trees.
+// everland change: woodland() also takes a plain sink ({ add(mesh) }) that copies what it needs right away; leaf
+// sprays then reuse one scratch Mesh (tens of thousands of leaf meshes were being kept alive until batching).
 import {
   BufferGeometry, CanvasTexture, DoubleSide, Float32BufferAttribute, Group, Mesh,
   MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, Vector3,
@@ -208,7 +210,8 @@ function wood(path: Vector3[], base: number, tip: number, sides: number) {
   return g
 }
 
-export function woodland(group: Group, opts: { blossom?: boolean } = {}) {
+type Sink = { add(m: Mesh): unknown, isObject3D?: boolean }
+export function woodland(group: Group | Sink, opts: { blossom?: boolean } = {}) {
   const rand = random(62631)
   const barkMaterial = bark(), leafMaterial = leaves(!!opts.blossom)
   const shapes = Array.from({length: 8}, (_, i) => fan(i % 4, i >= 4))
@@ -216,6 +219,7 @@ export function woodland(group: Group, opts: { blossom?: boolean } = {}) {
   const direction = new Vector3()
   const corner = new Vector3()
   const range = (a: number, b: number) => a + rand() * (b - a)
+  const scratch = group.isObject3D ? null : new Mesh(shapes[0], leafMaterial)
 
   function limb(points: Vector3[], base: number, tip: number, sides: number) {
     group.add(new Mesh(wood(points, base, tip, sides), barkMaterial))
@@ -240,7 +244,8 @@ export function woodland(group: Group, opts: { blossom?: boolean } = {}) {
       const angle = range(.14, 1.65) + drop
       const width = range(.69, 1.2) * size
       const g = shapes[(near ? 4 : 0) + Math.floor(rand() * 4)]
-      const m = new Mesh(g, leafMaterial)
+      const m = scratch ? scratch : new Mesh(g, leafMaterial)
+      if (scratch) m.geometry = g
       direction.set(Math.sin(angle) * Math.cos(az), Math.cos(angle), Math.sin(angle) * Math.sin(az))
       m.quaternion.setFromUnitVectors(axis, direction)
       m.rotateY(range(-1.6, 1.6))

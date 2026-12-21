@@ -116,7 +116,25 @@ export class Particles {
     this.poolK = new Float32Array(lamps.length).fill(1); // 1 = fake pool visible, 0 = a real light covers this lamp
     // A small set of real point lights is handed between the lamps nearest the view. Lights never jump:
     // a light whose lamp leaves the set fades out, then reappears at a newly needed lamp and fades in.
-    this.lampLights = Array.from({ length: 12 }, () => { const l = new THREE.PointLight('#ffb66a', 0, 16, 1.8); l.userData = { lamp: -1, k: 0 }; scene.add(l); return l; });
+    this.allLampLights = Array.from({ length: 12 }, () => { const l = new THREE.PointLight('#ffb66a', 0, 16, 1.8); l.userData = { lamp: -1, k: 0 }; scene.add(l); return l; });
+    this.lampLights = this.allLampLights; this.lightsLive = true;
+  }
+
+  /** Real point lights handed between lamps: LOW 2, MEDIUM 6, HIGH 12 (fake pools cover the rest).
+   *  Every point light costs every lit fragment, so in daylight (lamps off) they are all hidden: the
+   *  zero-light shader variant is compiled up-front (Game.prewarm) so the dusk/dawn switch never hitches. */
+  setLightBudget(n) {
+    this.lampLights = this.allLampLights.slice(0, n);
+    for (const l of this.allLampLights.slice(n)) { l.visible = false; l.intensity = 0; l.userData.k = 0; if (l.userData.lamp >= 0) this.poolK[l.userData.lamp] = 1; l.userData.lamp = -1; }
+    this.lightsLive = null; // re-evaluated next update
+  }
+
+  /** Show/hide the live light set (changes the shader light count -> only at dusk/dawn, programs are pre-warmed). */
+  setLightsLive(live) {
+    if (this.lightsLive === live) return;
+    this.lightsLive = live;
+    for (const l of this.lampLights) l.visible = live;
+    for (const l of this.extraLights || []) l.visible = live; // e.g. the train headlight: same switch, one variant
   }
 
   resetPetal(i, anywhere) {
@@ -181,6 +199,8 @@ export class Particles {
     // ---- lamps: real lights near the view, soft fake pools elsewhere
     const on = THREE.MathUtils.smoothstep(night, 0.25, 0.75);
     const lights = this.lampLights;
+    // hysteresis: lights join at the first glimmer of dusk and leave once fully faded at dawn
+    this.setLightsLive(this.lightsLive ? night > 0.001 || lights.some((l) => l.intensity > 0.01) : night > 0.002);
     this.lightT = (this.lightT || 0) - dt;
     if (this.lightT <= 0 && this.lamps.length) {
       this.lightT = 0.25;

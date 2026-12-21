@@ -27,15 +27,42 @@ export class Player {
     };
     // Drag-to-pan in screen space, incrementally (so a zoom mid-drag never jumps): pixels → metres on the
     // ground using the ortho view size. The ground point under the cursor stays glued to it.
+    // touch: a second finger turns the drag into a pinch (zoom about the midpoint) + two-finger pan
+    this.touches = new Map();
+    const pinchStart = () => {
+      const [a, b] = [...this.touches.values()];
+      this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, view: this.camera.viewGoal, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+      this.dragging = false; this.dragMoved = 99; this.flinging = false; this.vel.set(0, 0, 0);
+    };
     canvas.addEventListener('pointerdown', (e) => {
-      if (!this.enabled || e.button !== 0) return;
+      if (!this.enabled) return;
+      if (e.pointerType === 'touch') {
+        this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.touches.size === 2) { pinchStart(); try { canvas.setPointerCapture(e.pointerId); } catch { /* capture optional */ } return; }
+        if (this.touches.size > 2) return;
+      }
+      if (e.button !== 0) return;
       this.dragging = true; this.dragMoved = 0; this.flinging = false;
       this.lx = e.clientX; this.ly = e.clientY; this.ox = e.clientX; this.oy = e.clientY;
       this.raw = this.pos.clone(); this.last = this.pos.clone(); this.vel.set(0, 0, 0);
       this.samples.length = 0; this.samples.push({ t: e.timeStamp, x: this.pos.x, z: this.pos.z });
-      canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing';
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* capture optional */ } canvas.style.cursor = 'grabbing';
     });
     canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.pinch && this.touches.size >= 2) {
+        const [a, b] = [...this.touches.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y) || 1, mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        const cam = this.camera;
+        cam.viewGoal = THREE.MathUtils.clamp(this.pinch.view * (this.pinch.d / d), cam.minView, cam.maxView);
+        if (!cam.focusLock) cam.anchor = { x: (mx / innerWidth) * 2 - 1, y: -(my / innerHeight) * 2 + 1 };
+        // two-finger pan by the midpoint's motion
+        const mpp = cam.view / innerHeight, { fwd, right } = cam.basis();
+        this.pos.addScaledVector(right, -(mx - this.pinch.mx) * mpp).addScaledVector(fwd, ((my - this.pinch.my) * mpp) / Math.sin(cam.elev));
+        this.pinch.mx = mx; this.pinch.my = my;
+        this.clamp(); cam.snapTo(this.pos);
+        return;
+      }
       if (!this.dragging) return;
       const dx = e.clientX - this.lx, dy = e.clientY - this.ly; this.lx = e.clientX; this.ly = e.clientY;
       this.dragMoved = Math.max(this.dragMoved, Math.abs(e.clientX - this.ox) + Math.abs(e.clientY - this.oy));
@@ -49,8 +76,12 @@ export class Player {
       this.camera.snapTo(this.pos);
     });
     const end = (e) => {
+      if (e.pointerType === 'touch') {
+        this.touches.delete(e.pointerId);
+        if (this.pinch) { if (this.touches.size < 2) this.pinch = null; this.dragging = false; return; }
+      }
       if (!this.dragging) return; this.dragging = false; canvas.style.cursor = 'grab';
-      if (this.dragMoved < 6) { const p = this.groundAt(e.clientX, e.clientY); if (p) this.onClick?.(p); return; }
+      if (this.dragMoved < (e.pointerType === 'touch' ? 12 : 6)) { const p = this.groundAt(e.clientX, e.clientY); if (p) this.onClick?.(p); return; }
       // release velocity from the last ~90 ms of motion; a pause before letting go means no fling
       const s = this.samples, a = s[0], b = s[s.length - 1], span = (b.t - a.t) / 1000;
       if (s.length >= 2 && span > 0.008 && e.timeStamp - b.t < 50) {

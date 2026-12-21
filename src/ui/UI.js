@@ -59,6 +59,9 @@ export class UI {
         </div>
       </div>
       <div id="bubbles" aria-hidden="true"></div>
+      <div class="rotate overlay" id="rotate" aria-live="polite">
+        <div class="rotate-card"><div class="phone" aria-hidden="true"></div><b>Turn your phone sideways</b><p>everland is best in landscape.</p><button class="btn" data-act="fullscreen">Go fullscreen</button></div>
+      </div>
       <div class="hud hidden" id="hud">
         <div class="hud-tl panel-lite washi">
           <div class="clock"><b id="hudTime">07:15</b><span id="hudPeriod">Morning</span></div>
@@ -70,9 +73,16 @@ export class UI {
           <div class="mm-ring"><canvas id="minimap" aria-label="Minimap"></canvas><span class="mm-n" aria-hidden="true">N</span></div>
           <div class="mm-legend panel-lite"><span><i class="lg-f"></i>factory</span><span><i class="lg-d"></i>found</span><span><i class="lg-y"></i>you</span><button class="mm-open" data-act="map" aria-label="Open city map">Map <kbd>M</kbd></button></div>
         </div>
-        <div class="hud-bl panel-lite" id="hudHint"><span><kbd>WASD</kbd> glide</span><span><kbd>Wheel</kbd> zoom</span><span><kbd>Click</kbd> building</span><span><kbd>M</kbd> map</span><span><kbd>I</kbd> journal</span></div>
+        <div class="hud-bl panel-lite" id="hudHint"><span class="k-only"><kbd>WASD</kbd> glide</span><span class="k-only"><kbd>Wheel</kbd> zoom</span><span class="k-only"><kbd>Click</kbd> building</span><span class="k-only"><kbd>M</kbd> map</span><span class="k-only"><kbd>I</kbd> journal</span><span class="t-only">Drag to glide · Pinch to zoom · Tap a building</span></div>
         <div class="hud-br panel-lite" id="hudStats" aria-hidden="true"></div>
-        <div class="prompt hidden" id="prompt"><kbd>E</kbd><span id="promptText"></span></div>
+        <div class="prompt hidden" id="prompt" role="button" tabindex="0"><kbd>E</kbd><span id="promptText"></span></div>
+        <div class="touchbar" id="touchbar" aria-label="Touch controls">
+          <button data-act="map" aria-label="City map">🗺<span>Map</span></button>
+          <button data-act="journal" aria-label="Journal">📖<span>Journal</span></button>
+          <button data-act="settings" aria-label="Settings">⚙<span>Settings</span></button>
+          <button data-act="fullscreen" aria-label="Fullscreen">⛶<span>Full</span></button>
+          <button data-act="pause" aria-label="Pause">⏸<span>Pause</span></button>
+        </div>
         <div class="toast" id="toast" role="status" aria-live="polite"></div>
         <div class="citizen panel-lite washi hidden" id="citizen" aria-live="polite"></div>
       </div>
@@ -86,6 +96,9 @@ export class UI {
     // click on the dim backdrop (outside the paper) closes the sheet
     root.querySelectorAll('.sheet').forEach((s) => s.addEventListener('pointerdown', (e) => { if (e.target === s) this.closeSheet(); }));
     this.bubbles = new Map();
+    const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+    document.documentElement.classList.toggle('touch', touch);
+    root.querySelector('#prompt')?.addEventListener('click', () => this.game.interact());
     this.toastTimer = 0;
     this.journalTab = 'factories';
     this.mapView = { zoom: 1, cx: (BOUNDS.minX + BOUNDS.maxX) / 2, cz: (BOUNDS.minZ + BOUNDS.maxZ) / 2 };
@@ -137,6 +150,15 @@ export class UI {
     switch (act) {
       case 'start': G.start(); break;
       case 'settings': this.openSheet('settings'); break;
+      case 'pause': this.openSheet('pause'); break;
+      case 'fullscreen': {
+        const el = document.documentElement;
+        const req = el.requestFullscreen || el.webkitRequestFullscreen;
+        const done = () => screen.orientation?.lock?.('landscape').catch(() => {});
+        if (!document.fullscreenElement && req) { try { const r = req.call(el); r?.then ? r.then(done).catch(() => {}) : done(); } catch { /* not allowed */ } }
+        else if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+        break;
+      }
       case 'credits': this.openSheet('credits'); break;
       case 'close': case 'resume': this.closeSheet(); break;
       case 'back': this.openSheet(this.returnTo || 'journal', { keepReturn: true }); break;
@@ -450,7 +472,7 @@ export class UI {
     this.$('credits').innerHTML = this.paper('Credits', '謝辞 · with thanks', `
       <dl class="credit-list">
         <div><dt>Engine</dt><dd>Built with ${a('https://threejs.org', 'three.js')}, ${a('https://gsap.com', 'GSAP')} and ${a('https://howlerjs.com', 'Howler.js')}.</dd></div>
-        <div><dt>Models &amp; sounds</dt><dd>${a('https://kenney.nl', 'Kenney')} (CC0). Trees and bushes by Quaternius and Isa Lousberg (CC0, via Poly Pizza). Factory models: “Factory” by Poly by Google (CC-BY) and “Factory” by Robert Schlyter (CC-BY), via Poly Pizza.</dd></div>
+        <div><dt>Models &amp; sounds</dt><dd>${a('https://kenney.nl', 'Kenney')} (CC0). Trees and bushes by Quaternius and Isa Lousberg (CC0, via Poly Pizza); the buses are Quaternius’ LowPoly Public Transport “Bus” and “SchoolBus” (CC0). Factory models: “Factory” by Poly by Google (CC-BY) and “Factory” by Robert Schlyter (CC-BY), via Poly Pizza.</dd></div>
         <div><dt>Textures</dt><dd>HDRIs and textures by ${a('https://polyhaven.com', 'Poly Haven')} (CC0).</dd></div>
         <div><dt>Pixel map</dt><dd>Drawn with the ${a('https://github.com/mankidev/codixel', 'codixel')} core (MIT).</dd></div>
         <div><dt>Type</dt><dd>Shippori Mincho, Zen Kaku Gothic New and DM Mono, via Google Fonts (SIL OFL).</dd></div>
@@ -473,7 +495,7 @@ export class UI {
   sizeMinimap(mm) {
     if (this.mmSize) return;
     const css = mm.clientWidth || 200; const dpr = this.dpr; this.mmSize = css * dpr;
-    mm.width = css * dpr; mm.height = css * dpr; this.mmCss = css;
+    mm.width = css * dpr; mm.height = css * dpr; this.mmCss = css; this.mmDirty = true; // resizing clears the canvas
   }
 
   /**
@@ -631,7 +653,7 @@ export class UI {
           <h4>Legend</h4>
           <ul>
             ${sw('sw-you', 'You')}${sw('sw-fac', 'Featured factory')}${sw('sw-found', 'Factory · discovered')}${sw('sw-visit', 'Project · visited')}
-            ${sw('sw-tram', 'Tram stop')}${sw('sw-hana', 'Hana Line station')}${this.game.resident ? sw('sw-res', `${esc(this.game.resident.agent?.name || 'The resident')} · <kbd>F</kbd> follow · <kbd>L</kbd> life log`) : ''}${sw('sw-people', 'Citizens, live')}${sw('sw-train', 'Trains &amp; trams, live')}
+            ${sw('sw-tram', 'Tram stop')}${sw('sw-hana', 'Hana Line station')}${this.game.resident ? sw('sw-res', `${esc(this.game.resident.agent?.name || 'The resident')} · <kbd>F</kbd> follow · <kbd>L</kbd> life log`) : ''}${sw('sw-people', 'Citizens, live')}${sw('sw-train', 'Trains &amp; trams, live')}${sw('sw-bus', 'Ever Bus lines · stops')}
           </ul>
           <p class="map-help"><kbd>Scroll</kbd> zoom · <kbd>Drag</kbd> pan · <kbd>Click</kbd> a marker to open it · zoom in to read every project name</p>
         </aside>
@@ -711,9 +733,16 @@ export class UI {
     }
     const w = WEATHER[g.weather.state]; if (w && w !== this.lastW) { this.lastW = w; this.$('hudWeather').textContent = `${w.icon} ${w.label}`; }
     const d = g.currentDistrict; if (d && d.id !== this.lastDistrict) { this.lastDistrict = d.id; this.$('hudDist').textContent = d.name; this.$('hudDistJp').textContent = d.jp; gsap.fromTo('#hudDist, #hudDistJp', { opacity: 0, x: -6 }, { opacity: 1, x: 0, duration: D(0.6) }); }
-    const fresh = this.pixelMap.update(dt);
     const mm = this.$('minimap'); this.sizeMinimap(mm);
-    const s = this.mmCss; this.drawMap(mm.getContext('2d'), { cx: g.player.pos.x, cz: g.player.pos.z, scale: 2, w: s, h: s, dpr: this.dpr, full: false });
+    const s = this.mmCss, pp = g.player.pos;
+    // big map closed: only animate the minimap's window of the pixel map (scale 2 css px per metre, +margin)
+    let view = null;
+    if (this.open !== 'map') { const hw = s / 4 + 6, [px, py] = this.pixelMap.px(pp.x, pp.z); view = { x0: px - hw, y0: py - hw, x1: px + hw, y1: py + hw }; }
+    const fresh = this.pixelMap.update(dt, view);
+    if (fresh || g.tracked || this.mmX !== pp.x || this.mmZ !== pp.z || this.mmYaw !== g.player.yaw || this.mmDirty) {
+      this.mmX = pp.x; this.mmZ = pp.z; this.mmYaw = g.player.yaw; this.mmDirty = false;
+      this.drawMap(mm.getContext('2d'), { cx: pp.x, cz: pp.z, scale: 2, w: s, h: s, dpr: this.dpr, full: false });
+    }
     if (this.open === 'map' && (fresh || this.mapDirty || g.tracked)) {
       const bm = this.$('bigmap'); if (bm && this.mapCss) {
         this.mapDirty = false; const sc = this.mapScale;
@@ -760,10 +789,16 @@ export class UI {
     // HUD panels are obstacles: a bubble that would sit under one is hidden instead of overlapping it
     const placed = [];
     if (!this.open && g.agents.agents.some((a) => a.view && a.chatText)) {
-      for (const sel of ['.hud-tl', '.hud-tr', '.hud-bl', '.hud-br', '#citizen:not(.hidden)', '#prompt:not(.hidden)', '#toast.show']) {
-        const el = this.root.querySelector(sel); if (!el) continue; const r = el.getBoundingClientRect(); if (!r.width) continue;
-        placed.push({ x: r.left + r.width / 2, y: r.top + r.height / 2 + 0, w: r.width + 8, h: r.height + 8, hud: true });
+      // HUD rects are re-measured at most ~3x/s (getBoundingClientRect forces a layout after the bubble writes)
+      const now = performance.now();
+      if (!this.hudRects || now - this.hudRectsT > 300) {
+        this.hudRectsT = now; this.hudRects = [];
+        for (const sel of ['.hud-tl', '.hud-tr', '.hud-bl', '.hud-br', '#citizen:not(.hidden)', '#prompt:not(.hidden)', '#toast.show']) {
+          const el = this.root.querySelector(sel); if (!el) continue; const r = el.getBoundingClientRect(); if (!r.width) continue;
+          this.hudRects.push({ x: r.left + r.width / 2, y: r.top + r.height / 2 + 0, w: r.width + 8, h: r.height + 8, hud: true });
+        }
       }
+      placed.push(...this.hudRects);
     }
     for (const a of g.agents.agents) {
       if (!a.view || !a.chatText || this.open) continue;
