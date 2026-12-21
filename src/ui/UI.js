@@ -543,7 +543,8 @@ export class UI {
       if (full) hits.push({ x: X, y: Y, r: 12, kind: 'resident', ref: ra, label: `${ra.name}: press L for the life log`, prio: 2 });
     }
     // player arrow with a soft view wedge
-    const p = g.player.pos; ctx.save(); ctx.translate(toX(p.x), toY(p.z)); ctx.rotate(-g.player.yaw + Math.PI);
+    // (following the resident with F: the arrow is them, so it points the way they're facing)
+    const p = g.player.pos, yaw = g.following && ra ? ra.yaw : g.player.yaw; ctx.save(); ctx.translate(toX(p.x), toY(p.z)); ctx.rotate(-yaw + Math.PI);
     ctx.fillStyle = 'rgba(255,246,236,0.22)'; ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, full ? 34 : 26, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55); ctx.closePath(); ctx.fill();
     ctx.fillStyle = RED; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(6, 6); ctx.lineTo(0, 3); ctx.lineTo(-6, 6); ctx.closePath(); ctx.stroke(); ctx.fill();
     ctx.restore();
@@ -739,8 +740,9 @@ export class UI {
     let view = null;
     if (this.open !== 'map') { const hw = s / 4 + 6, [px, py] = this.pixelMap.px(pp.x, pp.z); view = { x0: px - hw, y0: py - hw, x1: px + hw, y1: py + hw }; }
     const fresh = this.pixelMap.update(dt, view);
-    if (fresh || g.tracked || this.mmX !== pp.x || this.mmZ !== pp.z || this.mmYaw !== g.player.yaw || this.mmDirty) {
-      this.mmX = pp.x; this.mmZ = pp.z; this.mmYaw = g.player.yaw; this.mmDirty = false;
+    const myaw = g.following && g.resident?.agent ? g.resident.agent.yaw : g.player.yaw;
+    if (fresh || g.tracked || this.mmX !== pp.x || this.mmZ !== pp.z || this.mmYaw !== myaw || this.mmDirty) {
+      this.mmX = pp.x; this.mmZ = pp.z; this.mmYaw = myaw; this.mmDirty = false;
       this.drawMap(mm.getContext('2d'), { cx: pp.x, cz: pp.z, scale: 2, w: s, h: s, dpr: this.dpr, full: false });
     }
     if (this.open === 'map' && (fresh || this.mapDirty || g.tracked)) {
