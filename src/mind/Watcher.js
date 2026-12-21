@@ -155,11 +155,11 @@ export class WatchedResident extends Resident {
 
   // The server's townspeople (its town.json roster: the people the resident has known all along) aren't this tab's
   // citizens, so whoever stands right beside the resident plays the part for the visit: they take the name, and the
-  // conversation's bubbles appear over them. Friends of the maker are never cast (they're always themselves).
+  // conversation's bubbles appear over them.
   castFor(sid, name, job) {
     const a = this.agent, m = this.mgr; if (!a) return null;
     const near = (x) => (x.pos.x - a.pos.x) ** 2 + (x.pos.z - a.pos.z) ** 2 < 25;
-    const free = (x) => x !== a && !x.friend && !x.resident && !x.chatWith && x.visibleInWorld && (x.state === 'activity' || x.state === 'waiting');
+    const free = (x) => x !== a && !x.resident && !x.chatWith && x.visibleInWorld && (x.state === 'activity' || x.state === 'waiting');
     let b = this.cast.get(sid);
     if (b && m.agents.includes(b) && !b.chatWith && b.visibleInWorld && (b.goal?.kind === 'chat' || (near(b) && free(b)))) return b; // on their way over, or right here
     if (b) this.uncast(sid);
@@ -171,7 +171,7 @@ export class WatchedResident extends Resident {
     if (!b) { // nobody standing beside them: the nearest passer-by in sight (out of doors, on foot) comes over to talk
       bd = 18 * 18;
       for (const x of m.agents) {
-        if (x === a || x.friend || x.resident || x.castAs != null || x.chatWith || x.scripted || !x.visibleInWorld || !['walking', 'activity', 'waiting'].includes(x.state)) continue;
+        if (x === a || x.resident || x.castAs != null || x.chatWith || x.scripted || !x.visibleInWorld || !['walking', 'activity', 'waiting'].includes(x.state)) continue;
         const d = (x.pos.x - a.pos.x) ** 2 + (x.pos.z - a.pos.z) ** 2; if (d < bd) { bd = d; b = x; }
       }
       if (!b) return null;

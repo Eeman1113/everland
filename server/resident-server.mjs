@@ -15,7 +15,8 @@
 //   --dry   a canned fake LLM instead of Groq (tests; spends no quota)
 //
 // Files in BRAIN_DIR: state.json (+ state.prev.json) saved atomically every 20 s and on SIGTERM/SIGINT;
-// log.txt (rotated to log.1.txt at ~5 MB): one human-readable line per life event.
+// log.txt: one human-readable line per life event, from the resident's first day on, never rotated or trimmed
+// (the L sheet only reads its tail, so its size never matters).
 // =====================================================================================================
 import fs from 'node:fs';
 import http from 'node:http';
@@ -33,13 +34,11 @@ const HOST = process.env.HOST || '0.0.0.0';
 const DIR = path.resolve(process.env.BRAIN_DIR || path.join(ROOT, '.everland-brain'));
 const TOWN = path.resolve(process.env.TOWN || path.join(ROOT, 'server', 'town.json'));
 const TICK_MS = 100, SAVE_EVERY_MS = 20e3;
-const LOG_MAX = 5 * 1024 * 1024;
 
 fs.mkdirSync(DIR, { recursive: true });
 
 // ------------------------------------------------------------------ log.txt
-const LOG = path.join(DIR, 'log.txt'), LOG1 = path.join(DIR, 'log.1.txt');
-let logBytes = 0; try { logBytes = fs.statSync(LOG).size; } catch { /* new */ }
+const LOG = path.join(DIR, 'log.txt');
 let body = null; // for the game-time stamp
 const pad = (n) => String(n).padStart(2, '0');
 const wallStamp = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -48,8 +47,7 @@ function writeLog(text, gameStamp = null) {
   try {
     const g = gameStamp || (body ? body.stamp() : '--- --:--');
     const line = `${wallStamp()} | ${g} | ${String(text).replace(/\s+$/, '').replace(/\r?\n/g, '\n      ')}\n`;
-    if (logBytes + line.length > LOG_MAX) { try { fs.renameSync(LOG, LOG1); } catch { /* ignore */ } logBytes = 0; }
-    fs.appendFileSync(LOG, line); logBytes += Buffer.byteLength(line);
+    fs.appendFileSync(LOG, line);
     if (!process.env.QUIET) process.stdout.write(line);
   } catch (e) { console.error('[resident] log.txt write failed', e?.message || e); }
 }
