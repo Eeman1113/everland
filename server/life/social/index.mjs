@@ -459,6 +459,29 @@ export function createSocial(deps = {}) {
           }
           break;
         }
+        case 'callInSick': case 'hospitalAdmit': case 'discharge': {
+          // the people who learn of it (Ramen Hoshi hears of his sick call or that he is in hospital; the closest
+          // coworker passes it on) get in touch: a LINE message or a call, with the event as its cause
+          if (ev.effects?.src !== 'body') { noteEvent(S, ev); break; }
+          const day = dayOf(now), flags = st.takeshi; flags.careNews ||= {};
+          // one word per episode: not again within 5 days (a same-day ER visit gets one message, not two)
+          if (Object.values(flags.careNews).some((x) => now - x < 24 * 5)) break;
+          flags.careNews[`${ev.type}${day}`] = r2(now);
+          for (const k of Object.keys(flags.careNews)) if (now - flags.careNews[k] > 24 * 30) delete flags.careNews[k];
+          const cand = ['n6', 'n35', 'n67', 'p:mr. sato', ...Object.keys(st.inner)].filter((pid, i, a) => a.indexOf(pid) === i)
+            .filter((pid) => reg.get(pid) && !reg.get(pid).away && (st.ties[pid]?.closeness || 0) >= 3)
+            .sort((x, y) => (st.ties[y]?.closeness || 0) - (st.ties[x]?.closeness || 0) || (x < y ? -1 : 1));
+          const pid = cand[0]; if (!pid) break;
+          const p = reg.get(pid);
+          const text = ev.type === 'discharge' ? `Heard you're home from the hospital. Take it easy — need anything?` : ev.type === 'hospitalAdmit' ? 'Takeshi, I heard you were taken to hospital. Are you alright?' : `Heard you're off sick. Rest up — we've got the counter covered.`;
+          const delay = 1 + rng.u('social', 'careNews', pid, Math.floor(now * 4)) * 4;
+          if (p.contact?.line) st.phone.pending.push({ reply: true, from: pid, t: r2(now + delay), text, causes: [ev.id].filter(Boolean) });
+          else if (p.contact?.phone) st.phone.pending.push({ from: pid, t: r2(now + delay), intent: 'check on him', topic: text, causes: [ev.id].filter(Boolean) });
+          else break;
+          st.phone.pending.sort((x, y) => x.t - y.t);
+          const tie = S.tie(pid); shiftFeeling(S, tie, 0.05, 'worried about him', now);
+          break;
+        }
         default: {
           const who = ev.effects?.person ?? (ev.actors || [])[0];
           if ((ev.type === 'sick' || ev.type === 'illness' || ev.type === 'symptoms') && (who === ME || who === 'me' || who === 'Takeshi Moriyama')) {

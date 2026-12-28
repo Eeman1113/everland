@@ -117,6 +117,34 @@ class Body {
   serialize() { return this.st; }
 
   /** Seed from the real saved mind: consistent with it (identity, background, likes, his log), never contradicting it. */
+  /**
+   * His sleep as he has been living it (identity: bedtime, wake on workdays / days off; the log's nights ≈ 6.8 h before
+   * a shift, ≈ 9 h on a day off): seven baseline nights behind him, so the debt starts at his normal level instead of
+   * from an empty week; and if he is asleep right now, tonight's night already began at his bedtime.
+   */
+  _seedSleep(t, id, ctx, energy) {
+    const bed = num(id.bedtime, 23), wakeW = num(id.wakeWork, 5.9), wakeO = num(id.wakeOff, 8);
+    const { daysOff } = this._shift(), eff = 0.92, nights = [];
+    const day0 = Math.floor(t / 24) + 1;
+    for (let k = 7; k >= 1; k--) {
+      const d = day0 - k, next = d + 1, wake = daysOff.includes(next % 7) ? wakeO : wakeW;   // the night before day `next`
+      const startT = (d - 1) * 24 + bed, endT = (next - 1) * 24 + wake;
+      if (endT > t) continue;
+      const inBed = endT - startT;
+      nights.push({ day: d, startT: r3(startT), endT: r3(endT), inBedH: r2(inBed), sleptH: r2(inBed * eff), need: this.cfg.sleepNeedH, quality: 0.8, wakings: 2, debtH: 0, causes: [{ cond: 'seededFromRoutine' }], seeded: true });
+    }
+    const sl = { S: clamp(0.35 + (1 - energy) * 0.4, 0, 1), night: null, lastWakeT: nights.length ? nights[nights.length - 1].endT : t - 8, debtH: 0, nights, lastQuality: 0.8, napToday: 0 };
+    let d = 0; for (const n of nights) d += n.sleptH < n.need ? n.need - n.sleptH : -0.8 * (n.sleptH - n.need);
+    sl.debtH = r2(clamp(d, 0, this.cfg.sleepDebtMax));
+    const a = ctx.activity || {}, h = ((t % 24) + 24) % 24;
+    if (a.kind === 'sleep' && (a.state === 'indoors' || a.state === 'activity')) {
+      const startT = h >= bed ? t - (h - bed) : t - (h + 24 - bed);
+      const inBed = clamp(t - startT, 0, 12);
+      sl.night = { startT: r3(t - inBed), latEndT: t - inBed + 0.25, nap: false, inBedH: r2(inBed), sleptH: r2(Math.max(0, inBed - 0.25) * eff), effSum: eff * 10, effN: 10, painMax: 0, heatMax: 18, factors: { seededFromRoutine: true } };
+    }
+    return sl;
+  }
+
   _seed(ctx, m) {
     const t = num(ctx.t, num(m.lastT, 0)), id = m.identity || {}, likes = (id.likes || []).join(' ').toLowerCase();
     const smoker = /cigarette|smok|tobacco/.test(likes);
@@ -126,7 +154,7 @@ class Body {
       schema: SCHEMA, seq: 0, lastT: t, lastHour: Math.floor(t), lastDay: Math.floor(t / 24) + 1,
       seeded: { t, from: 'mind', smoker, burnout, notes: [] },
       traits: { smoker, burnout, heightCm: this.cfg.heightCm },
-      sleep: { S: clamp(0.35 + (1 - energy) * 0.4, 0, 1), night: null, lastWakeT: t - 8, debtH: r2(clamp((1 - energy) * 3, 0, 6)), nights: [], lastQuality: 0.8, napToday: 0 },
+      sleep: this._seedSleep(t, id, ctx, energy),
       intake: { caffeineMg: 0, caff15Mg: 0, alcoholG: 0, drinkPeakG: 0, drinkCauses: [], satiety: 0.5, hydration: 0.75, pending: null, explicitT: -1,
         today: this._blankDay(), q: 0.62 },
       weightKg: this.cfg.startWeightKg, fitness: 0.5,
@@ -689,7 +717,7 @@ class Body {
       c = this._addCond('heat', { sev: 0.15, phase: 'plateau', causes: [{ cond: 'heat', value: r2(env.feltC) }, { cond: 'hydration', value: r2(ix.hydration) }, { cond: env.atWork ? 'hotKitchen' : env.walking ? 'walkingInHeat' : 'outdoors' }], line: `heat exhaustion (felt ${r2(env.feltC)} °C)` });
     }
     if (c) {
-      if (L.heat >= 1) { c.sev = clamp(0.15 + 0.4 * (L.heat - 1), 0, 1); c.peak = Math.max(c.peak, r3(c.sev)); if (c.sev > 0.55 && !c.stroke) { c.stroke = true; this._emit('illness', { perceived: 'partial', causes: [c.ev], effects: { cond: 'heatstroke', uid: c.uid, severity: r2(c.sev) }, text: 'heatstroke', line: `heatstroke · sev ${r2(c.sev)}` }); } }
+      if (L.heat >= 1) { c.sev = clamp(0.15 + 0.4 * (L.heat - 1), 0, 1); c.peak = Math.max(c.peak, r3(c.sev)); if (c.sev > 0.55 && !c.stroke) { c.stroke = true; this._emit('illness', { perceived: 'partial', causes: [c.ev], effects: { cond: 'heatstroke', uid: c.uid, severity: r2(c.sev) }, text: 'heatstroke', line: `heatstroke · sev ${r2(c.sev)}` }); if (!this.st.care.inpatient && !this.st.care.rescue) this._rescue(ctx, env, this._vitalRaw(), { cause: c.ev, reason: 'heatstroke' }); } }
       else { c.sev = Math.max(0, c.sev - 0.25 * dh * fx.recoveryMul * (env.indoors ? 1.5 : 1)); if (c.sev <= 0.01) { this._resolve(c, ctx, env); this.st.conds.splice(this.st.conds.indexOf(c), 1); } }
     }
   }
@@ -860,7 +888,8 @@ class Body {
     st.lasting.flags = st.lasting.flags.filter((f) => f.until == null || f.until > t);
     // the day's sample for the observer's vitals timeline
     const lastNight = st.sleep.nights[st.sleep.nights.length - 1];
-    st.days.push({ day, date: dateOf(t - 1).iso, vitalMin: r3(td.vitalMin), feverMax: r2(td.feverMax), painMax: r2(td.painMax), sleptH: lastNight && lastNight.day >= day - 1 ? lastNight.sleptH : null,
+    const regions = {}; for (const [k, v] of Object.entries(this._pain || {})) if (!k.startsWith('_') && Number.isFinite(v) && v > 0) regions[k] = r2(v);
+    st.days.push({ day, date: dateOf(t - 1).iso, regions, vitalMin: r3(td.vitalMin), feverMax: r2(td.feverMax), painMax: r2(td.painMax), sleptH: lastNight && lastNight.day >= day - 1 ? lastNight.sleptH : null,
       sleepQ: lastNight && lastNight.day >= day - 1 ? lastNight.quality : null, debtH: r2(st.sleep.debtH), kcal: Math.round(kcal), salt: r2(d.salt), veg: Math.round(d.veg), protein: Math.round(d.protein),
       alcohol: Math.round(d.alcohol), caffeine: Math.round(d.caffeine), nutritionQ: ix.q, weightKg: r2(st.weightKg), steps: Math.round(td.steps), standH: r2(td.standH), workH: r2(td.workH), fitness: st.fitness,
       backF: st.loads.backF, cigs: td.cigs || 0, conds: st.conds.filter((c) => c.phase !== 'incubating').map((c) => `${c.id}:${r2(c.sev)}`), inpatient: !!st.care.inpatient });

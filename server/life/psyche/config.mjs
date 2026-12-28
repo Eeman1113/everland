@@ -47,20 +47,33 @@ export const CONFIG = {
     typhoonArousal: 0.22,
     daylightPerHour: 0.01,        // (day length − 12 h) × this; seasonal light
     painV: -0.35, painA: 0.1,
-    sleepDebtV: -0.025, sleepDebtA: -0.03, sleepDebtCap: 8,
-    hungerFrom: 0.7, hungerV: -0.10, hungerA: 0.08,
-    lowEnergyFrom: 0.25, lowEnergyV: -0.05,
+    sleepDebtV: -0.02, sleepDebtA: -0.03, sleepDebtCap: 6,   // felt (habituated) debt, see habituation
+    // the body's hunger is 1 − satiety and sits above 0.7 for much of an ordinary day between meals: only real
+    // deprivation (an empty stomach) colours mood
+    hungerFrom: 0.92, hungerV: -0.06, hungerA: 0.06,
+    lowEnergyFrom: 0.15, lowEnergyV: -0.05,   // ordinary end-of-day tiredness is not a mood
     illnessV: -0.25,
     boredomV: -0.06, lonelinessV: -0.07, meaningV: -0.04,
   },
 
-  stress: { tau: 10, negV: 0.5, highA: 0.4, aFrom: 0.45, pain: 0.3, sleepDebt: 0.2, concerns: 0.3, safety: 0.3 },
+  // Adaptation to his own chronic baselines (seeded from the first body snapshot; then slow EMAs).
+  habituation: {
+    painAdapt: 0.8, painTauDays: 45,          // 80 % of a long-standing ache stops colouring mood; new pain on top is felt
+    // his normal short work nights: in the body model ~6 h nights hold the running debt around 4–8 h (integrated runs),
+    // so that is his baseline; the baseline starts at his usual level, not at whatever the first snapshot shows
+    sleepTauDays: 10, sleepDebtSeed: 5, sleepDebtFloor: 4, sleepDebtCap: 8,
+    hungerFeltFrom: 0.9, emptyOkH: 2, emptyFullH: 6,        // felt hunger climbs only after 2 h on an empty stomach
+  },
+
+  stress: { bodyRest: 0.25, tau: 10, negV: 0.5, highA: 0.4, aFrom: 0.45, pain: 0.3, sleepDebt: 0.2, concerns: 0.3, safety: 0.3 },
 
   // ------------------------------------------------------------------ drives (need 0..1: 1 = strongly wanting)
   drives: {
-    socialRisePerH: 0.035,        // × (0.6 + 0.8·E); slower in surface company (customers at the counter)
-    socialSurfaceMul: 0.45,
-    socialChatBase: 0.10, socialPerLine: 0.035, socialMaxChat: 0.45,
+    // a reserved man (E ≈ 0.25) needs company slowly: ≈ 0.15–0.2 a day alone-ish, met by two ordinary chats;
+    // surface company (customers, coworkers at the counter) slows the rise further
+    socialRisePerH: 0.02,         // × (0.4 + 1.2·E)
+    socialSurfaceMul: 0.4,
+    socialChatBase: 0.15, socialPerLine: 0.03, socialMaxChat: 0.45,
     // boredom relaxes (awake) toward an equilibrium set by how repetitive life is:
     //   eq = clamp(0.15 + 1.1·(rep − 0.3)) × (0.7 + 0.6·O); rep 0.58 (his forensic plan overlap) → eq ≈ 0.48
     boredomTauDays: 5, boredomEqBase: 0.15, boredomEqSlope: 1.1, boredomEqFrom: 0.3,

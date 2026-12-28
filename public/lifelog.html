@@ -1,169 +1,16 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" translate="no">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="google" content="notranslate">
 <title>Life Log · everland</title>
-<meta name="description" content="The resident's whole life, live: every logged moment since the first day, his mind as a network, and the numbers of his days.">
+<meta name="description" content="The resident's whole life, live: every logged moment since the first day, his body, health, mind, memory, people, home, money and world, his mind as a network, and the causes of everything he does.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Shippori+Mincho:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="lifelog/lifelog.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
-<style>
-:root {
-  --paper: #f4ecdb; --paper-2: #ebe0c9; --card: #fbf6ea; --ink: #221d19; --ink-2: #5d5247; --ink-3: #8a7b6a; --rule: rgba(34, 29, 25, 0.13);
-  --red: #c8432b; --gold: #d9a521; --teal: #2f7d78; --blue: #3a6ea5; --plum: #7d4e8c; --moss: #5d8a3a; --sand: #b88a4a;
-  --pos: #3f8a5a; --neg: #b8452f; --mid: #c9b79c;
-  --serif: 'Shippori Mincho', serif; --sans: 'Zen Kaku Gothic New', system-ui, sans-serif; --mono: 'DM Mono', ui-monospace, monospace;
-  --shadow: 0 1px 0 rgba(255,255,255,.6) inset, 0 8px 24px rgba(40, 28, 14, 0.08);
-  --graph-bg: #1d1a17; --graph-ink: #efe6d4;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --paper: #171512; --paper-2: #211e1a; --card: #1f1c18; --ink: #efe6d4; --ink-2: #c4b8a4; --ink-3: #8f8473; --rule: rgba(239, 230, 212, 0.12);
-    --mid: #5a5144; --shadow: 0 8px 24px rgba(0,0,0,.35); --graph-bg: #12100e;
-  }
-}
-:root[data-theme="dark"] {
-  --paper: #171512; --paper-2: #211e1a; --card: #1f1c18; --ink: #efe6d4; --ink-2: #c4b8a4; --ink-3: #8f8473; --rule: rgba(239, 230, 212, 0.12);
-  --mid: #5a5144; --shadow: 0 8px 24px rgba(0,0,0,.35); --graph-bg: #12100e;
-}
-* { box-sizing: border-box; }
-html, body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.5 var(--sans); }
-a { color: var(--red); }
-.wrap { max-width: 1320px; margin: 0 auto; padding: 0 16px 80px; }
-header.top { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--paper) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--rule); }
-header.top .in { max-width: 1320px; margin: 0 auto; padding: 10px 16px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
-.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); }
-.seal { width: 30px; height: 30px; background: var(--red); color: #fff6ec; display: grid; place-items: center; font: 800 16px var(--serif); border-radius: 6px; }
-.brand b { font: 800 19px var(--serif); letter-spacing: .01em; }
-nav.tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-left: auto; }
-nav.tabs a { text-decoration: none; color: var(--ink-2); font-size: 13px; padding: 5px 10px; border-radius: 999px; }
-nav.tabs a:hover { background: var(--paper-2); color: var(--ink); }
-.live { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--mono); color: var(--ink-2); }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
-.live.on .dot { background: #3fae5a; box-shadow: 0 0 0 0 rgba(63,174,90,.6); animation: ping 2s infinite; }
-@keyframes ping { 0% { box-shadow: 0 0 0 0 rgba(63,174,90,.55); } 70% { box-shadow: 0 0 0 8px rgba(63,174,90,0); } 100% { box-shadow: 0 0 0 0 rgba(63,174,90,0); } }
-h2 { font: 800 24px/1.2 var(--serif); margin: 38px 0 4px; }
-h2 small { font: 500 12px var(--mono); color: var(--ink-3); margin-left: 8px; letter-spacing: .02em; }
-.sub { color: var(--ink-2); margin: 0 0 14px; font-size: 14px; }
-.grid { display: grid; gap: 14px; }
-.g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.span2 { grid-column: span 2; }
-@media (max-width: 980px) { .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .g3, .g2 { grid-template-columns: 1fr; } .span2 { grid-column: auto; } }
-.card { background: var(--card); border: 1px solid var(--rule); border-radius: 14px; padding: 14px 16px; box-shadow: var(--shadow); min-width: 0; }
-.card h3 { margin: 0 0 8px; font: 700 13px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
-.stat b { display: block; font: 800 28px/1.1 var(--serif); font-variant-numeric: tabular-nums; }
-.stat span { font-size: 12.5px; color: var(--ink-2); }
-.hero { display: grid; grid-template-columns: 1.3fr 1fr; gap: 14px; margin-top: 18px; }
-@media (max-width: 980px) { .hero { grid-template-columns: 1fr; } }
-.who { display: flex; gap: 14px; align-items: flex-start; }
-.av { width: 54px; height: 54px; border-radius: 14px; background: linear-gradient(135deg, var(--gold), var(--red)); color: #fff6ec; display: grid; place-items: center; font: 800 26px var(--serif); flex: none; }
-.who h1 { margin: 0; font: 800 30px/1.1 var(--serif); }
-.who .meta { color: var(--ink-2); font-size: 13.5px; }
-.doing { margin-top: 10px; font-size: 17px; }
-.doing b { color: var(--red); }
-.bubble { margin-top: 8px; padding: 8px 12px; background: var(--paper-2); border-radius: 12px; font-size: 14px; display: none; }
-.needs { display: grid; grid-template-columns: 70px 1fr 38px; gap: 6px 10px; align-items: center; font-size: 13px; margin-top: 12px; }
-.bar { height: 8px; background: var(--paper-2); border-radius: 99px; overflow: hidden; }
-.bar i { display: block; height: 100%; background: var(--teal); border-radius: 99px; transition: width .6s; }
-.mono { font-family: var(--mono); font-size: 12.5px; }
-.muted { color: var(--ink-3); }
-.plan { display: flex; height: 34px; border-radius: 8px; overflow: hidden; border: 1px solid var(--rule); margin-top: 8px; position: relative; }
-.plan div { border-right: 1px solid rgba(255,255,255,.35); font-size: 11px; color: #fff; padding: 2px 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 28px; }
-.plan .now { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); }
-.planlist { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; max-height: 170px; overflow: auto; }
-.planlist li { display: grid; grid-template-columns: 92px 1fr; gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--rule); }
-.planlist li.cur { color: var(--red); font-weight: 700; }
-/* graph */
-.brain { position: relative; background: var(--graph-bg); border-radius: 16px; overflow: hidden; height: min(78vh, 760px); min-height: 460px; box-shadow: var(--shadow); }
-.brain svg { width: 100%; height: 100%; display: block; cursor: grab; }
-.brain .legend { position: absolute; left: 14px; top: 12px; color: var(--graph-ink); font-size: 12px; display: flex; flex-wrap: wrap; gap: 6px 12px; max-width: 70%; opacity: .9; }
-.brain .legend span { display: inline-flex; align-items: center; gap: 6px; }
-.brain .legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-.brain .feed { position: absolute; right: 12px; bottom: 12px; width: min(380px, 60%); max-height: 46%; overflow: hidden; display: flex; flex-direction: column-reverse; gap: 6px; pointer-events: none; }
-.brain .feed div { background: rgba(250, 244, 230, 0.08); border: 1px solid rgba(250, 244, 230, 0.14); color: var(--graph-ink); font-size: 12px; padding: 6px 9px; border-radius: 9px; animation: feedin .5s ease-out; }
-.brain .feed div time { font-family: var(--mono); opacity: .55; margin-right: 6px; }
-@keyframes feedin { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.brain .info { position: absolute; left: 14px; bottom: 12px; width: min(360px, 60%); background: rgba(20,18,15,.88); border: 1px solid rgba(250,244,230,.16); color: var(--graph-ink); font-size: 13px; padding: 10px 12px; border-radius: 12px; display: none; }
-.brain .info b { font-family: var(--serif); font-size: 16px; }
-.brain .tools { position: absolute; right: 12px; top: 10px; display: flex; gap: 6px; }
-.brain .tools button { background: rgba(250,244,230,.1); color: var(--graph-ink); border: 1px solid rgba(250,244,230,.2); border-radius: 8px; font: 12px var(--sans); padding: 5px 9px; cursor: pointer; }
-.node text { font: 11px var(--sans); fill: var(--graph-ink); pointer-events: none; paint-order: stroke; stroke: var(--graph-bg); stroke-width: 3px; }
-.node circle { stroke: rgba(255,255,255,.65); stroke-width: 1.2; cursor: pointer; }
-.node.me circle { stroke: #ffcf4a; stroke-width: 3; }
-.node.flash circle { animation: flash 1.6s ease-out; }
-@keyframes flash { 0% { stroke: #ffcf4a; stroke-width: 9; } 100% { stroke-width: 1.2; } }
-.link { stroke: rgba(239,230,212,.16); }
-.link.flash { stroke: #ffcf4a; stroke-opacity: 1; animation: lflash 1.6s ease-out forwards; }
-@keyframes lflash { 0% { stroke-width: 4; } 100% { stroke-width: 1; stroke: rgba(239,230,212,.16); } }
-.ring { fill: none; stroke: #ffcf4a; stroke-width: 2; stroke-dasharray: 4 4; animation: spin 8s linear infinite; transform-box: fill-box; transform-origin: center; }
-@keyframes spin { to { transform: rotate(360deg); } }
-/* charts */
-.chart { width: 100%; height: 260px; }
-.chart.tall { height: 340px; }
-.chart text { fill: var(--ink-2); font: 11px var(--sans); }
-.chart .axis path, .chart .axis line { stroke: var(--rule); }
-.chart .grid line { stroke: var(--rule); stroke-dasharray: 2 3; }
-.tip { position: fixed; pointer-events: none; z-index: 50; background: var(--ink); color: var(--paper); font-size: 12px; padding: 6px 9px; border-radius: 8px; display: none; max-width: 320px; }
-/* tables */
-.tbar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
-input[type=search], select { font: 14px var(--sans); color: var(--ink); background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: 8px 12px; min-width: 0; }
-input[type=search] { flex: 1; min-width: 180px; }
-input[type=search]:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--red) 50%, transparent); }
-.tw { overflow: auto; max-height: 520px; border-radius: 10px; border: 1px solid var(--rule); }
-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-th { position: sticky; top: 0; background: var(--paper-2); text-align: left; font: 700 12px var(--sans); color: var(--ink-2); padding: 8px 10px; cursor: pointer; white-space: nowrap; user-select: none; }
-th.sorted::after { content: ' ↓'; } th.sorted.asc::after { content: ' ↑'; }
-td { padding: 7px 10px; border-top: 1px solid var(--rule); vertical-align: top; }
-td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-tr:hover td { background: color-mix(in srgb, var(--paper-2) 50%, transparent); }
-.feel { display: inline-block; width: 64px; height: 8px; background: var(--paper-2); border-radius: 99px; position: relative; vertical-align: middle; margin-right: 6px; }
-.feel i { position: absolute; top: 0; bottom: 0; border-radius: 99px; }
-.feel::after { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--ink-3); }
-.tag { display: inline-block; font: 500 11px var(--mono); padding: 1px 7px; border-radius: 99px; background: var(--paper-2); color: var(--ink-2); }
-/* mind */
-.beliefs { margin: 0; padding-left: 18px; }
-.beliefs li { margin: 4px 0; }
-.goal { margin: 8px 0; }
-.goal .bar i { background: var(--gold); }
-.idgrid { display: grid; grid-template-columns: 110px 1fr; gap: 6px 12px; font-size: 13.5px; }
-.idgrid dt { color: var(--ink-3); }
-.idgrid dd { margin: 0; }
-.story { font: 600 15.5px/1.6 var(--serif); }
-/* log */
-.chips { display: flex; gap: 6px; flex-wrap: wrap; }
-.chip { font: 12px var(--sans); border: 1px solid var(--rule); background: var(--card); color: var(--ink-2); border-radius: 99px; padding: 4px 10px; cursor: pointer; }
-.chip[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
-.chip b { font-weight: 500; opacity: .7; margin-left: 4px; font-family: var(--mono); font-size: 11px; }
-.logbox { height: 70vh; min-height: 420px; overflow: auto; border: 1px solid var(--rule); border-radius: 12px; background: var(--card); position: relative; font-size: 13px; }
-.logbox .spacer { position: relative; }
-.row { position: absolute; left: 0; right: 0; height: 26px; display: grid; grid-template-columns: 148px 84px 92px 1fr; gap: 10px; align-items: center; padding: 0 12px; border-bottom: 1px solid var(--rule); cursor: pointer; white-space: nowrap; }
-.row:hover { background: var(--paper-2); }
-.row .t { font: 11.5px var(--mono); color: var(--ink-3); }
-.row .g { font: 11.5px var(--mono); color: var(--ink-2); }
-.row .x { overflow: hidden; text-overflow: ellipsis; }
-.row mark { background: color-mix(in srgb, var(--gold) 55%, transparent); color: inherit; border-radius: 3px; }
-.row.new { animation: rownew 2.5s ease-out; }
-@keyframes rownew { from { background: color-mix(in srgb, var(--gold) 35%, transparent); } to { background: transparent; } }
-@media (max-width: 720px) { .row { grid-template-columns: 70px 1fr; } .row .t, .row .k { display: none; } }
-.k { font: 500 10.5px var(--mono); padding: 1px 6px; border-radius: 99px; color: #fff; justify-self: start; }
-.detail { margin-top: 8px; display: none; }
-.detail.open { display: block; }
-.detail pre { white-space: pre-wrap; font: 13px/1.55 var(--sans); margin: 4px 0 0; }
-.btn { font: 13px var(--sans); border: 1px solid var(--rule); background: var(--card); color: var(--ink); border-radius: 10px; padding: 7px 12px; cursor: pointer; }
-.btn.on { background: var(--ink); color: var(--paper); }
-.btn.exp { text-decoration: none; background: var(--red); color: #fff6ec; border-color: var(--red); font-weight: 700; white-space: nowrap; }
-.btn.exp:hover { filter: brightness(1.08); }
-.btn.exp small { font-weight: 400; opacity: .85; margin-left: 4px; font-family: var(--mono); font-size: 11px; }
-.loading { position: fixed; inset: 0; display: grid; place-items: center; background: var(--paper); z-index: 99; transition: opacity .5s; }
-.loading .lc { text-align: center; }
-.loading .pbar { width: 240px; height: 4px; background: var(--paper-2); border-radius: 9px; overflow: hidden; margin: 14px auto 6px; }
-.loading .pbar i { display: block; height: 100%; width: 0; background: var(--red); transition: width .2s; }
-.foot { margin-top: 40px; color: var(--ink-3); font-size: 12.5px; }
-</style>
 </head>
 <body>
 <div class="loading" id="loading"><div class="lc"><div class="seal" style="margin:0 auto;width:44px;height:44px;font-size:22px">楽</div><div style="font:800 22px var(--serif);margin-top:10px">Reading his life…</div><div class="pbar"><i id="lp"></i></div><div class="mono muted" id="lt">connecting</div></div></div>
@@ -172,594 +19,307 @@ tr:hover td { background: color-mix(in srgb, var(--paper-2) 50%, transparent); }
   <a class="brand" href="./"><span class="seal">楽</span><b>Life Log</b></a>
   <span class="live" id="live"><span class="dot"></span><span id="liveText">connecting…</span></span>
   <a class="btn exp" id="expTop" href="#" download title="Download the whole raw log.txt, every line since genesis">⬇ Export full log</a>
-  <nav class="tabs"><a href="#now">Now</a><a href="#brain">Brain</a><a href="#numbers">Numbers</a><a href="#people">People</a><a href="#places">Places</a><a href="#mind">Mind</a><a href="#log">Full log</a><a href="./">Watch in town →</a></nav>
-</div></header>
+  <button class="btn theme" id="themeBtn" title="Switch light / dark">◐</button>
+</div>
+<nav class="tabs" id="tabs" aria-label="Views">
+  <a href="#now">Now</a><a href="#brain">Brain</a><a href="#numbers">Numbers</a><a href="#body" data-life="1">Body</a><a href="#health" data-life="1">Health</a><a href="#mind">Mind</a><a href="#memory">Memory</a><a href="#people">People</a><a href="#household" data-life="1">Household</a><a href="#possessions" data-life="1">Possessions</a><a href="#money" data-life="1">Money</a><a href="#world" data-life="1">World</a><a href="#chains" data-ev="1">Cause chains</a><a href="#humanness">Humanness</a><a href="#log">Full log</a><a href="./" class="out">Watch in town →</a>
+</nav>
+<div class="oldserver" id="oldServer" hidden>This resident server predates Persistent Life (no <span class="mono">/api/brain/life</span>): the Body, Health, Household, Possessions, Money and World views will appear once it serves them. Everything else below is read from the log and the mind as before.</div>
+</header>
 <main class="wrap">
-  <section id="now">
-    <div class="hero">
-      <div class="card">
-        <div class="who"><div class="av" id="av">T</div><div><h1 id="name">…</h1><div class="meta" id="idline"></div></div></div>
-        <div class="doing" id="doing"></div>
-        <div class="bubble" id="bubble"></div>
-        <div class="needs" id="needs"></div>
-      </div>
-      <div class="card">
-        <h3>Today's plan <span class="muted mono" id="planSrc"></span></h3>
-        <div class="plan" id="planBar"></div>
-        <ul class="planlist" id="planList"></ul>
-      </div>
+
+<!-- ========================================================= NOW -->
+<section class="view" id="now">
+  <div class="hero">
+    <div class="card">
+      <div class="who"><div class="av" id="av">T</div><div><h1 id="name">…</h1><div class="meta" id="idline"></div></div></div>
+      <div class="doing" id="doing"></div>
+      <div class="nowcal" id="nowCal"></div>
+      <div class="nowwx" id="nowWx"></div>
+      <div class="bubble" id="bubble"></div>
+      <div class="needs" id="needs"></div>
+      <div class="nowbody" id="nowBody"></div>
     </div>
-    <div class="grid g4" style="margin-top:14px" id="stats"></div>
-  </section>
-
-  <section id="brain">
-    <h2>His live brain <small>updates as he lives</small></h2>
-    <p class="sub">Everyone he knows, where he goes, what he believes and wants, and his newest reflections, all drawn from his real memory. A node lights up the moment the log mentions it. Drag to move, scroll to zoom, click a node for details.</p>
-    <div class="brain" id="brainBox">
-      <svg id="graph"></svg>
-      <div class="legend" id="legend"></div>
-      <div class="tools"><button id="gFit">Re-centre</button><button id="gPause">Pause motion</button></div>
-      <div class="info" id="ginfo"></div>
-      <div class="feed" id="feed"></div>
+    <div class="card">
+      <h3>Today: the plan, and what actually happened <span class="muted mono" id="planSrc"></span></h3>
+      <div class="planlanes" id="planBar"></div>
+      <div class="plandiff" id="planDiff"></div>
+      <ul class="planlist" id="planList"></ul>
     </div>
-  </section>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>Why he is doing this <span class="muted mono">cause chain of the current action · event store</span></h3><div id="nowCause"></div></div>
+  <div class="grid g4" style="margin-top:14px" id="stats"></div>
+</section>
 
-  <section id="numbers">
-    <h2>The numbers of his days <small id="numRange"></small></h2>
-    <p class="sub">Computed from every line of the life log since genesis, and recomputed as new lines arrive.</p>
-    <div class="grid g2">
-      <div class="card span2"><h3>Money in and out, per real hour (bars) · recorded wallet (dots)</h3><svg class="chart tall" id="cMoney"></svg></div>
-      <div class="card"><h3>What he chooses to do (decisions)</h3><svg class="chart tall" id="cActs"></svg></div>
-      <div class="card"><h3>His day, hour by hour (game time)</h3><svg class="chart tall" id="cHeat"></svg></div>
-      <div class="card"><h3>Where the money goes</h3><svg class="chart tall" id="cSpend"></svg></div>
-      <div class="card"><h3>Who he talks with (conversations started)</h3><svg class="chart tall" id="cTalk"></svg></div>
-      <div class="card span2"><h3>Life events per real hour</h3><svg class="chart" id="cPulse"></svg></div>
+<!-- ========================================================= BRAIN -->
+<section class="view" id="brain" hidden>
+  <h2>His live brain <small>updates as he lives</small></h2>
+  <p class="sub">Everyone he knows, where he goes, what he believes and wants, and his newest reflections, all drawn from his real memory. A node lights up the moment the log mentions it. Drag to move, scroll to zoom, click a node for details.</p>
+  <div class="brain" id="brainBox">
+    <svg id="graph"></svg>
+    <div class="legend" id="legend"></div>
+    <div class="tools"><button id="gFit">Re-centre</button><button id="gPause">Pause motion</button></div>
+    <div class="info" id="ginfo"></div>
+    <div class="feed" id="feed"></div>
+  </div>
+</section>
+
+<!-- ========================================================= NUMBERS -->
+<section class="view" id="numbers" hidden>
+  <h2>The numbers of his days <small id="numRange"></small></h2>
+  <p class="sub">Computed from every line of the life log since genesis, and recomputed as new lines arrive.</p>
+  <div class="grid g2">
+    <div class="card span2"><h3>Money in and out, per real hour (bars) · recorded wallet (dots)</h3><svg class="chart tall" id="cMoney"></svg><div class="srcnote">log: shift wages, payments, tram fares, rent, shopping · yen per real hour; wallet from ledger/away lines (right axis, as before)</div></div>
+    <div class="card"><h3>What he chooses to do (decisions)</h3><svg class="chart tall" id="cActs"></svg><div class="srcnote">log decision lines · count (hover: game hours planned)</div></div>
+    <div class="card"><h3>His day, hour by hour (game time)</h3><svg class="chart tall" id="cHeat"></svg><div class="srcnote">log decision lines by game hour of the stamp · count</div></div>
+    <div class="card"><h3>Where the money goes</h3><svg class="chart tall" id="cSpend"></svg><div class="srcnote">log payments, shopping, fares, rent · yen, top 12</div></div>
+    <div class="card"><h3>Who he talks with (conversations started)</h3><svg class="chart tall" id="cTalk"></svg><div class="srcnote">log conversations, calls and meet-ups · count; colour = his feeling (mind)</div></div>
+    <div class="card span2"><h3>Life events per real hour</h3><svg class="chart" id="cPulse"></svg><div class="srcnote">every log line · lines per real hour</div></div>
+  </div>
+  <h2>Places &amp; projects</h2>
+  <div class="grid g2">
+    <div><p class="sub">Every arrival in the log, the trip there, and what he spent.</p><div class="tbar"><input type="search" id="plQ" placeholder="Search places…"></div><div class="tw"><table id="plT"></table></div></div>
+    <div><p class="sub">The project buildings he has walked into and looked around.</p><div class="tbar"><input type="search" id="prQ" placeholder="Search projects…"></div><div class="tw"><table id="prT"></table></div></div>
+  </div>
+</section>
+
+<!-- ========================================================= BODY -->
+<section class="view" id="body" hidden>
+  <h2>His body <small>the body module's full truth — he only feels what is in “what he notices”</small></h2>
+  <div class="grid bodygrid" id="bodyView">
+    <div class="card">
+      <div class="scrub"><button class="btn" id="bodyPlay">▶ Replay</button><input type="range" id="bodyScrub" min="0" max="0" value="0" aria-label="day to replay"><button class="btn" id="bodyNow">Now</button><span id="scrubLabel" class="mono"></span></div>
+      <div id="figWrap"></div>
+      <div class="painkey" id="painKey"></div>
+      <p class="sys"><b>Whole-body conditions:</b> <span id="bodySys"></span></p>
+      <div class="srcnote">parts.body.regions (pain 0–10, chronic, conditions, scars); replay uses body.timeline (one sample per game day)</div>
     </div>
+    <div class="card"><div id="regionDetail"></div><h3 style="margin-top:14px">What he notices</h3><ul class="plain" id="bodyFeel"></ul><h3 style="margin-top:14px">What his body allows</h3><div id="bodyLimits"></div></div>
+    <div class="card"><h3>Vitals</h3><div id="vitals"></div><div class="srcnote">parts.body (vital, temperature, sleep, nutrition, weight, fitness), psyche stress, mind needs.energy</div></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>The vital floor <span class="muted mono">he cannot die: at critical severity the rescue path fires</span></h3><div id="floorActs"></div></div>
+  <div class="grid g3" style="margin-top:14px">
+    <div class="card"><h3>Lowest vital per day</h3><svg class="chart short" id="bVital"></svg><div class="srcnote">body.timeline.vitalMin · 0–1</div></div>
+    <div class="card"><h3>Worst pain per day</h3><svg class="chart short" id="bPain"></svg><div class="srcnote">body.timeline.painMax · 0–10</div></div>
+    <div class="card"><h3>Highest temperature per day</h3><svg class="chart short" id="bFever"></svg><div class="srcnote">body.timeline.feverMax · °C</div></div>
+    <div class="card"><h3>Weight</h3><svg class="chart short" id="bWeight"></svg><div class="srcnote">body.timeline.weightKg · kg</div></div>
+    <div class="card"><h3>Fitness</h3><svg class="chart short" id="bFit"></svg><div class="srcnote">body.timeline.fitness · 0–1</div></div>
+    <div class="card"><h3>Steps</h3><svg class="chart short" id="bSteps"></svg><div class="srcnote">body.timeline.steps · steps per game day</div></div>
+  </div>
+</section>
+
+<!-- ========================================================= HEALTH -->
+<section class="view" id="health" hidden>
+  <h2>Health <small>sleep, illness, care, medicine, recovery</small></h2>
+  <div id="healthView">
+  <div class="grid g2">
+    <div class="card"><h3>Sleep: hours each night</h3><svg class="chart" id="hSleep"></svg><div class="srcnote">body.sleep.nights · hours (hover: need, quality, awakenings, causes)</div></div>
+    <div class="card"><h3>Sleep debt</h3><svg class="chart" id="hDebt"></svg><div class="srcnote">body.timeline.debtH · hours owed</div></div>
+    <div class="card"><h3>Sleep quality</h3><svg class="chart short" id="hQual"></svg><div class="srcnote">body.sleep.nights.quality · 0–100%</div></div>
+    <div class="card"><h3>Awakenings per night</h3><svg class="chart short" id="hWake"></svg><div class="srcnote">body.sleep.nights.wakings · count</div></div>
+  </div>
+  <h3 class="sect">Illness &amp; injury history</h3><div class="tw needbody"><table id="hIll"></table></div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card"><h3>Recovery curves</h3><svg class="chart" id="hRecov"></svg><div class="srcnote">body.timeline.conds · severity per condition per day (0–1)</div></div>
+    <div class="card"><h3>Lasting effects</h3><div id="hLasting" class="needbody"></div></div>
+  </div>
+  <h3 class="sect">Care: pharmacy, clinic, ambulance, hospital</h3><p class="sub" id="hCareSum"></p><div class="tw needbody"><table id="hCare"></table></div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card"><h3>Medication</h3><div id="hMeds" class="needbody"></div></div>
+    <div class="card"><h3>Follow-ups, rehab, sick days</h3><div id="hFollow" class="needbody"></div></div>
+    <div class="card"><h3>Food per day</h3><svg class="chart short" id="hFood"></svg><div class="srcnote">body.timeline.kcal · kcal</div></div>
+    <div class="card"><h3>Salt, alcohol, cigarettes</h3><svg class="chart short" id="hNutri"></svg><div class="srcnote">body.timeline · grams / count per day</div></div>
+    <div class="card span2"><h3>Ageing</h3><div id="hAge" class="needbody"></div></div>
+  </div>
+  </div>
+</section>
+
+<!-- ========================================================= MIND -->
+<section class="view" id="mind" hidden>
+  <h2>His mind</h2>
+  <div class="grid g3">
+    <div class="card"><h3>Who he is</h3><dl class="idgrid" id="ident"></dl></div>
+    <div class="card"><h3>Beliefs</h3><ul class="beliefs" id="beliefs"></ul><h3 style="margin-top:14px">Goals</h3><div id="goals"></div></div>
+    <div class="card"><h3>The story so far, in his words</h3><p class="story" id="story"></p></div>
+  </div>
+  <div class="lifeblock">
+  <h2>Feeling <small>psyche: affect, set point, what moves it</small></h2>
+  <div class="grid g2">
+    <div class="card"><h3>Now</h3><div id="affNow" class="needpsyche"></div><h3 style="margin-top:10px">What pulls his mood right now</h3><svg class="chart" id="affParts"></svg><div class="srcnote">psyche.affect.target.parts · contribution to target valence</div></div>
+    <div class="card"><h3>Recent moments that moved it</h3><ul class="plain scrolly" id="impulses"></ul><div class="srcnote">psyche.affect.impulses · Δ valence</div></div>
+    <div class="card span2"><h3>Mood, day by day</h3><svg class="chart" id="affDaily"></svg><div class="srcnote">psyche.affect.daily · mean valence (−1…+1), band = the day's min–max, dashed = set point</div>
+      <div class="moodstrip" id="moodStrip"></div><div class="srcnote">each day's dominant mood label (colour = valence; hover for the label)</div></div>
+    <div class="card"><h3>Arousal &amp; stress</h3><svg class="chart short" id="affAro"></svg><div class="srcnote">psyche.affect.daily · 0–1</div></div>
+    <div class="card"><h3>Mood labels</h3><svg class="chart short" id="moodLabels"></svg><div class="srcnote">psyche.affect.daily · days per label</div></div>
+    <div class="card span2"><h3>The last 72 game hours</h3><svg class="chart short" id="affHours"></svg><div class="srcnote">psyche.affect.timeline · hourly</div></div>
+  </div>
+  <h2>Drives &amp; habits</h2>
+  <div class="grid g2">
+    <div class="card"><h3>Drives now</h3><svg class="chart" id="drives"></svg><div class="srcnote">psyche.drives.now · 0–1 (boredom & repetition in sand, novelty in gold)</div></div>
+    <div class="card"><h3>How samey his days are</h3><svg class="chart" id="repSeries"></svg><div class="srcnote">psyche.drives.repetitionSeries · 0–1</div><h3>New to him lately</h3><ul class="plain" id="novel"></ul></div>
+    <div class="card span2"><h3>Habit automaticity</h3><svg class="chart" id="habitCurves"></svg><div class="srcnote">psyche.habits[].curve · automaticity 0–1 (top 6)</div></div>
+  </div>
+  <div class="tw needpsyche" style="margin-top:14px"><table id="habitT"></table></div>
+  <h2>Personality <small>Big Five, seeded from his identity, drifting only with evidence</small></h2>
+  <div class="grid g2">
+    <div class="card"><svg class="chart short" id="big5"></svg><div class="srcnote">psyche.personality · dot = now, dashed = seed, shaded = ±1 SD</div><ul class="plain small" id="seedHits"></ul></div>
+    <div class="card"><h3>Drift events</h3><ul class="plain" id="drift"></ul></div>
+  </div>
+  <h2>Expectations, surprises, theories</h2>
+  <div class="grid g2">
+    <div class="card"><h3>Surprise over time</h3><svg class="chart short" id="surprise"></svg><div class="srcnote">psyche.expectations.resolved · surprise 0–1</div></div>
+    <div class="card"><h3>Theories he has formed</h3><div id="theories" class="needpsyche"></div><div class="srcnote">psyche.theories · each square a test (green held, red failed)</div></div>
+  </div>
+  <div class="tw" style="margin-top:14px"><table id="expT"></table></div>
+  <h2>Reflection chains <small>event → reflection → change → later decision</small></h2>
+  <div id="reflChains" class="needpsyche"></div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card"><h3>Reflections per day</h3><svg class="chart short" id="reflPerDay"></svg><div class="srcnote">psyche.reflection.perDay · deep + brief</div></div>
+    <div class="card"><h3>Proposals awaiting his mind</h3><ul class="plain" id="proposals"></ul><h3>Likes &amp; dislikes (as lived)</h3><ul class="plain" id="prefs"></ul></div>
+    <div class="card span2"><h3>How he talks</h3><div id="speech"></div></div>
+  </div>
+</div>
   </section>
 
-  <section id="people">
-    <h2>People he knows <small id="pplCount"></small></h2>
-    <p class="sub">From his relationship memory: how he met them, how he feels (−5 to +5), how often they've talked, and the last words between them.</p>
-    <div class="tbar"><input type="search" id="pplQ" placeholder="Search people, notes, last words…"></div>
-    <div class="tw"><table id="pplT"></table></div>
-  </section>
+<!-- ========================================================= MEMORY -->
+<section class="view" id="memory" hidden>
+  <h2>Memory <small>episodes, strength and decay, recall, chapters, the grounding gate</small></h2>
+  <div class="lifeblock">
+  <div class="card searchcard"><h3>Search his memory</h3><div class="tbar"><input type="search" id="msQ" placeholder="e.g. rain broth Omar, the scooter, Keiko's call…"><button class="btn" id="msGo">Search</button></div><div id="msOut"></div><div class="srcnote">/api/brain/memory/search · read-only (searching never strengthens a memory)</div></div>
+  <div class="grid g4" id="memStats" style="margin-top:14px"></div>
+  <div class="grid g3" style="margin-top:14px">
+    <div class="card"><h3>Kinds of memory</h3><svg class="chart" id="memKinds"></svg><div class="srcnote">memory.byKind · episodes</div></div>
+    <div class="card"><h3>Strength now</h3><svg class="chart" id="memHist"></svg><div class="srcnote">memory.strengthHistogram · retention bins</div></div>
+    <div class="card"><h3>How they fade</h3><svg class="chart" id="memDecay"></svg><div class="srcnote">memory.decayCurves · retention at +1 day … +1 year without recall</div></div>
+  </div>
+  <h3 class="sect">Fading</h3><div class="tw needmem"><table id="fadeT"></table></div>
+  <h3 class="sect">Involuntary recalls and their cues</h3>
+  <div class="grid g2"><div class="tw needmem"><table id="recT"></table></div><div class="card"><h3>Recalls per day</h3><svg class="chart short" id="recDay"></svg><div class="srcnote">memory.recallsPerDay</div><h3>Consolidation nights</h3><svg class="chart short" id="consol"></svg><div class="srcnote">memory.consolidation · memories per night</div></div></div>
+  <h2>Who he is, in chapters</h2>
+  <div class="grid g2"><div class="card"><h3>Core self</h3><div id="core" class="needmem"></div><h3>Lately</h3><div id="lately"></div></div><div class="card"><h3>Chapters</h3><div id="chapters" class="scrolly tallscroll"></div></div></div>
+  <h2>Retold memories <small>reconsolidation: original vs what he remembers now</small></h2>
+  <div id="recon" class="needmem"></div>
+  <h2>The grounding gate <small>what he tried to invent, and how it was corrected</small></h2>
+  <p class="sub" id="gateStats"></p>
+  <div class="tw needmem"><table id="gateT"></table></div>
+  <div class="grid g2" style="margin-top:14px"><div class="card"><h3>People proposed by the gate</h3><ul class="plain" id="gateProps"></ul><h3>The repetition guard</h3><div id="repGuard"></div></div><div class="card"><h3>Facts he knows</h3><div class="tw short"><table id="semT"></table></div><p class="muted" id="backfill"></p></div></div>
+  </div>
+  <h2>Memories in his mind <small class="mono" id="memCount"></small></h2>
+  <div class="tbar"><input type="search" id="memQ" placeholder="Search memories…"><select id="memK"><option value="">All kinds</option><option value="refl">Reflections</option><option value="day">Day summaries</option><option value="thought">Thoughts</option></select></div>
+  <div class="tw"><table id="memT"></table></div>
+</section>
 
-  <section id="places">
-    <h2>Places &amp; projects</h2>
-    <div class="grid g2">
-      <div><p class="sub">Every arrival in the log, the trip there, and what he spent.</p><div class="tbar"><input type="search" id="plQ" placeholder="Search places…"></div><div class="tw"><table id="plT"></table></div></div>
-      <div><p class="sub">The project buildings he has walked into and looked around.</p><div class="tbar"><input type="search" id="prQ" placeholder="Search projects…"></div><div class="tw"><table id="prT"></table></div></div>
-    </div>
-  </section>
+<!-- ========================================================= PEOPLE -->
+<section class="view" id="people" hidden>
+  <div class="lifeblock">
+  <h2>People <small id="regCount"></small></h2>
+  <div class="tbar"><input type="search" id="regQ" placeholder="Search the registry…"><select id="regRing"><option value="">Every circle</option><option value="inner">Inner</option><option value="middle">Middle</option><option value="crowd">Crowd</option></select></div>
+  <div class="tw needsocial"><table id="regT"></table></div>
+  <div class="card" style="margin-top:14px" id="personDetail"></div>
+  <h2>His social network <small id="netLabel"></small></h2>
+  <div class="card"><div class="scrub"><span class="muted">time</span><input type="range" id="netSlider" min="0" max="0" value="0" aria-label="network snapshot"></div><div id="netBox"><svg id="netSvg" class="netsvg"></svg></div><div class="srcnote">social.network snapshots (ties to him, width = closeness 0–30) + social.nn (dashed: their ties to each other) · colour = their feeling · click a person</div></div>
+  <h2>Promises <small>the commitments ledger</small></h2>
+  <p class="sub" id="comStats"></p>
+  <div class="grid g2"><div class="card"><h3>Outcomes and their reasons</h3><svg class="chart" id="comReasons"></svg><div class="srcnote">social.commitments.stats.byReason · count</div></div><div class="card"><h3>Who reaches out</h3><p id="contactStats"></p><svg class="chart short" id="contactIntent"></svg><div class="srcnote">social.contact.byIntent · why they got in touch</div></div></div>
+  <div class="tw" style="margin-top:14px"><table id="comT"></table></div>
+  <div class="grid g2" style="margin-top:14px"><div class="card"><h3>Phone &amp; messages</h3><div id="phone"></div><h3>Calls</h3><ul class="plain" id="callLog"></ul></div><div class="card"><h3>News that travels</h3><ul class="plain scrolly" id="news"></ul></div></div>
+  </div>
+  <h2>People he knows (his own memory) <small id="pplCount"></small></h2>
+  <p class="sub">From his relationship memory: how he met them, how he feels (−5 to +5), how often they've talked, and the last words between them.</p>
+  <div class="tbar"><input type="search" id="pplQ" placeholder="Search people, notes, last words…"></div>
+  <div class="tw"><table id="pplT"></table></div>
+</section>
 
-  <section id="mind">
-    <h2>His mind</h2>
-    <div class="grid g3">
-      <div class="card"><h3>Who he is</h3><dl class="idgrid" id="ident"></dl></div>
-      <div class="card"><h3>Beliefs</h3><ul class="beliefs" id="beliefs"></ul><h3 style="margin-top:14px">Goals</h3><div id="goals"></div></div>
-      <div class="card"><h3>The story so far, in his words</h3><p class="story" id="story"></p></div>
-    </div>
-    <h3 style="margin:22px 0 8px;font:700 13px var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)">Memories <span class="mono" id="memCount"></span></h3>
-    <div class="tbar"><input type="search" id="memQ" placeholder="Search memories…"><select id="memK"><option value="">All kinds</option><option value="refl">Reflections</option><option value="day">Day summaries</option><option value="thought">Thoughts</option></select></div>
-    <div class="tw"><table id="memT"></table></div>
-  </section>
+<!-- ========================================================= HOUSEHOLD -->
+<section class="view" id="household" hidden>
+  <h2>Household <small>the kitchen as it really is, and as he believes it is</small></h2>
+  <div class="grid g3 needhome" id="invGrid"></div>
+  <div class="grid g2" style="margin-top:14px"><div class="card"><h3>Running low, forgotten, to buy</h3><div id="lowList"></div><h3>Where his belief is wrong</h3><ul class="plain" id="bvt"></ul></div><div class="card"><h3>Spending on the home</h3><div class="kv" id="homeSpend"></div><h3>Reading</h3><div id="reading"></div></div></div>
+  <h3 class="sect">Shopping: the list vs what he bought <span id="tripKey"></span></h3><div class="tw"><table id="tripT"></table></div>
+  <h3 class="sect">Food waste</h3><p class="sub" id="wasteSum"></p>
+  <div class="grid g2"><div class="tw"><table id="wasteT"></table></div><div class="card"><h3>Why it was thrown away</h3><svg class="chart short" id="wasteWhy"></svg><div class="srcnote">home.waste.recent · count</div></div></div>
+  <h2>Cooking</h2><p class="sub" id="cookSum"></p>
+  <div class="grid g2"><div class="card"><h3>Practice per dish</h3><svg class="chart" id="cookPractice"></svg><div class="srcnote">home.cooking.practice · times cooked</div></div><div class="card"><h3>Dish quality</h3><svg class="chart" id="cookQ"></svg><div class="srcnote">home.cooking.recent · 0–1</div></div></div>
+  <h2>Chores</h2>
+  <div class="grid g3"><div class="card"><h3>Laundry</h3><div id="laundry"></div></div><div class="card"><h3>Cleaning &amp; dishes</h3><div id="chores"></div></div><div class="card"><h3>Rubbish</h3><div id="rubbish"></div></div></div>
+  <h2>Utilities</h2><p class="sub" id="utilToday"></p><div class="tw"><table id="utilT"></table></div>
+</section>
 
-  <section id="log">
-    <h2>The full life log <small id="logCount"></small></h2>
-    <p class="sub">Every line since genesis. Search with plain words, or a /regular expression/. Click a line to read it whole.</p>
-    <div class="tbar"><input type="search" id="logQ" placeholder="Search the whole life…"><button class="btn on" id="tailBtn" title="Keep the newest line in view">Live tail</button><button class="btn" id="oldBtn">Genesis ↑</button><a class="btn exp" id="expLog" href="#" download title="Download the whole raw log.txt, every line since genesis">⬇ Export full log since genesis</a><select id="logOrder"><option value="new">Newest first</option><option value="old">Oldest first</option></select></div>
-    <div class="tbar chips" id="chips"></div>
-    <div class="logbox" id="logbox"><div class="spacer" id="spacer"></div></div>
-    <div class="card detail" id="detail"></div>
-  </section>
-  <p class="foot">Everything here is read live from the resident server: <span class="mono">/api/brain/logfile</span>, <span class="mono">/api/brain/mind</span> and <span class="mono">/api/brain/presence</span>. Nothing is made up; numbers come straight from the log.</p>
+<!-- ========================================================= POSSESSIONS -->
+<section class="view" id="possessions" hidden>
+  <h2>His scooter</h2>
+  <div class="card" id="scooter"></div>
+  <h2>Everything he owns</h2>
+  <div class="tbar"><input type="search" id="possQ" placeholder="Search possessions…"></div>
+  <div class="grid g3 needhome" id="possGrid"></div>
+</section>
+
+<!-- ========================================================= MONEY -->
+<section class="view" id="money" hidden>
+  <h2>Money <small>the economy module's books — he only knows what he has seen</small></h2>
+  <div class="grid g5 needeco" id="acc"></div>
+  <div class="grid g3" style="margin-top:14px">
+    <div class="card"><h3>Cash</h3><svg class="chart short" id="mCash"></svg><div class="srcnote">economy.timeline · yen at day end</div></div>
+    <div class="card"><h3>Bank</h3><svg class="chart short" id="mBank"></svg><div class="srcnote">economy.timeline · yen at day end</div></div>
+    <div class="card"><h3>IC card</h3><svg class="chart short" id="mIc"></svg><div class="srcnote">economy.timeline · yen at day end</div></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>Reconciliation <span class="muted mono">one tick per day: books balance (green) or not (red)</span></h3><div id="mRecon"></div></div>
+  <div class="grid g2" style="margin-top:14px"><div class="card"><h3>Spending by category, per month</h3><svg class="chart tall" id="mBudget"></svg><div class="srcnote">economy.budget · yen (top 7 categories + other)</div></div><div class="card"><h3>Income per month</h3><div class="kv" id="budIncome"></div></div></div>
+  <h3 class="sect">The ledger <small class="mono" id="ledNote"></small></h3><div class="tbar"><input type="search" id="ledQ" placeholder="Search the ledger…"></div><div class="tw"><table id="ledT"></table></div>
+  <div class="grid g2" style="margin-top:14px"><div><h3 class="sect">Bills</h3><div class="tw"><table id="billT"></table></div></div><div class="card"><h3>Coming up</h3><ul class="plain" id="billSched"></ul></div></div>
+  <h3 class="sect">Wages &amp; payslips</h3><p class="sub" id="wageNow"></p><div class="tw"><table id="slipT"></table></div>
+  <div class="grid g2" style="margin-top:14px"><div class="card"><h3>Price index</h3><svg class="chart" id="mCpi"></svg><div class="srcnote">economy.prices.published · index (base month = 1)</div></div><div class="card"><h3>Prices at every place</h3><div class="tw short"><table id="menuT"></table></div></div></div>
+  <h2>Ramen Hoshi <small>his workplace's customers and books</small></h2>
+  <div class="grid g2"><div class="card"><h3>Customers</h3><svg class="chart" id="shopCust"></svg><div class="srcnote">economy.shop.days · customers per day</div><div id="shopHourly"></div></div><div class="card"><h3>Profit</h3><svg class="chart" id="shopProfit"></svg><div class="srcnote">economy.shop.days · yen per day</div></div></div>
+  <div class="grid g2" style="margin-top:14px"><div class="tw"><table id="shopMonths"></table></div><div class="card"><h3>Extra shifts offered</h3><ul class="plain" id="offers"></ul></div></div>
+  <div class="card" style="margin-top:14px"><h3>Rent, tax, insurance, pension</h3><div id="mMisc"></div></div>
+</section>
+
+<!-- ========================================================= WORLD -->
+<section class="view" id="world" hidden>
+  <h2>The world <small>calendar, climate, the town</small></h2>
+  <div class="grid g2"><div class="card"><div id="wNow" class="needlife"></div></div><div class="card"><h3>Forecast</h3><div id="forecast" class="needworld"></div></div></div>
+  <div class="card" style="margin-top:14px"><h3>Calendar <span class="muted mono">holidays, season periods, his birthday, weather, notable events</span></h3><div id="wCal"></div></div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card"><h3>Temperature vs the normal</h3><svg class="chart" id="wTemp"></svg><div class="srcnote">world.days (climate.day) · °C; dashed = monthly normal mean</div></div>
+    <div class="card"><h3>Rain</h3><svg class="chart" id="wRain"></svg><div class="srcnote">world.days · mm per day</div></div>
+    <div class="card"><h3>Months vs normals</h3><div class="tw short"><table id="wNormals"></table></div><div class="srcnote">normals scaled to the days covered</div></div>
+    <div class="card"><h3>Typhoons &amp; the rainy season</h3><ul class="plain" id="typhoons"></ul></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>Town news</h3><ul class="plain scrolly" id="townNews"></ul></div>
+  <h2>Event-store explorer <small id="exCount"></small></h2>
+  <div class="tbar"><select id="exType"></select><input type="search" id="exActor" placeholder="actor…"><input type="search" id="exPlace" placeholder="place…"><input type="search" id="exQ" placeholder="text, id, effects…"></div>
+  <div id="evExplorer"><div class="tw"><table id="exT"></table></div></div>
+</section>
+
+<!-- ========================================================= CHAINS -->
+<section class="view" id="chains" hidden>
+  <h2>Cause chains <small>why anything happened, and what it led to</small></h2>
+  <div class="tbar"><input type="search" id="chainId" placeholder="event id, e.g. e1351-55"><select id="chainDepth"><option value="2">depth 2</option><option value="3" selected>depth 3</option><option value="4">depth 4</option><option value="5">depth 5</option></select><button class="btn" id="chainGo">Show</button></div>
+  <div id="chainGraph"></div>
+  <h3 class="sect">Recent events with causes and effects</h3><ul class="plain" id="chainPicks"></ul>
+</section>
+
+<!-- ========================================================= HUMANNESS -->
+<section class="view" id="humanness" hidden>
+  <h2>Humanness <small>the plan's §13 metrics, computed here from the log, the events and the modules</small></h2>
+  <p class="sub">Each card shows the latest full game month, its target and the forensics baseline, and the trend per game month since genesis.</p>
+  <div class="grid g3" id="humCards"></div>
+  <h3 class="sect">Per game month</h3><div class="tw"><table id="humT"></table></div>
+</section>
+
+<!-- ========================================================= LOG -->
+<section class="view" id="log" hidden>
+  <h2>The full life log <small id="logCount"></small></h2>
+  <p class="sub">Every line since genesis. Search with plain words, or a /regular expression/. Click a line to read it whole.</p>
+  <div class="tbar"><input type="search" id="logQ" placeholder="Search the whole life…"><button class="btn on" id="tailBtn" title="Keep the newest line in view">Live tail</button><button class="btn" id="oldBtn">Genesis ↑</button><a class="btn exp" id="expLog" href="#" download title="Download the whole raw log.txt, every line since genesis">⬇ Export full log since genesis</a><select id="logOrder"><option value="new">Newest first</option><option value="old">Oldest first</option></select></div>
+  <div class="tbar chips" id="chips"></div>
+  <div class="logbox" id="logbox"><div class="spacer" id="spacer"></div></div>
+  <div class="card detail" id="detail"></div>
+</section>
+
+<p class="foot">Everything here is read live from the resident server: <span class="mono">/api/brain/logfile</span>, <span class="mono">/mind</span>, <span class="mono">/presence</span>, <span class="mono">/archive</span>, <span class="mono">/life</span>, <span class="mono">/events</span>, <span class="mono">/chain</span> and <span class="mono">/memory/search</span>. Nothing is made up: numbers come straight from the log, the event store and each life module's own record. He is a simulated person: a language model given a body, a home and a town, who never sees this page.</p>
 </main>
-<script>
-'use strict';
-const API = (() => { try { const q = new URLSearchParams(location.search).get('server'); if (q) return q.replace(/\/+$/, ''); } catch {} return location.origin; })();
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const yen = (n) => '¥' + Math.round(n).toLocaleString('en-US');
-const hhmm = (h) => { h = ((h % 24) + 24) % 24; const m = Math.round(h * 60); return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
-const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const tip = $('tip');
-function showTip(e, html) { tip.innerHTML = html; tip.style.display = 'block'; const x = Math.min(innerWidth - 330, e.clientX + 14); tip.style.left = x + 'px'; tip.style.top = (e.clientY + 14) + 'px'; }
-function hideTip() { tip.style.display = 'none'; }
-
-// ============================================================== the log: fetched whole, then tailed
-const KINDS = {
-  decide: { label: 'Decisions', color: '#3a6ea5' }, arrive: { label: 'Arrivals', color: '#5d8a3a' }, tram: { label: 'Tram', color: '#2f7d78' },
-  pay: { label: 'Spending', color: '#c8432b' }, earn: { label: 'Wages', color: '#d9a521' }, talk: { label: 'Conversations', color: '#7d4e8c' },
-  speech: { label: 'Spoken words', color: '#9a5fb0' }, reflect: { label: 'Reflections', color: '#b88a4a' }, thought: { label: 'Thoughts', color: '#a0743a' },
-  plan: { label: 'Day plans', color: '#4b7fb8' }, story: { label: 'Story so far', color: '#8c6d3f' }, project: { label: 'Projects', color: '#3f8a7a' },
-  away: { label: 'While away', color: '#6b6b8a' }, scooter: { label: 'Scooter rides', color: '#e07a2e' }, rent: { label: 'Rent', color: '#a8452f' }, ledger: { label: 'Ledger', color: '#5a7a4a' }, system: { label: 'Server', color: '#7a7066' }, error: { label: 'Errors / quota', color: '#9a3a2a' }, other: { label: 'Other', color: '#8a7b6a' },
-};
-const L = { entries: [], bytes: 0, size: 0, me: 'Takeshi Moriyama', dec: new TextDecoder('utf-8'), rest: '' };
-
-function classify(e) {
-  const t = e.text, me = L.me;
-  let m;
-  if (t.startsWith('[server]')) return (e.kind = 'system');
-  if (t.startsWith('[groq]') || t.startsWith('[error]')) return (e.kind = 'error');
-  if (t.startsWith('[llm]')) return (e.kind = 'system');
-  if (t.startsWith('[ledger]')) { const w = t.match(/→ ¥([\d,]+)/); if (w) e.wallet = +w[1].replace(/,/g, ''); return (e.kind = 'ledger'); }
-  if ((m = t.match(/^· .+? pays rent ¥([\d,]+)/))) { e.amount = +m[1].replace(/,/g, ''); return (e.kind = 'rent'); }
-  if ((m = t.match(/^· .+? rides the scooter from (.+?) to (.+?) \((\d+) min\)/))) { e.from = m[1]; e.to = m[2]; e.mins = +m[3]; return (e.kind = 'scooter'); }
-  if (t.startsWith('[genesis]')) return (e.kind = 'system');
-  if (t.startsWith('[body]')) return (e.kind = 'system');
-  if (t.startsWith('story so far:')) return (e.kind = 'story');
-  if ((m = t.match(/^· .+? arrives at (.+?)(?: \((\d+) min on the way\))?$/))) { e.place = m[1]; e.mins = m[2] ? +m[2] : null; return (e.kind = 'arrive'); }
-  if ((m = t.match(/^· .+? takes the (.+?) from (.+?) to (.+?) \(¥(\d+)\)/))) { e.line = m[1]; e.from = m[2]; e.to = m[3]; e.amount = +m[4]; return (e.kind = 'tram'); }
-  if ((m = t.match(/^· .+? pays ¥([\d,]+) at (.+)$/))) { e.amount = +m[1].replace(/,/g, ''); e.place = m[2]; return (e.kind = 'pay'); }
-  if ((m = t.match(/^· .+? ends the shift \(earned ¥([\d,]+)\)/))) { e.amount = +m[1].replace(/,/g, ''); return (e.kind = 'earn'); }
-  if ((m = t.match(/^· .+? starts talking with (.+)$/))) { e.person = m[1]; e.start = true; return (e.kind = 'talk'); }
-  if ((m = t.match(/^· .+? and (.+?) part(?: \((.+)\))?$/))) { e.person = m[1]; return (e.kind = 'talk'); }
-  if ((m = t.match(/^· .+? looks around "(.+?)"/))) { e.project = m[1]; return (e.kind = 'project'); }
-  if (t.startsWith('· ')) return (e.kind = 'other');
-  if ((m = t.match(/^(.+?) reflects: “/))) return (e.kind = 'reflect');
-  if ((m = t.match(/^(.+?) thinks: “/))) return (e.kind = 'thought');
-  if (t.includes(' — while away (')) { const w = t.match(/\[wallet ¥([\d,]+)\]/); if (w) e.wallet = +w[1].replace(/,/g, ''); return (e.kind = 'away'); }
-  if ((m = t.match(/^(.+?) plans the day/))) return (e.kind = 'plan');
-  if ((m = t.match(/^([^:“]+?)(?: → ([^:“]+?))?: “/))) { e.speaker = m[1]; e.to = m[2] || null; return (e.kind = 'speech'); }
-  if ((m = t.match(/^(.+?) looks around "(.+?)" for ([\d.]+) h/))) { e.project = m[2]; e.hours = +m[3]; e.act = 'project'; return (e.kind = 'decide'); }
-  if (t.startsWith(me + ' ') || /^[A-Z][^ ]+ [A-Z][^ ]+ (goes|heads|sits|browses|grabs|walks|climbs|stays|falls|gets)/.test(t)) {
-    const h = t.match(/ for ([\d.]+) h\b/); e.hours = h ? +h[1] : null;
-    e.act = actOf(t); const p = t.match(/ at ([A-Z][^(·]+?) for [\d.]+ h/); if (p) e.place = p[1].trim();
-    return (e.kind = 'decide');
-  }
-  return (e.kind = 'other');
-}
-const ACTS = [
-  ['work', /heads to work|goes to work|back to work/], ['sleep', /goes to bed|falls asleep|goes to sleep/], ['home', /goes home/], ['eat', /goes to eat|grabs street food|eat at|gets a bite/],
-  ['cafe', /gets a coffee|coffee at|café/], ['bench', /sits on a bench/], ['river', /sits by the river|riverside/], ['shrine', /climbs to the shrine|shrine/], ['park', /walks in the park|park/],
-  ['shop', /browses/], ['square', /square/], ['beach', /beach|sea/], ['garden', /garden|koi/], ['stay', /stays put/], ['project', /looks around/],
-];
-function actOf(t) { for (const [k, re] of ACTS) if (re.test(t)) return k; return 'other'; }
-const ACT_COLOR = { work: '#3a6ea5', home: '#8c6d3f', sleep: '#4a4e6e', eat: '#c8432b', cafe: '#a0743a', bench: '#5d8a3a', river: '#2f7d78', shrine: '#b8452f', park: '#6c9a3f', shop: '#d9a521', square: '#9a5fb0', beach: '#3f8fb0', garden: '#4f9a6a', stay: '#8a7b6a', project: '#3f8a7a', other: '#a89a88' };
-const ACT_LABEL = { work: 'Work', home: 'Home', sleep: 'Sleep', eat: 'Eating out', cafe: 'Café', bench: 'Bench', river: 'River', shrine: 'Shrine', park: 'Park', shop: 'Shopping', square: 'Square', beach: 'Beach', garden: 'Garden', stay: 'Stays put', project: 'Projects', other: 'Other' };
-
-function parseChunk(text, fresh) {
-  const lines = text.split('\n'), out = [];
-  for (const line of lines) {
-    if (!line) continue;
-    const m = line.match(/^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) \| ([A-Za-z-]{3} [\d-]{2}:[\d-]{2}) \| (.*)$/);
-    if (!m) { const last = out[out.length - 1] || L.entries[L.entries.length - 1]; if (last) last.text += '\n' + line.trim(); continue; }
-    const e = { i: L.entries.length + out.length, wall: m[1], ts: Date.parse(m[1].replace(' ', 'T') + 'Z'), game: m[2], gh: gameHour(m[2]), text: m[3], fresh };
-    classify(e); e.lc = e.text.toLowerCase(); out.push(e);
-  }
-  return out;
-}
-function gameHour(g) { const m = g.match(/(\d\d):(\d\d)$/); return m ? +m[1] + +m[2] / 60 : null; }
-
-async function fetchLog(progress) {
-  for (;;) {
-    const r = await fetch(`${API}/api/brain/logfile?from=${L.bytes}`, { cache: 'no-store' });
-    if (!r.ok) throw new Error('log ' + r.status);
-    L.size = +r.headers.get('x-log-size') || 0; const end = +r.headers.get('x-log-end') || L.size;
-    const buf = await r.arrayBuffer();
-    if (end < L.bytes) { L.bytes = 0; L.entries = []; L.rest = ''; continue; } // the file was replaced: read again
-    L.bytes = end;
-    const text = L.rest + L.dec.decode(buf, { stream: true });
-    const cut = text.lastIndexOf('\n'); L.rest = cut < 0 ? text : text.slice(cut + 1);
-    const got = cut < 0 ? [] : parseChunk(text.slice(0, cut), !progress);
-    if (got.length) L.entries.push(...got);
-    if (progress) progress(L.bytes / Math.max(1, L.size));
-    if (L.bytes >= L.size) return got;
-  }
-}
-
-// ============================================================== live state
-const S = { mind: null, presence: null, body: null, lastOk: 0 };
-async function getJSON(p) { const r = await fetch(API + p, { cache: 'no-store' }); if (!r.ok) throw new Error(p + ' ' + r.status); return r.json(); }
-function serverGameTime(p) { const c = p.clock; return c.gameTime + Math.max(0, Date.now() - c.serverNow) / 1000 / (c.secondsPerHour || 30); }
-const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
-function renderNow() {
-  const p = S.presence, m = S.mind; if (!p) return;
-  const r = p.resident, id = m?.identity || {};
-  L.me = r.name || L.me;
-  $('name').textContent = r.name; $('av').textContent = (r.name || 'T')[0];
-  $('idline').textContent = [id.age && `${id.age}`, id.pronouns, id.origin && `from ${id.origin}`, `counter staff at ${r.work?.name || 'his work'}`].filter(Boolean).join(' · ');
-  const t = serverGameTime(p), day = Math.floor(t / 24) + 1, dow = p.clock.dow;
-  $('doing').innerHTML = `<b>${esc(cap(r.doing || r.activity || ''))}</b> <span class="muted">· Day ${day}, ${DAYS[dow] || ''} ${hhmm(t - Math.floor(t / 24) * 24)} · ${esc(p.clock.weather || '')}</span>`;
-  const bub = (p.bubbles || []).filter((b) => b.untilMs > Date.now()).slice(-2);
-  const bb = $('bubble'); if (bub.length || p.chat) { bb.style.display = 'block'; bb.innerHTML = (p.chat ? `<span class="muted">Talking with</span> <b>${esc(p.chat.name)}</b>${p.chat.job ? ` <span class="muted">(${esc(p.chat.job)})</span>` : ''}<br>` : '') + bub.map((b) => `<span class="muted">${b.who === 'me' ? esc(r.name.split(' ')[0]) : esc(p.chat?.name?.split(' ')[0] || 'them')}:</span> “${esc(b.text)}”`).join('<br>'); } else bb.style.display = 'none';
-  const n = S.body?.needs || {};
-  $('needs').innerHTML = [['Fed', 1 - (n.hunger ?? 0)], ['Rested', n.energy ?? 0], ['Social', 1 - (n.social ?? 0)], ['Fun', 1 - (n.fun ?? 0)]].map(([k, v]) => `<span>${k}</span><div class="bar"><i style="width:${Math.round(Math.max(0, Math.min(1, v)) * 100)}%"></i></div><span class="mono">${Math.round(v * 100)}%</span>`).join('');
-  // plan
-  const pl = m?.plan, blocks = pl?.blocks || [], h = t - Math.floor(t / 24) * 24;
-  $('planSrc').textContent = pl ? `day ${pl.day}${pl.src ? ' · ' + pl.src : ''}` : '';
-  if (blocks.length) {
-    const a = blocks[0].from, z = Math.max(blocks[blocks.length - 1].to, a + 1);
-    $('planBar').innerHTML = blocks.map((b) => `<div style="flex:${Math.max(0.01, b.to - b.from)};background:${ACT_COLOR[actOfPlan(b.do)] || '#a89a88'}" title="${esc(`${hhmm(b.from)}–${hhmm(b.to)} ${b.do}: ${b.intent || ''}`)}">${esc(b.do.replace(/^(eat|cafe|shop):/, ''))}</div>`).join('') + (h >= a && h <= z ? `<span class="now" style="left:${((h - a) / (z - a)) * 100}%"></span>` : '');
-    $('planList').innerHTML = blocks.map((b) => `<li class="${h >= b.from && h < b.to ? 'cur' : ''}"><span class="mono">${hhmm(b.from)}–${hhmm(b.to)}</span><span>${esc(b.do)} · <span class="muted">${esc(b.intent || '')}</span>${b.say ? ` <i class="muted">“${esc(b.say)}”</i>` : ''}</span></li>`).join('');
-  } else { $('planBar').innerHTML = ''; $('planList').innerHTML = '<li class="muted">No plan yet today.</li>'; }
-}
-function actOfPlan(d) { d = String(d || ''); if (d.startsWith('eat')) return 'eat'; if (d.startsWith('cafe')) return 'cafe'; if (d.startsWith('shop')) return 'shop'; return ACT_COLOR[d] ? d : d === 'visit' ? 'project' : 'other'; }
-const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
-
-// ============================================================== aggregates (from the whole log)
-function aggregate() {
-  const E = L.entries, A = { earned: 0, spent: 0, tram: 0, talks: 0, decisions: 0, words: 0, places: new Map(), projects: new Map(), acts: new Map(), heat: new Map(), spend: new Map(), talk: new Map(), hours: new Map(), wallet: [] };
-  for (const e of E) {
-    if (e.kind === 'earn') { A.earned += e.amount; bump(A.hours, hourKey(e.ts), 'earn', e.amount); }
-    else if (e.kind === 'pay') { A.spent += e.amount; addMap(A.spend, e.place, e.amount); bump(A.hours, hourKey(e.ts), 'spend', e.amount); const p = place(A, e.place); p.spent += e.amount; }
-    else if (e.kind === 'rent') { A.spent += e.amount; addMap(A.spend, 'Rent', e.amount); bump(A.hours, hourKey(e.ts), 'spend', e.amount); }
-    else if (e.kind === 'scooter') A.scooter = (A.scooter || 0) + 1;
-    else if (e.kind === 'tram') { A.tram++; A.spent += e.amount; addMap(A.spend, 'Tram fares', e.amount); bump(A.hours, hourKey(e.ts), 'spend', e.amount); }
-    else if (e.kind === 'arrive') { const p = place(A, e.place); p.n++; if (e.mins != null) { p.mins += e.mins; p.mn++; } p.last = e.ts; }
-    else if (e.kind === 'talk' && e.start) { A.talks++; addMap(A.talk, e.person, 1); }
-    else if (e.kind === 'project') { const p = A.projects.get(e.project) || { name: e.project, n: 0, hours: 0, last: 0 }; p.n++; p.last = e.ts; A.projects.set(e.project, p); }
-    else if (e.kind === 'decide') {
-      A.decisions++; const a = e.act || 'other', c = A.acts.get(a) || { n: 0, h: 0 }; c.n++; c.h += e.hours || 0; A.acts.set(a, c);
-      if (e.gh != null) { const k = a + '|' + Math.floor(e.gh); A.heat.set(k, (A.heat.get(k) || 0) + 1); }
-      if (e.project) { const p = A.projects.get(e.project) || { name: e.project, n: 0, hours: 0, last: 0 }; p.hours += e.hours || 0; A.projects.set(e.project, p); }
-    } else if (e.kind === 'speech') A.words++;
-    if (e.wallet != null) A.wallet.push({ ts: e.ts, v: e.wallet });
-    const w = e.kind === 'system' && e.text.match(/wallet ¥([\d,]+)/); if (w) A.wallet.push({ ts: e.ts, v: +w[1].replace(/,/g, '') });
-    bump(A.hours, hourKey(e.ts), 'n', 1);
-  }
-  if (S.mind?.wallet != null) A.wallet.push({ ts: Date.now(), v: S.mind.wallet, now: true });
-  return A;
-}
-const hourKey = (ts) => Math.floor(ts / 3600e3) * 3600e3;
-function bump(map, k, f, v) { const o = map.get(k) || { ts: k, n: 0, earn: 0, spend: 0 }; o[f] += v; map.set(k, o); }
-function addMap(m, k, v) { m.set(k, (m.get(k) || 0) + v); }
-function place(A, name) { let p = A.places.get(name); if (!p) A.places.set(name, (p = { name, n: 0, mins: 0, mn: 0, spent: 0, last: 0 })); return p; }
-
-function renderStats(A) {
-  const E = L.entries, first = E[0], m = S.mind;
-  const days = first ? (Date.now() - first.ts) / 86400e3 : 0;
-  const gdays = S.presence ? Math.floor(serverGameTime(S.presence) / 24) + 1 - Math.floor((m?.born || 0) / 24) : 0;
-  const st = [
-    [m?.wallet != null ? yen(m.wallet) : '—', 'in his wallet now'],
-    [gdays.toLocaleString(), `game days lived (${days.toFixed(1)} real days)`],
-    [E.length.toLocaleString(), 'moments in the log'],
-    [A.decisions.toLocaleString(), 'decisions made'],
-    [yen(A.earned), 'earned at work (logged)'],
-    [yen(A.spent), `spent (logged: shops, trams${A.spend.has('Rent') ? ', rent' : ''}) · rent is ¥2,000 a night (≈ ${yen(2000 * Math.max(0, gdays))} over his life; logged since 28 Dec)`],
-    [Object.keys(m?.rels || {}).length.toString(), `people he knows · ${A.talks.toLocaleString()} conversations`],
-    [(m?.mem?.length ?? 0).toString(), `memories kept · ${A.projects.size} projects explored`],
-  ];
-  $('stats').innerHTML = st.map(([b, s]) => `<div class="card stat"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
-  if (first) $('numRange').textContent = `${fmtDate(first.ts)} → now`;
-}
-const fmtDate = (ts) => new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-
-// ============================================================== charts
-function frame(svgId, m = { t: 10, r: 14, b: 28, l: 48 }) {
-  const svg = d3.select('#' + svgId); svg.selectAll('*').remove();
-  const W = svg.node().clientWidth || 600, H = svg.node().clientHeight || 260;
-  svg.attr('viewBox', `0 0 ${W} ${H}`);
-  return { svg, W, H, m, g: svg.append('g').attr('transform', `translate(${m.l},${m.t})`), w: W - m.l - m.r, h: H - m.t - m.b };
-}
-function chartMoney(A) {
-  const F = frame('cMoney', { t: 12, r: 64, b: 28, l: 56 }); const rows = [...A.hours.values()].sort((a, b) => a.ts - b.ts);
-  if (!rows.length) return;
-  const x = d3.scaleTime().domain([rows[0].ts, Math.max(Date.now(), rows[rows.length - 1].ts + 3600e3)]).range([0, F.w]);
-  const y = d3.scaleLinear().domain([-(d3.max(rows, (d) => d.spend) || 1), d3.max(rows, (d) => d.earn) || 1]).nice().range([F.h, 0]);
-  const bw = Math.max(1, x(rows[0].ts + 3600e3) - x(rows[0].ts) - 1);
-  F.g.append('g').attr('class', 'grid').call(d3.axisLeft(y).ticks(6).tickSize(-F.w).tickFormat('')).call((g) => g.select('.domain').remove());
-  F.g.append('g').selectAll('rect.e').data(rows).join('rect').attr('x', (d) => x(d.ts)).attr('width', bw).attr('y', (d) => y(d.earn)).attr('height', (d) => y(0) - y(d.earn)).attr('fill', css('--gold'))
-    .on('mousemove', (e, d) => showTip(e, `${fmtDate(d.ts)}<br>earned <b>${yen(d.earn)}</b> · spent <b>${yen(d.spend)}</b>`)).on('mouseleave', hideTip);
-  F.g.append('g').selectAll('rect.s').data(rows).join('rect').attr('x', (d) => x(d.ts)).attr('width', bw).attr('y', y(0)).attr('height', (d) => y(-d.spend) - y(0)).attr('fill', css('--red'))
-    .on('mousemove', (e, d) => showTip(e, `${fmtDate(d.ts)}<br>earned <b>${yen(d.earn)}</b> · spent <b>${yen(d.spend)}</b>`)).on('mouseleave', hideTip);
-  F.g.append('line').attr('x1', 0).attr('x2', F.w).attr('y1', y(0)).attr('y2', y(0)).attr('stroke', css('--ink-3'));
-  F.g.append('g').attr('class', 'axis').attr('transform', `translate(0,${F.h})`).call(d3.axisBottom(x).ticks(Math.max(3, F.w / 120)));
-  F.g.append('g').attr('class', 'axis').call(d3.axisLeft(y).ticks(6).tickFormat((v) => yen(Math.abs(v))));
-  if (A.wallet.length) {
-    const wy = d3.scaleLinear().domain([0, d3.max(A.wallet, (d) => d.v) * 1.08]).range([F.h, 0]);
-    F.g.append('g').attr('class', 'axis').attr('transform', `translate(${F.w},0)`).call(d3.axisRight(wy).ticks(5).tickFormat((v) => '¥' + d3.format('~s')(v)));
-    F.g.append('path').datum(A.wallet).attr('fill', 'none').attr('stroke', css('--teal')).attr('stroke-width', 1.5).attr('stroke-dasharray', '3 3').attr('d', d3.line().x((d) => x(d.ts)).y((d) => wy(d.v)));
-    F.g.append('g').selectAll('circle').data(A.wallet).join('circle').attr('cx', (d) => x(d.ts)).attr('cy', (d) => wy(d.v)).attr('r', (d) => (d.now ? 5 : 3.5)).attr('fill', css('--teal')).attr('stroke', css('--card'))
-      .on('mousemove', (e, d) => showTip(e, `${d.now ? 'now' : fmtDate(d.ts)}<br>wallet <b>${yen(d.v)}</b>`)).on('mouseleave', hideTip);
-  }
-}
-function hbar(id, data, color, fmt = (v) => v.toLocaleString(), extra) {
-  const F = frame(id, { t: 4, r: 56, b: 6, l: 128 }); if (!data.length) return;
-  const y = d3.scaleBand().domain(data.map((d) => d.k)).range([0, F.h]).padding(0.22), x = d3.scaleLinear().domain([0, d3.max(data, (d) => d.v)]).range([0, F.w]);
-  const g = F.g.selectAll('g').data(data).join('g').attr('transform', (d) => `translate(0,${y(d.k)})`);
-  g.append('rect').attr('height', y.bandwidth()).attr('width', (d) => Math.max(1, x(d.v))).attr('rx', 3).attr('fill', (d) => (typeof color === 'function' ? color(d) : color))
-    .on('mousemove', (e, d) => showTip(e, `<b>${esc(d.label || d.k)}</b><br>${fmt(d.v)}${extra ? ' · ' + extra(d) : ''}`)).on('mouseleave', hideTip);
-  g.append('text').attr('x', -8).attr('y', y.bandwidth() / 2).attr('dy', '.35em').attr('text-anchor', 'end').text((d) => trunc(d.label || d.k, 20));
-  g.append('text').attr('x', (d) => x(d.v) + 6).attr('y', y.bandwidth() / 2).attr('dy', '.35em').text((d) => fmt(d.v));
-}
-const trunc = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
-function chartActs(A) {
-  const d = [...A.acts].map(([k, c]) => ({ k, label: ACT_LABEL[k] || k, v: c.n, h: c.h })).sort((a, b) => b.v - a.v);
-  hbar('cActs', d, (x) => ACT_COLOR[x.k] || '#a89a88', (v) => v.toLocaleString() + '×', (x) => `${x.h.toFixed(0)} game h planned`);
-}
-function chartSpend(A) { hbar('cSpend', [...A.spend].map(([k, v]) => ({ k, v })).sort((a, b) => b.v - a.v).slice(0, 12), css('--red'), yen); }
-function chartTalk(A) {
-  const rels = Object.values(S.mind?.rels || {}); const fe = new Map(rels.map((r) => [r.name, r.feeling]));
-  hbar('cTalk', [...A.talk].map(([k, v]) => ({ k, v, f: fe.get(k) })).sort((a, b) => b.v - a.v).slice(0, 12), (d) => feelColor(d.f ?? 0), (v) => v + '×', (d) => (d.f != null ? `feels ${d.f > 0 ? '+' : ''}${d.f}` : ''));
-}
-function chartHeat(A) {
-  const acts = [...A.acts].sort((a, b) => b[1].n - a[1].n).map(([k]) => k).slice(0, 11);
-  const F = frame('cHeat', { t: 6, r: 8, b: 26, l: 82 });
-  const x = d3.scaleBand().domain(d3.range(24)).range([0, F.w]).padding(0.06), y = d3.scaleBand().domain(acts).range([0, F.h]).padding(0.08);
-  const max = d3.max([...A.heat.values()]) || 1;
-  for (const a of acts) for (let hh = 0; hh < 24; hh++) {
-    const v = A.heat.get(a + '|' + hh) || 0;
-    F.g.append('rect').attr('x', x(hh)).attr('y', y(a)).attr('width', x.bandwidth()).attr('height', y.bandwidth()).attr('rx', 2)
-      .attr('fill', v ? ACT_COLOR[a] || '#a89a88' : css('--paper-2')).attr('fill-opacity', v ? 0.18 + 0.82 * Math.sqrt(v / max) : 1)
-      .on('mousemove', (e) => showTip(e, `<b>${ACT_LABEL[a] || a}</b> at ${String(hh).padStart(2, '0')}:00<br>${v} decisions`)).on('mouseleave', hideTip);
-  }
-  F.g.append('g').attr('class', 'axis').attr('transform', `translate(0,${F.h})`).call(d3.axisBottom(x).tickValues([0, 3, 6, 9, 12, 15, 18, 21]).tickFormat((d) => String(d).padStart(2, '0'))).call((g) => g.select('.domain').remove());
-  F.g.append('g').attr('class', 'axis').call(d3.axisLeft(y).tickFormat((d) => ACT_LABEL[d] || d).tickSize(0)).call((g) => g.select('.domain').remove());
-}
-function chartPulse(A) {
-  const F = frame('cPulse', { t: 8, r: 14, b: 26, l: 40 }); const rows = [...A.hours.values()].sort((a, b) => a.ts - b.ts); if (!rows.length) return;
-  const x = d3.scaleTime().domain([rows[0].ts, Math.max(Date.now(), rows[rows.length - 1].ts + 3600e3)]).range([0, F.w]), y = d3.scaleLinear().domain([0, d3.max(rows, (d) => d.n)]).nice().range([F.h, 0]);
-  F.g.append('path').datum(rows).attr('fill', color(css('--blue'), 0.18)).attr('d', d3.area().x((d) => x(d.ts)).y0(F.h).y1((d) => y(d.n)).curve(d3.curveStepAfter));
-  F.g.append('path').datum(rows).attr('fill', 'none').attr('stroke', css('--blue')).attr('stroke-width', 1.4).attr('d', d3.line().x((d) => x(d.ts)).y((d) => y(d.n)).curve(d3.curveStepAfter));
-  F.g.append('g').attr('class', 'axis').attr('transform', `translate(0,${F.h})`).call(d3.axisBottom(x).ticks(Math.max(3, F.w / 120)));
-  F.g.append('g').attr('class', 'axis').call(d3.axisLeft(y).ticks(4));
-  F.svg.on('mousemove', (e) => { const [mx] = d3.pointer(e, F.g.node()); const t = x.invert(mx), d = rows[d3.bisector((r) => r.ts).left(rows, +t) - 1]; if (d) showTip(e, `${fmtDate(d.ts)}<br><b>${d.n}</b> moments`); }).on('mouseleave', hideTip);
-}
-function color(c, a) { const k = d3.color(c); if (!k) return c; k.opacity = a; return k + ''; }
-const feelColor = (f) => d3.interpolateRgbBasis(['#b8452f', '#c9b79c', '#3f8a5a'])((Math.max(-5, Math.min(5, f)) + 5) / 10);
-
-// ============================================================== tables
-function table(el, cols, rows, state, onrow) {
-  const t = $(el); state.k ??= cols.find((c) => c.sort)?.k; state.dir ??= -1;
-  const c0 = cols.find((c) => c.k === state.k);
-  const sorted = c0 ? [...rows].sort((a, b) => { const va = c0.v ? c0.v(a) : a[c0.k], vb = c0.v ? c0.v(b) : b[c0.k]; return (va > vb ? 1 : va < vb ? -1 : 0) * state.dir; }) : rows;
-  t.innerHTML = `<thead><tr>${cols.map((c) => `<th data-k="${c.k}" class="${c.k === state.k ? 'sorted' + (state.dir > 0 ? ' asc' : '') : ''}">${c.label}</th>`).join('')}</tr></thead><tbody>${sorted.map((r) => `<tr>${cols.map((c) => `<td class="${c.num ? 'num' : ''}">${c.html ? c.html(r) : esc(r[c.k])}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="muted">Nothing matches.</td></tr>`}</tbody>`;
-  t.querySelectorAll('th').forEach((th) => th.onclick = () => { const k = th.dataset.k; if (state.k === k) state.dir *= -1; else { state.k = k; state.dir = -1; } onrow(); });
-}
-const T = { ppl: {}, pl: {}, pr: {}, mem: {} };
-function feelBar(f) { f = Math.max(-5, Math.min(5, f || 0)); const w = Math.abs(f) * 5, l = f >= 0 ? 50 : 50 - w; return `<span class="feel"><i style="left:${l}%;width:${w}%;background:${feelColor(f)}"></i></span><span class="mono">${f > 0 ? '+' : ''}${f}</span>`; }
-const gstamp = (t) => (t == null ? '' : `Day ${Math.floor(t / 24) + 1} · ${hhmm(t - Math.floor(t / 24) * 24)}`);
-function renderPeople() {
-  const live = Object.values(S.mind?.rels || {}), arch = (S.archive || []).filter((a) => a.kind === 'person' && !live.some((r) => r.key === a.item.key)).map((a) => ({ ...a.item, archived: a.wall }));
-  const q = $('pplQ').value.toLowerCase(), rels = [...live, ...arch];
-  $('pplCount').textContent = live.length + ' people' + (arch.length ? ` · ${arch.length} archived` : '');
-  const rows = rels.filter((r) => !q || JSON.stringify(r).toLowerCase().includes(q));
-  table('pplT', [
-    { k: 'name', label: 'Name', sort: true, html: (r) => `<b>${esc(r.name)}</b>${r.coworker ? ' <span class="tag">coworker</span>' : ''}${r.archived ? ' <span class="tag">archived</span>' : ''}${r.occupation ? `<br><span class="muted">${esc(r.occupation)}</span>` : ''}` },
-    { k: 'how', label: 'How he knows them', html: (r) => esc(r.how || '') },
-    { k: 'feeling', label: 'Feeling', html: (r) => feelBar(r.feeling) },
-    { k: 'talks', label: 'Talks', num: true, html: (r) => (r.talks || 0).toLocaleString() },
-    { k: 'lastTalk', label: 'Last talk', v: (r) => r.lastTalk || 0, html: (r) => `<span class="mono">${gstamp(r.lastTalk)}</span>` },
-    { k: 'notes', label: 'His notes · last words', html: (r) => `${esc(r.notes || '')}${r.last ? `<br><i class="muted">“${esc(r.last)}”</i>` : ''}` },
-  ], rows, T.ppl, renderPeople);
-}
-function renderPlaces(A) {
-  A ||= S.agg; if (!A) return;
-  const q = $('plQ').value.toLowerCase(), rows = [...A.places.values()].filter((p) => !q || p.name.toLowerCase().includes(q));
-  table('plT', [
-    { k: 'name', label: 'Place', html: (p) => esc(p.name) },
-    { k: 'n', label: 'Visits', num: true, sort: true, html: (p) => p.n.toLocaleString() },
-    { k: 'avg', label: 'Avg trip', num: true, v: (p) => (p.mn ? p.mins / p.mn : 0), html: (p) => (p.mn ? Math.round(p.mins / p.mn) + ' min' : '—') },
-    { k: 'spent', label: 'Spent', num: true, html: (p) => (p.spent ? yen(p.spent) : '—') },
-    { k: 'last', label: 'Last visit', num: true, html: (p) => `<span class="mono">${p.last ? fmtDate(p.last) : ''}</span>` },
-  ], rows, T.pl, () => renderPlaces());
-  const q2 = $('prQ').value.toLowerCase(), pr = [...A.projects.values()].filter((p) => !q2 || p.name.toLowerCase().includes(q2));
-  table('prT', [
-    { k: 'name', label: 'Project', html: (p) => esc(p.name) },
-    { k: 'n', label: 'Visits', num: true, sort: true, html: (p) => p.n.toLocaleString() },
-    { k: 'hours', label: 'Game hours', num: true, html: (p) => p.hours.toFixed(1) },
-    { k: 'last', label: 'Last visit', num: true, html: (p) => `<span class="mono">${p.last ? fmtDate(p.last) : ''}</span>` },
-  ], pr, T.pr, () => renderPlaces());
-}
-function renderMind() {
-  const m = S.mind; if (!m) return; const id = m.identity || {};
-  const f = (k, l) => (id[k] ? `<dt>${l}</dt><dd>${esc(Array.isArray(id[k]) ? id[k].join(', ') : id[k])}</dd>` : '');
-  $('ident').innerHTML = f('personality', 'Personality') + f('background', 'Background') + f('likes', 'Likes') + f('dislikes', 'Dislikes') + f('quirks', 'Quirks') + f('speaking', 'Speaks') + f('origin', 'From') + (id.wakeWork != null ? `<dt>Sleep</dt><dd>up ${hhmm(id.wakeWork)} on workdays, ${hhmm(id.wakeOff ?? id.wakeWork)} off, bed ${hhmm(id.bedtime ?? 23)}</dd>` : '');
-  $('beliefs').innerHTML = (m.beliefs || []).map((b) => `<li>${esc(b)}</li>`).join('');
-  $('goals').innerHTML = (m.goals || []).map((g) => `<div class="goal"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(g.text)}</b><span class="mono">${g.progress ?? 0}%</span></div><div class="bar"><i style="width:${g.progress ?? 0}%"></i></div><div class="muted" style="font-size:12.5px">next: ${esc(g.next || '—')} · <span class="tag">${esc(g.status || '')}</span></div></div>`).join('') || '<p class="muted">No goals right now.</p>';
-  $('story').textContent = m.story || '';
-  renderMem();
-}
-function renderMem() {
-  const arch = (S.archive || []).filter((a) => a.kind === 'memory').map((a) => ({ ...a.item, archived: a.wall }));
-  const mem = [...(S.mind?.mem || []), ...arch], q = $('memQ').value.toLowerCase(), k = $('memK').value;
-  $('memCount').textContent = `· ${(S.mind?.mem || []).length} in mind${arch.length ? ` · ${arch.length} archived (let go of, kept here)` : ''}`;
-  const KL = { refl: 'reflection', day: 'day', thought: 'thought' };
-  table('memT', [
-    { k: 't', label: 'When (game)', sort: true, html: (r) => `<span class="mono">${gstamp(r.t)}</span>` },
-    { k: 'k', label: 'Kind', html: (r) => `<span class="tag">${esc(KL[r.k] || r.k)}</span>${r.archived ? ' <span class="tag" title="no longer in his working memory; archived ' + esc(r.archived) + '">archived</span>' : ''}` },
-    { k: 'imp', label: 'Weight', num: true, html: (r) => '●'.repeat(Math.round((r.imp || 0) / 2)) + `<span class="muted"> ${r.imp ?? ''}</span>` },
-    { k: 'text', label: 'Memory', html: (r) => esc(r.text) },
-  ], mem.filter((r) => (!k || r.k === k) && (!q || r.text.toLowerCase().includes(q))), T.mem, renderMem);
-}
-
-// ============================================================== the log viewer (virtual list)
-const V = { rows: [], tail: true, order: 'new', kinds: new Set(), q: '', re: null, H: 26, open: null };
-function buildChips() {
-  const c = {}; for (const e of L.entries) c[e.kind] = (c[e.kind] || 0) + 1;
-  $('chips').innerHTML = Object.keys(KINDS).filter((k) => c[k]).map((k) => `<button class="chip" data-k="${k}" aria-pressed="${V.kinds.has(k)}"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${KINDS[k].color};margin-right:5px"></span>${KINDS[k].label}<b>${c[k].toLocaleString()}</b></button>`).join('');
-  $('chips').querySelectorAll('.chip').forEach((b) => b.onclick = () => { const k = b.dataset.k; V.kinds.has(k) ? V.kinds.delete(k) : V.kinds.add(k); buildChips(); filterLog(); });
-}
-function setQuery(s) {
-  V.q = s.trim(); V.re = null;
-  const m = V.q.match(/^\/(.+)\/([a-z]*)$/); if (m) { try { V.re = new RegExp(m[1], m[2].includes('i') ? m[2] : m[2] + 'i'); } catch { V.re = null; } }
-  filterLog();
-}
-function match(e) {
-  if (V.kinds.size && !V.kinds.has(e.kind)) return false;
-  if (!V.q) return true;
-  if (V.re) return V.re.test(e.text) || V.re.test(e.game);
-  return V.q.toLowerCase().split(/\s+/).every((w) => e.lc.includes(w) || e.wall.includes(w) || e.game.toLowerCase().includes(w));
-}
-function filterLog() {
-  V.rows = L.entries.filter(match); if (V.order === 'new') V.rows.reverse();
-  $('logCount').textContent = `${V.rows.length.toLocaleString()} of ${L.entries.length.toLocaleString()} lines`;
-  $('spacer').style.height = V.rows.length * V.H + 'px';
-  if (V.tail) $('logbox').scrollTop = V.order === 'new' ? 0 : V.rows.length * V.H;
-  drawLog();
-}
-function hl(s) {
-  let h = esc(s);
-  if (V.re) { try { const g = new RegExp(V.re.source, 'gi'); h = esc(s).replace(g, (m) => `<mark>${m}</mark>`); } catch {} }
-  else if (V.q) for (const w of V.q.split(/\s+/).filter((w) => w.length > 1)) h = h.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), (m) => `<mark>${m}</mark>`);
-  return h;
-}
-function drawLog() {
-  const box = $('logbox'), sp = $('spacer'), top = box.scrollTop, n0 = Math.max(0, Math.floor(top / V.H) - 10), n1 = Math.min(V.rows.length, Math.ceil((top + box.clientHeight) / V.H) + 10);
-  let html = '';
-  for (let i = n0; i < n1; i++) {
-    const e = V.rows[i], k = KINDS[e.kind] || KINDS.other;
-    html += `<div class="row${e.fresh ? ' new' : ''}" data-i="${e.i}" style="top:${i * V.H}px"><span class="t">${esc(new Date(e.ts).toLocaleString(undefined, { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</span><span class="g">${esc(e.game)}</span><span class="k" style="background:${k.color}">${esc(k.label.toLowerCase())}</span><span class="x">${hl(e.text.split('\n')[0])}</span></div>`;
-  }
-  sp.innerHTML = html;
-}
-function openLine(i) {
-  const e = L.entries[i]; if (!e) return; const d = $('detail');
-  d.classList.add('open'); const k = KINDS[e.kind] || KINDS.other;
-  const ctx = L.entries.slice(Math.max(0, i - 3), i + 4).map((x) => `<div class="mono" style="${x === e ? 'color:var(--red)' : 'opacity:.7'}">${esc(x.game)} · ${esc(trunc(x.text.split('\n')[0], 140))}</div>`).join('');
-  d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span><span class="k" style="background:${k.color}">${esc(k.label)}</span> <span class="mono">${esc(new Date(e.ts).toLocaleString())} · game ${esc(e.game)} · line ${(e.i + 1).toLocaleString()}</span></span><button class="btn" onclick="this.closest('.detail').classList.remove('open')">Close</button></div><pre>${hl(e.text)}</pre><h3 style="margin:12px 0 4px;font:700 12px var(--sans);color:var(--ink-3);text-transform:uppercase;letter-spacing:.06em">Around it</h3>${ctx}`;
-  d.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-}
-
-// ============================================================== the brain graph
-const G = { nodes: new Map(), links: [], sim: null, svg: null, root: null, zoom: null, paused: false, byName: new Map() };
-const TYPES = { me: { c: '#ffcf4a', l: 'Him' }, person: { c: '#c9b79c', l: 'People (colour = feeling)' }, place: { c: '#6f9bd8', l: 'Places' }, project: { c: '#4aa3a0', l: 'Projects' }, belief: { c: '#d98a5a', l: 'Beliefs' }, goal: { c: '#e0b13a', l: 'Goals' }, memory: { c: '#9a7fd0', l: 'Newest reflections' } };
-function graphData() {
-  const m = S.mind, A = S.agg; if (!m || !A) return null;
-  const N = [], E = [], me = { id: 'me', type: 'me', label: S.presence?.resident?.name || L.me, r: 24 };
-  N.push(me);
-  for (const r of Object.values(m.rels || {})) { const id = 'p:' + r.name; N.push({ id, type: 'person', label: r.name, r: 6 + Math.sqrt(r.talks || 0) * 1.1, feeling: r.feeling, data: r }); E.push({ s: 'me', t: id, w: 1 + Math.log1p(r.talks || 0) }); }
-  const places = [...A.places.values()].sort((a, b) => b.n - a.n).slice(0, 16);
-  for (const p of places) { const id = 'pl:' + p.name; N.push({ id, type: 'place', label: p.name, r: 5 + Math.sqrt(p.n) * 0.9, data: p }); E.push({ s: 'me', t: id, w: 1 + Math.log1p(p.n) * 0.6 }); }
-  const projects = [...A.projects.values()].sort((a, b) => b.n - a.n).slice(0, 12);
-  for (const p of projects) { const id = 'pr:' + p.name; N.push({ id, type: 'project', label: p.name, r: 5 + Math.sqrt(p.n) * 1.4, data: p }); E.push({ s: 'me', t: id, w: 1 }); }
-  (m.beliefs || []).forEach((b, i) => { const id = 'b:' + i; N.push({ id, type: 'belief', label: trunc(b.replace(/, yo$/, ''), 34), full: b, r: 8 }); E.push({ s: 'me', t: id, w: 1.4 }); });
-  (m.goals || []).forEach((g, i) => { const id = 'g:' + i; N.push({ id, type: 'goal', label: trunc(g.text, 34), full: `${g.text} (${g.progress ?? 0}%) · next: ${g.next || '—'}`, r: 9 + (g.progress || 0) / 20 }); E.push({ s: 'me', t: id, w: 2 }); });
-  (m.mem || []).filter((x) => x.k === 'refl' || x.k === 'thought').slice(-7).forEach((x, i) => { const id = 'm:' + x.t + ':' + i; N.push({ id, type: 'memory', label: trunc(x.text, 30), full: x.text, r: 4 + (x.imp || 5) * 0.7, data: x }); E.push({ s: 'me', t: id, w: 1 }); });
-  // people → where they work (when that place is on the map)
-  for (const r of Object.values(m.rels || {})) {
-    const w = (r.how || '').match(/ at (.+)$/)?.[1]; const pl = w && places.find((p) => p.name === w);
-    if (pl) E.push({ s: 'p:' + r.name, t: 'pl:' + pl.name, w: 0.6, soft: true });
-  }
-  return { N, E };
-}
-const SECTOR = { person: 0, place: 1, project: 2, belief: 3, goal: 3.5, memory: 4.4 };
-function buildGraph() {
-  const d = graphData(); if (!d) return;
-  const box = $('brainBox'), W = box.clientWidth, H = box.clientHeight;
-  if (!G.svg) {
-    G.svg = d3.select('#graph'); G.root = G.svg.append('g');
-    G.lg = G.root.append('g'); G.ng = G.root.append('g');
-    G.zoom = d3.zoom().scaleExtent([0.25, 4]).on('zoom', (e) => G.root.attr('transform', e.transform));
-    G.svg.call(G.zoom).on('dblclick.zoom', null);
-    G.svg.call(G.zoom.transform, d3.zoomIdentity.translate(W / 2, H / 2).scale(Math.min(1, W / 1150)));
-    G.sim = d3.forceSimulation().force('charge', d3.forceManyBody().strength((n) => (n.type === 'me' ? -900 : -120)))
-      .force('collide', d3.forceCollide().radius((n) => n.r + 3)).force('link', d3.forceLink().id((n) => n.id).distance((l) => (l.soft ? 60 : 150 + (l.target.type === 'person' ? 40 : 0))).strength((l) => (l.soft ? 0.05 : 0.25)))
-      .force('x', d3.forceX((n) => sectorXY(n)[0]).strength(0.06)).force('y', d3.forceY((n) => sectorXY(n)[1]).strength(0.06)).on('tick', tickGraph);
-    $('legend').innerHTML = Object.values(TYPES).map((t) => `<span><i style="background:${t.c}"></i>${t.l}</span>`).join('');
-    $('gFit').onclick = () => G.svg.transition().duration(600).call(G.zoom.transform, d3.zoomIdentity.translate(box.clientWidth / 2, box.clientHeight / 2).scale(Math.min(1, box.clientWidth / 1150)));
-    $('gPause').onclick = (e) => { G.paused = !G.paused; e.target.textContent = G.paused ? 'Resume motion' : 'Pause motion'; G.paused ? G.sim.stop() : G.sim.alpha(0.3).restart(); };
-  }
-  // keep positions of nodes that stay
-  const old = G.nodes; G.nodes = new Map();
-  for (const n of d.N) { const o = old.get(n.id); if (o) { n.x = o.x; n.y = o.y; n.vx = o.vx; n.vy = o.vy; } else { const [sx, sy] = sectorXY(n); n.x = sx * 0.4 + (Math.random() - 0.5) * 40; n.y = sy * 0.4 + (Math.random() - 0.5) * 40; } if (n.type === 'me') { n.fx = 0; n.fy = 0; } G.nodes.set(n.id, n); }
-  G.links = d.E.filter((l) => G.nodes.has(l.s) && G.nodes.has(l.t)).map((l) => ({ ...l, source: l.s, target: l.t, key: l.s + '>' + l.t }));
-  G.byName = new Map(); for (const n of d.N) if (n.type !== 'me' && n.type !== 'belief' && n.type !== 'goal' && n.type !== 'memory') G.byName.set(n.label, n);
-  const nodes = [...G.nodes.values()];
-  G.linkSel = G.lg.selectAll('line').data(G.links, (l) => l.key).join('line').attr('class', 'link').attr('stroke-width', (l) => (l.soft ? 0.6 : Math.min(3, l.w * 0.6))).attr('stroke-dasharray', (l) => (l.soft ? '2 3' : null));
-  G.nodeSel = G.ng.selectAll('g.node').data(nodes, (n) => n.id).join((en) => {
-    const g = en.append('g').attr('class', (n) => 'node ' + n.type);
-    g.append('circle'); g.append('text');
-    g.call(d3.drag().on('start', (e, n) => { if (!e.active && !G.paused) G.sim.alphaTarget(0.2).restart(); n.fx = n.x; n.fy = n.y; }).on('drag', (e, n) => { n.fx = e.x; n.fy = e.y; if (G.paused) tickGraph(); }).on('end', (e, n) => { if (!e.active) G.sim.alphaTarget(0); if (n.type !== 'me') { n.fx = null; n.fy = null; } }));
-    g.on('click', (e, n) => nodeInfo(n)).on('mouseenter', (e, n) => showTip(e, `<b>${esc(n.full || n.label)}</b>`)).on('mouseleave', hideTip);
-    return g;
-  });
-  G.nodeSel.select('circle').attr('r', (n) => n.r).attr('fill', (n) => (n.type === 'person' ? feelColor(n.feeling ?? 0) : TYPES[n.type].c));
-  G.nodeSel.select('text').text((n) => (n.type === 'me' ? n.label : n.label)).attr('x', (n) => (n.type === 'me' ? 0 : n.r + 4)).attr('y', (n) => (n.type === 'me' ? n.r + 15 : 4)).attr('text-anchor', (n) => (n.type === 'me' ? 'middle' : 'start')).style('font-size', (n) => (n.type === 'me' ? '14px' : n.r > 11 ? '12px' : '10.5px'));
-  G.sim.nodes(nodes); G.sim.force('link').links(G.links);
-  if (!G.paused) G.sim.alpha(old.size ? 0.25 : 1).restart();
-  markCurrent();
-}
-function sectorXY(n) { if (n.type === 'me') return [0, 0]; const a = (SECTOR[n.type] ?? 0) / 5.2 * Math.PI * 2 - Math.PI / 2, R = n.type === 'person' ? 330 : 280; return [Math.cos(a) * R, Math.sin(a) * R]; }
-function tickGraph() {
-  G.linkSel?.attr('x1', (l) => l.source.x).attr('y1', (l) => l.source.y).attr('x2', (l) => l.target.x).attr('y2', (l) => l.target.y);
-  G.nodeSel?.attr('transform', (n) => `translate(${n.x},${n.y})`);
-  if (G.ring && G.ringNode) G.ring.attr('cx', G.ringNode.x).attr('cy', G.ringNode.y);
-}
-function nodeInfo(n) {
-  const el = $('ginfo'); el.style.display = 'block'; let h = `<b>${esc(n.full || n.label)}</b><br>`;
-  if (n.type === 'person') { const r = n.data; h += `<span style="opacity:.75">${esc(r.how || '')}${r.occupation ? ' · ' + esc(r.occupation) : ''}</span><br>feeling ${r.feeling > 0 ? '+' : ''}${r.feeling} · ${r.talks || 0} talks${r.lastTalk ? ' · last ' + gstamp(r.lastTalk) : ''}<br>${esc(r.notes || '')}${r.last ? `<br><i style="opacity:.8">“${esc(r.last)}”</i>` : ''}`; }
-  else if (n.type === 'place') h += `${n.data.n} visits${n.data.spent ? ' · ' + yen(n.data.spent) + ' spent' : ''}${n.data.mn ? ' · avg trip ' + Math.round(n.data.mins / n.data.mn) + ' min' : ''}`;
-  else if (n.type === 'project') h += `${n.data.n} visits · ${n.data.hours.toFixed(1)} game h looking around`;
-  else if (n.type === 'memory') h += `${n.data.k === 'refl' ? 'reflection' : n.data.k} · ${gstamp(n.data.t)} · weight ${n.data.imp}`;
-  else if (n.type === 'me') h += esc(S.presence?.resident?.doing || '');
-  el.innerHTML = h + `<div style="margin-top:6px;opacity:.6;font-size:11.5px">click the background to close · <a href="#log" style="color:#ffcf4a" data-find="${esc(n.type === 'me' ? '' : n.type === 'memory' || n.type === 'belief' || n.type === 'goal' ? (n.full || '').split(/\s+/).slice(0, 4).join(' ') : n.label)}">find in the log</a></div>`;
-}
-function markCurrent() {
-  if (!G.root) return; const p = S.presence?.resident; let n = null;
-  if (p) { n = G.byName.get(p.place) || (S.presence.chat && G.nodes.get('p:' + S.presence.chat.name)) || null; }
-  G.ringNode = n;
-  if (!G.ring) G.ring = G.root.insert('circle', ':first-child').attr('class', 'ring');
-  G.ring.style('display', n ? null : 'none').attr('r', n ? n.r + 8 : 0);
-  tickGraph();
-}
-function flash(e) {
-  if (!G.nodeSel) return;
-  const hits = [];
-  for (const [name, n] of G.byName) if (e.text.includes(name)) hits.push(n);
-  hits.push(G.nodes.get('me'));
-  G.nodeSel.filter((n) => hits.includes(n)).classed('flash', false).each(function () { void this.getBBox(); }).classed('flash', true);
-  G.linkSel.filter((l) => hits.includes(l.target) && l.source.id === 'me').classed('flash', false).each(function () { void this.getBBox(); }).classed('flash', true);
-  const k = KINDS[e.kind] || KINDS.other, f = $('feed'), div = document.createElement('div');
-  div.innerHTML = `<time>${esc(e.game)}</time><span style="color:${k.color};font-weight:700">●</span> ${esc(trunc(e.text.split('\n')[0], 150))}`;
-  f.prepend(div); while (f.children.length > 6) f.lastChild.remove();
-}
-
-// ============================================================== boot & live loop
-let chartsDue = true;
-function refreshAll() {
-  S.agg = aggregate(); renderStats(S.agg);
-  chartMoney(S.agg); chartActs(S.agg); chartSpend(S.agg); chartTalk(S.agg); chartHeat(S.agg); chartPulse(S.agg);
-  renderPlaces(S.agg); renderPeople(); renderMind(); buildChips(); filterLog(); buildGraph();
-}
-function setLive(ok, text) { $('live').classList.toggle('on', ok); $('liveText').textContent = text; }
-async function boot() {
-  try {
-    $('lt').textContent = 'the mind';
-    const mm = await getJSON('/api/brain/mind'); S.mind = mm.mind; S.body = mm.body; S.presence = mm.presence; L.me = mm.presence?.resident?.name || L.me; await getArchive();
-    $('lt').textContent = 'the life log';
-    await fetchLog((f) => { $('lp').style.width = (f * 100).toFixed(0) + '%'; $('lt').textContent = `the life log · ${(L.bytes / 1048576).toFixed(1)} of ${(L.size / 1048576).toFixed(1)} MB`; });
-    L.entries.forEach((e) => (e.fresh = false));
-    renderNow(); refreshAll(); updateExport(); S.lastOk = Date.now(); setLive(true, 'live');
-    $('loading').style.opacity = 0; setTimeout(() => $('loading').remove(), 500);
-  } catch (e) { $('lt').textContent = 'the resident server did not answer: ' + e.message + ' (retrying)'; setTimeout(boot, 4000); return; }
-  setInterval(pollPresence, 2000); setInterval(pollLog, 3000); setInterval(pollMind, 15000); setInterval(renderNow, 1000);
-  setInterval(() => { if (chartsDue) { chartsDue = false; S.agg = aggregate(); renderStats(S.agg); chartMoney(S.agg); chartActs(S.agg); chartSpend(S.agg); chartTalk(S.agg); chartHeat(S.agg); chartPulse(S.agg); renderPlaces(S.agg); } }, 20000);
-}
-async function pollPresence() { try { S.presence = await getJSON('/api/brain/presence'); S.lastOk = Date.now(); setLive(true, 'live · ' + (S.presence.clock?.timeStr || '')); markCurrent(); } catch { if (Date.now() - S.lastOk > 10000) setLive(false, 'reconnecting…'); } }
-let logBusy = false;
-async function pollLog() {
-  if (logBusy) return; logBusy = true;
-  try {
-    const got = await fetchLog(null);
-    if (got.length) {
-      got.forEach(flash); chartsDue = true; updateExport();
-      buildChips(); const box = $('logbox'), keep = !V.tail && V.order === 'new' ? box.scrollTop + got.filter(match).length * V.H : null;
-      filterLog(); if (keep != null) box.scrollTop = keep;
-      setTimeout(() => got.forEach((e) => (e.fresh = false)), 3000);
-    }
-  } catch { /* next time */ } finally { logBusy = false; }
-}
-async function getArchive() { try { S.archive = (await getJSON('/api/brain/archive')).items || []; } catch { S.archive ||= []; } }
-async function pollMind() { try { const mm = await getJSON('/api/brain/mind'); S.mind = mm.mind; S.body = mm.body; S.presence = mm.presence; await getArchive(); renderMind(); renderPeople(); buildGraph(); chartsDue = true; } catch {} }
-
-// export: the raw log.txt straight from the server (every line since genesis, up to the moment you click)
-for (const id of ['expTop', 'expLog']) { const a = $(id); a.href = `${API}/api/brain/log.txt`; a.addEventListener('click', () => setTimeout(updateExport, 100)); }
-function updateExport() { const mb = (L.size / 1048576).toFixed(1), n = L.entries.length.toLocaleString(); for (const id of ['expTop', 'expLog']) { const a = $(id); a.title = `Download the whole raw log.txt: ${n} lines, ${mb} MB, from ${L.entries[0]?.wall || 'genesis'} to now`; let s = a.querySelector('small'); if (!s) { s = document.createElement('small'); a.appendChild(s); } s.textContent = `${mb} MB`; } }
-// ui wiring
-$('logbox').addEventListener('scroll', () => { const b = $('logbox'); const atEdge = V.order === 'new' ? b.scrollTop < 4 : b.scrollTop + b.clientHeight >= b.scrollHeight - 4; if (V.tail !== atEdge) { V.tail = atEdge; $('tailBtn').classList.toggle('on', V.tail); } requestAnimationFrame(drawLog); });
-$('logbox').addEventListener('click', (e) => { const r = e.target.closest('.row'); if (r) openLine(+r.dataset.i); });
-let qT; $('logQ').addEventListener('input', (e) => { clearTimeout(qT); qT = setTimeout(() => setQuery(e.target.value), 180); });
-$('tailBtn').onclick = () => { V.tail = true; $('tailBtn').classList.add('on'); filterLog(); };
-$('oldBtn').onclick = () => { V.tail = false; $('tailBtn').classList.remove('on'); const b = $('logbox'); b.scrollTop = V.order === 'new' ? b.scrollHeight : 0; };
-$('logOrder').onchange = (e) => { V.order = e.target.value; V.tail = true; $('tailBtn').classList.add('on'); filterLog(); };
-$('pplQ').oninput = renderPeople; $('plQ').oninput = () => renderPlaces(); $('prQ').oninput = () => renderPlaces(); $('memQ').oninput = renderMem; $('memK').onchange = renderMem;
-$('ginfo').addEventListener('click', (e) => { const a = e.target.closest('[data-find]'); if (a) { $('logQ').value = a.dataset.find; setQuery(a.dataset.find); } });
-$('graph').addEventListener('click', (e) => { if (e.target.tagName === 'svg') $('ginfo').style.display = 'none'; });
-let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (S.agg) { chartMoney(S.agg); chartActs(S.agg); chartSpend(S.agg); chartTalk(S.agg); chartHeat(S.agg); chartPulse(S.agg); drawLog(); } }, 200); });
-boot();
-</script>
+<script type="module" src="lifelog/main.js"></script>
 </body>
 </html>

@@ -710,7 +710,7 @@ export function createEconomy(deps = {}) {
   function publishIndex(t, d) {
     const [py, pm] = addMonths(d.year, d.month, -1);
     const ym = ymOf(py, pm);
-    if (ym <= idx.baseYm) return;
+    if (ym < idx.baseYm || st.cpiPublished.some(([k]) => k === ymStr(ym))) return;   // the base month itself is published too (= 1.0)
     const vals = {}; for (const c of ['general', 'food', 'energy', 'ingredients']) vals[c] = Math.round(idx.index(c, ym) * 10000) / 10000;
     const yoyBase = Math.max(idx.baseYm, ym - 12);
     const yoy = Math.round((idx.index('general', ym) / idx.index('general', yoyBase) - 1) * 1000) / 10;
@@ -1130,7 +1130,10 @@ export function createEconomy(deps = {}) {
     balance() { return { ...st.accounts, total: total() }; },
     believed() { return { cash: st.accounts.cash, ic: st.accounts.ic, bank: believedBank(), lastSeen: { ...st.belief } }; },
     /** A payment the economy makes (home groceries, Kazuo's repair, gym…). Mirrored to the Mind. meta: { what, place, cat, method?, causes, t } */
-    pay(amount, meta = {}) { return payNow(amount, { kind: 'pay', cat: meta.kind || meta.cat || 'other', ...meta, t: meta.t ?? st.lastT }); },
+    pay(amount, meta = {}) {
+      if (amount && typeof amount === 'object') { meta = amount; amount = meta.amount; }   // also pay({ amount, … })
+      return payNow(amount, { kind: 'pay', cat: meta.cat || meta.kind || 'other', ...meta, kind: 'pay', t: meta.t ?? st.lastT });
+    },
     /** Money in (refunds, gifts): to cash unless meta.to = 'bank'. Mirrored to the Mind. */
     receive(amount, meta = {}) { const acct = meta.to === 'bank' ? 'bank' : 'cash'; return move([{ acct, delta: Math.round(amount) }], { kind: 'receive', cat: meta.cat || 'other', what: meta.what || `from ${meta.from || 'someone'}`, causes: meta.causes, bucket: meta.bucket || 'other', known: true, t: meta.t ?? st.lastT }); },
     /** ATM withdrawal (bank → cash) at an open ATM; amount null = top up to CONFIG.atm.target. → { ok, fee, id } */
@@ -1179,6 +1182,7 @@ export function createEconomy(deps = {}) {
       return { copay, id: r?.id };
     },
     /** The home module's metered usage for the month containing t (any subset): { kWh, gasM3, waterM3 } — replaces the estimate. */
+    recordUsage(u = {}) { return mod.reportUsage({ ...u, t: u.t ?? (Number.isFinite(u.day) ? (u.day - 1) * 24 + 12 : st.lastT) }); },   // the home module's daily meter readings
     reportUsage({ kWh, gasM3, waterM3, t = st.lastT } = {}) {
       const u = utilityMonth(dayOf(t).date.slice(0, 7));
       if (Number.isFinite(kWh)) u.rep.kWh = (u.rep.kWh || 0) + kWh;

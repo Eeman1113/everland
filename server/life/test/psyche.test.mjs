@@ -421,7 +421,44 @@ function simulate(seedStr, { verbose = false } = {}) {
   ok(!ps.proposeTheory({ statement: 'Customers are infectious in winter', evidence: [hidden] }).ok, 'a theory resting only on hidden evidence is rejected');
 }
 
-// ====================================================================== 8. theories are tested and revised on failure
+// ====================================================================== 8. his ordinary day reads as his ordinary self (integration calibration)
+// The host passes the body module's snapshot: chronic lower-back/shoulder ache (pain ≈ 0.15–0.2), ~6 h work nights
+// (sleep debt 2–6 h), hunger = 1 − satiety (high between meals), winter daylight; other people's colds arrive as
+// events with their own actors, some unperceived. None of that is a setback for him.
+{
+  const calendar = createCalendar(), events = createEvents({ dir: tmp('ordinary') });
+  const mind = realMind || { identity: FALLBACK_IDENTITY, beliefs: FALLBACK_BELIEFS, goals: [], born: 7.25, rels: {} };
+  const ps = createPsyche({ rng: createRng('o'), events, calendar, mindView: () => mind });
+  const t0 = (calendar.gameDayOf('2026-12-10') - 1) * 24;
+  ps.load(null, { t: t0 });
+  const labels = {}; let vs = 0, n = 0, stressSum = 0;
+  for (let d = 0; d < 21; d++) {
+    for (let h = 0; h < 24; h += 0.5) {
+      const t = t0 + d * 24 + h, work = ![0, 3].includes(calendar.at(t).dow);
+      const asleep = h < 5.8 || h >= 23;
+      const sinceMeal = Math.min(...[6.5, 12, 19].map((m) => (h >= m ? h - m : 99)));
+      const body = { pain: 0.15 + 0.05 * Math.sin(d), sleepDebt: work ? 4 + (d % 3) : 2.5, hunger: clamp01(0.1 + 0.2 * Math.min(sinceMeal, 5)), energy: asleep ? 0.6 : 0.85 - 0.03 * Math.max(0, h - 7), illness: 0 };
+      ps.tick({ t, dt: 0.5, clock: calendar.at(t), weather: { state: d % 4 === 0 ? 'rain' : 'cloudy', temp: 8 }, activity: { kind: asleep ? 'sleep' : work && h >= 7 && h < 16 ? 'work' : 'home', indoors: true }, needs: { social: 0.4 }, body, mind });
+      if (h === 13 || h === 19.5) {
+        const id = events.emit({ type: 'sick', t, actors: [`n${80 + d}`], perceived: 'partial', effects: { person: `n${80 + d}`, illness: 'cold', severity: 0.4 }, text: `Someone at the market came down with a cold` });
+        ps.onEvent(events.get(id), { t });
+        const id2 = events.emit({ type: 'recovered', t, actors: [`n${60 + d}`], perceived: false, effects: { person: `n${60 + d}` }, text: 'someone got over the flu' });
+        ps.onEvent(events.get(id2), { t });
+      }
+      if (h === 10 || h === 14) for (const ty of ['chatStart', 'chatEnd']) { const id = events.emit({ type: ty, t: t + (ty === 'chatEnd' ? 0.2 : 0), actors: ['takeshi', 35], effects: { src: 'abstract-body', with: 35, name: 'Omar Takahashi' }, text: ty }); ps.onEvent(events.get(id), { t }); }
+      if (!asleep && h >= 7 && d >= 7) { const m = ps.mood(); labels[m.label] = (labels[m.label] || 0) + 1; vs += m.valence; n++; stressSum += ps.stress(); }
+    }
+  }
+  const tot = Object.values(labels).reduce((s, x) => s + x, 0);
+  const share = (ls) => ls.reduce((s, l) => s + (labels[l] || 0), 0) / tot;
+  say(`\nORDINARY WINTER WEEKS (chronic ache, 6 h nights, meal gaps, others' colds): ${Object.entries(labels).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${Math.round(100 * v / tot)}%`).join(', ')}; mean valence ${r3(vs / n)}; body-scale stress ${r3(stressSum / n)}; concerns ${ps.mood().concerns.length}`);
+  ok(share(['steady', 'calm', 'content', 'nostalgic', 'cheerful']) >= 0.75, 'ordinary days: steady/calm/content dominate');
+  ok(!ps.mood().concerns.length, "other people's colds leave no concern behind");
+  ok(Math.abs(stressSum / n - 0.3) < 0.08, 'stress on the body scale sits near its neutral 0.3 on ordinary days');
+}
+function clamp01(x) { return Math.max(0, Math.min(1, x)); }
+
+// ====================================================================== 9. theories are tested and revised on failure
 {
   const calendar = createCalendar(), events = createEvents({ dir: tmp('theory') });
   const ps = createPsyche({ rng: createRng('t'), events, calendar, mindView: () => ({ identity: FALLBACK_IDENTITY, beliefs: [], goals: [] }) });

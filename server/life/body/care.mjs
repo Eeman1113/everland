@@ -94,7 +94,11 @@ export const careMethods = {
     if (!daysOff.includes(c.dow) && c.hour < shift[1] - 1 && !st.care.sickCalls[c.day] && (unwell || this.constraints(ctx).cantWork))
       out.push(this._opt('callInSick', 'stay', `Phone ${this._workName()} and say I can't come in today`, { minutes: 5 }));
     // the ambulance: he can call it himself when it's serious and he's conscious
-    if (this.isConscious() && (this._vitalRaw() < this.cfg.vitalCallable || st.conds.some(SERIOUS)))
+    // …but not again for what the emergency department just saw and sent home, unless it got worse since
+    const er = st.care.lastEr, vNow = this._vitalRaw();
+    const untreated = st.conds.filter((c) => SERIOUS(c) && !(c.id === 'fracture' && c.tx.immobilised));
+    const worse = !er || vNow < er.vital - 0.1 || untreated.some((c) => c.sev > (er.sev?.[c.uid] ?? -1) + 0.1);
+    if (this.isConscious() && (vNow < this.cfg.vitalCallable || untreated.length) && worse && !(er && t - er.t < 2 && vNow >= this.cfg.vitalCallable - 0.05))
       out.push(this._opt('ambulance', 'stay', 'Call an ambulance (119)', { minutes: 40 }));
     if (atHome && st.care.rehab && st.care.rehab.untilT > t && st.care.rehab.lastDay !== c.day) out.push(this._opt('rehab', 'home', `Do my rehab exercises (${st.care.rehab.what})`, { minutes: 30 }));
     if (atHome && (st.chronic.lowerBack?.level || 0) > 0.5 && this._pain.lowerBack < 7 && (st.today.stretchMin || 0) < 30) out.push(this._opt('stretch', 'home', 'Stretch out my back for a few minutes', { minutes: 15 }));
@@ -234,7 +238,8 @@ export const careMethods = {
         items.push({ what: 'cooling and IV fluids', totalYen: 3000, insured: true });
         st.intake.hydration = Math.max(st.intake.hydration, 0.75); st.loads.heat = Math.min(st.loads.heat, 0.5);
         if (setting === 'clinic' && c.sev > 0.55) refer = 'heatstroke';
-        advice.push('Stay out of the heat, drink with salt, rest.');
+        st.care.offWorkUntil = Math.max(st.care.offWorkUntil || 0, t + 24);   // the doctor: no hot kitchen today
+        advice.push('Stay out of the heat, drink with salt, rest — no work for the rest of the day.');
         break;
       }
       case 'backStrain': prescribe('rxPainkiller'); items.push({ what: 'pain patches', totalYen: 800, insured: true }); this._takeMed('shippu', ctx, [visitId], 'lowerBack', setting); advice.push('Keep moving gently; no heavy lifting for two weeks.'); this._rehabPlan(c, 'back exercises', 21, visitId); break;
@@ -276,7 +281,11 @@ export const careMethods = {
     return { items, advice, rx, refer };
   },
 
-  _followUp(c, due, what, cause) { const f = this.st.care.followUps; f.push({ t: r3(due), uid: c.uid, what, done: false, missed: false, cause }); this._trim(f, 40, 'followups'); },
+  _followUp(c, due, what, cause) {
+    const f = this.st.care.followUps;
+    // one appointment per condition and purpose: a later visit for the same fracture doesn't book the series again
+    if (f.some((x) => x.uid === c.uid && x.what === what && !x.done && !x.missed)) return;
+    f.push({ t: r3(due), uid: c.uid, what, done: false, missed: false, cause }); this._trim(f, 40, 'followups'); },
   /** Daily: an appointment more than three days past is missed; a missed fracture check heals worse (chronic gain ×1.5). */
   _checkFollowUps(t) {
     for (const f of this.st.care.followUps) {
@@ -391,6 +400,7 @@ export const careMethods = {
       this._bill(items, place, [adm, tx], { insured: true });
       this._episode('er', t, { place, reason, items: items.map((i) => i.what) });
       this._emit('discharge', { perceived: true, causes: [tx], place, effects: { sameDay: true, placeId: p?.id ?? 'hospital' }, text: `sent home from ${place} the same day`, line: `sent home from ${place} the same day` });
+      this._noteEr(t);
       return;
     }
     days = Math.ceil(days / this.ageFx(t).recoveryMul);
@@ -427,6 +437,7 @@ export const careMethods = {
     const byMonth = {};
     for (const d of ip.dayTotals) byMonth[d.m] = (byMonth[d.m] || 0) + d.yen;
     const first = Object.keys(byMonth)[0] || `${dateOf(t).y}-${dateOf(t).m}`; byMonth[first] = (byMonth[first] || 0) + ip.items.reduce((a, i) => a + i.totalYen, 0);
+    this._noteEr(t);
     const dis = this._emit('discharge', { perceived: true, causes: [ip.adm], place: ip.place, effects: { days: ip.days, placeId: ip.placeId }, text: `discharged from ${ip.place} after ${ip.days} days`, line: `discharged from ${ip.place} after ${ip.days} days` });
     for (const [m, total] of Object.entries(byMonth)) this._bill([{ what: `inpatient care (${m})`, totalYen: total, insured: true }], ip.place, [ip.adm, dis], { insured: true, capped: this.cfg.monthlyCap });
     if (ip.meals) this._bill([{ what: `hospital meals ×${ip.meals}`, totalYen: ip.meals * this.cfg.hospitalMealYen, insured: false }], ip.place, [dis], { insured: false });
@@ -436,6 +447,9 @@ export const careMethods = {
     if (ip.days >= 3) this._trauma('my health', clamp(ip.days / 10, 0.3, 1), [ip.adm, dis], 'I\'m not as young as I think.');
     this._episode('discharge', t, { place: ip.place, days: ip.days });
   },
+
+  /** What the emergency department last saw: the ambulance option comes back only if things get worse than this. */
+  _noteEr(t) { this.st.care.lastEr = { t: r3(t), vital: r3(this._vitalRaw()), sev: Object.fromEntries(this.st.conds.map((c) => [c.uid, r3(c.sev)])) }; },
 
   // ---------------------------------------------------------------- constraints other modules respect
   constraints(ctx = {}) {
@@ -448,10 +462,12 @@ export const careMethods = {
     if (T >= 38) why.work.push('fever');
     if (has('gastro', 0.1)) why.work.push('stomach bug (food handling)');
     if (frac(/hand|arm|shoulder/)) why.work.push('broken arm');
+    if (frac(/ankle|knee|foot|hip/) && st.conds.some((c) => c.id === 'fracture' && /ankle|knee|foot|hip/.test(c.region || '') && c.sev > 0.25)) why.work.push('broken leg (a standing job)');
     if (has('concussion', 0.3)) why.work.push('concussion');
     if ((p.lowerBack || 0) >= 7) why.work.push('back');
     if (has('heat', 0.3)) why.work.push('heat exhaustion');
     if (st.care.stayHomeUntil > t && st.conds.some((c) => (c.id === 'flu' || c.id === 'gastro') && st.diagnosed[c.uid])) why.work.push('doctor: stay home');
+    if (st.care.offWorkUntil > t) why.work.push('doctor: no work today');
     if (st.conds.some((c) => (c.id === 'burn' || c.id === 'cut') && c.sev > 0.35)) why.work.push('hand injury');
     if (this._vitalRaw() < 0.5) why.work.push('too ill');
     if (st.care.inpatient || st.care.rescue) why.ride.push('in hospital');

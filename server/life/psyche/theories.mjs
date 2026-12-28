@@ -96,6 +96,7 @@ export function testTheory(th, { t, evId, held, value, base }) {
   else { th.c++; if (evId) ringPush(th.contra, evId, C.idsKeep); }
   ringPush(th.tests, [r3(t), evId || null, held ? 1 : 0, r3(value), r3(base)], C.testsKeep);
   th.confidence = confOf(th.s, th.c);
+  ringPush(th.confHistory ||= [], [r3(t), r3(th.confidence)], C.testsKeep);   // for the observer
   const recent = th.tests.slice(-C.doubtWindow);
   const fails = recent.filter((x) => !x[2]).length;
   const prev = th.status;

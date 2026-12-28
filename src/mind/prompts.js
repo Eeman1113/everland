@@ -17,12 +17,14 @@ export function systemSelf(id) {
 
 const pct = (p) => `${Math.round(clamp(+p || 0, 0, 1) * 100)}%`;
 
-export function selfCard(st, self) {
+export function selfCard(st, self, life = null) {
   const id = st.identity, j = self.job || {};
   const off = (j.daysOff || []).map((d) => DAY_NAMES[d]).join(' & ');
+  // his real age (derived from the calendar; identity.age is the age he was when he arrived)
+  const age = Number.isFinite(life?.age) ? life.age : id.age;
   const lines = [
     `## Me`,
-    `${id.name}, ${id.age}${id.pronouns ? ` (${id.pronouns})` : ''}${id.origin ? `, from ${id.origin}` : ''}. ${j.title || 'Café staff'} at ${j.place || 'Kissa Komorebi'} on ${j.where || 'the shōtengai'} — shift ${hhmm(j.shift?.[0] ?? 7)}–${hhmm(j.shift?.[1] ?? 16)}, days off ${off || 'Sunday & Wednesday'}, ${yen(j.wagePerHour || 1100)}/h. I live in ${self.home || 'a small house in Kita Residential'}.`,
+    `${id.name}, ${age}${id.pronouns ? ` (${id.pronouns})` : ''}${id.origin ? `, from ${id.origin}` : ''}. ${j.title || 'Café staff'} at ${j.place || 'Kissa Komorebi'} on ${j.where || 'the shōtengai'} — shift ${hhmm(j.shift?.[0] ?? 7)}–${hhmm(j.shift?.[1] ?? 16)}, days off ${off || 'Sunday & Wednesday'}, ${yen(j.wagePerHour || 1100)}/h. I live in ${self.home || 'a small house in Kita Residential'}.`,
     `Personality: ${id.personality}`,
     `Background: ${id.background}`,
   ];
@@ -32,7 +34,11 @@ export function selfCard(st, self) {
   if (st.beliefs?.length) lines.push(`What I believe about myself and my life:\n${st.beliefs.map((b) => `- ${b}`).join('\n')}`);
   const goals = (st.goals || []).filter((g) => g.status === 'active');
   if (goals.length) lines.push(`What I'm working towards:\n${goals.map((g) => `- ${g.text} (${Math.round(g.progress || 0)}%${g.next ? `; next: ${g.next}` : ''})`).join('\n')}`);
-  if (st.story) lines.push(`## My story so far\n${st.story}`);
+  if (life) {
+    // memory v2: the core self, the years and months, lately, key facts (replaces the nightly rewritten story)
+    if (life.self) lines.push(life.self);
+    if (life.cards) lines.push(`## How things are\n${life.cards}`);
+  } else if (st.story) lines.push(`## My story so far\n${st.story}`);
   return lines.join('\n');
 }
 
@@ -51,12 +57,15 @@ export function moneyWords(w) {
 }
 
 export function situationCard(ctx) {
-  const { clock: c, per, st, rels, todayMoney } = ctx;
+  const { clock: c, per, st, rels, todayMoney } = ctx, L = ctx.life;
+  const when = c.date
+    ? `${c.dayName} ${c.dom} ${c.monthName} ${c.year}, ${c.timeStr} (${c.season}${c.holiday ? `, ${c.holiday}` : ''}), ${c.daylight}, weather: ${c.weather}${Number.isFinite(c.tempC) ? `, ${Math.round(c.tempC)}°C` : ''}.`
+    : `${c.dayName} ${c.timeStr} (day ${c.day}), ${c.daylight}, weather: ${c.weather}.`;
   const lines = [`## Right now`,
-    `${c.dayName} ${c.timeStr} (day ${c.day}), ${c.daylight}, weather: ${c.weather}. ${ctx.workday ? 'A work day.' : 'My day off.'}`,
+    `${when} ${ctx.workday ? 'A work day.' : 'My day off.'}`,
     `Where: ${per.where} — ${per.doing}.`,
     `Body: ${needWords(per.needs)}.`,
-    `Money: ${yen(st.wallet)} (${moneyWords(st.wallet)}). Today: earned ${yen(todayMoney.earned)}, spent ${yen(todayMoney.spent)}. Rent ${yen(2000)} a night.`];
+    `Money: ${yen(st.wallet)} (${moneyWords(st.wallet)}). Today: earned ${yen(todayMoney.earned)}, spent ${yen(todayMoney.spent)}. ${L?.rentText || `Rent ${yen(2000)} a night`}.`];
   if (per.nearby?.length) {
     lines.push('People around: ' + per.nearby.slice(0, 5).map((p) => {
       const r = rels[`n${p.id}`];
@@ -64,8 +73,13 @@ export function situationCard(ctx) {
     }).join('; ') + '.');
   }
   if (per.sights?.length) lines.push(`I notice: ${per.sights.slice(0, 3).join('; ')}.`);
+  if (L?.facts?.length) lines.push(`I know: ${L.facts.slice(0, 5).join(' ')}`);
+  if (L?.cues?.length) lines.push(`I notice: ${L.cues.slice(0, 3).join('; ')}.`);
   return lines.join('\n');
 }
+
+/** Phrases to avoid repeating (psyche: overused phrases, banned openers, the days running together). */
+function hintsLine(L) { return L?.hints?.length ? `\n${L.hints.join(' ')}` : ''; }
 
 export function planCard(plan, hour) {
   if (!plan?.blocks?.length) return '## Today\'s plan\n(none — taking the day as it comes)';
@@ -75,7 +89,8 @@ export function planCard(plan, hour) {
 
 export function memoriesCard(mems, c) {
   if (!mems.length) return '';
-  return '## What I remember\n' + mems.map((m) => `${stamp(m.t, c.day, c.dow)} · ${m.text}`).join('\n');
+  // memory v2 dates every memory ('today 07:40', 'Tue 18:05', '3 March 2026 (9 months ago)'); the old stream: Ddd HH:MM
+  return '## What I remember\n' + mems.map((m) => `${m.when || stamp(m.t, c.day, c.dow)} · ${m.text}`).join('\n');
 }
 
 export function optionsCard(opts) {
@@ -137,7 +152,7 @@ export function planMessages(ctx) {
   const { st, self, clock: c, workday, catalog, mems, wakeNote } = ctx;
   return [
     { role: 'system', content: systemSelf(st.identity) },
-    { role: 'user', content: `${selfCard(st, self)}
+    { role: 'user', content: `${selfCard(st, self, ctx.life)}
 
 ${situationCard(ctx)}
 
@@ -146,10 +161,11 @@ ${memoriesCard(mems, c)}
 ## Task: plan the rest of today
 ${wakeNote} ${workday ? `It's a work day: shift ${hhmm(self.job.shift[0])}–${hhmm(self.job.shift[1])} at ${self.job.place} (you're expected on time; a 30–45 min lunch break around noon, cheap food nearby). ` : 'It\'s my day off. '}I usually go to bed around ${hhmm(st.identity.bedtime ?? 23)}.
 Places I know (ids):
-${catalog}${ctx.buildings ? `
+${catalog}${ctx.life?.ids?.length ? `
+Things I could also do today (ids): ${ctx.life.ids.join(', ')}` : ''}${ctx.buildings ? `
 Buildings I could look around (what each one really is):
 ${ctx.buildings}` : ''}
-Plan from now until bedtime in 5–10 blocks, like a real person would: errands, meals, rest, people, the things I love, my goals, my money. Not every hour needs to be filled with something new; staying home is fine. Use the ids above ("work", "eat:<place>", "visit:<building>", "home", "sleep"...). A visit names one building from the list and its intent is about what that building really is. End with "sleep".
+Plan from now until bedtime in 5–10 blocks, like a real person would: errands, meals, rest, people, the things I love, my goals, my money. Not every hour needs to be filled with something new; staying home is fine. Use the ids above ("work", "eat:<place>", "visit:<building>", "home", "sleep"...). A visit names one building from the list and its intent is about what that building really is. End with "sleep".${hintsLine(ctx.life)}
 JSON (types matter): {"thought": string (1-2 sentences, waking-up thoughts), "mood": string (one word), "focus": string (the one thing that matters today), "blocks": [{"from": "HH:MM" (24-hour clock), "to": "HH:MM" (24-hour clock), "do": string (an id from above), "intent": string (why, ≤ 10 words), "say": null or string (something I might mutter when starting it, English, ≤ 50 chars)}]}` },
   ];
 }
@@ -159,7 +175,7 @@ export function decideMessages(ctx) {
   const { st, self, clock: c, plan, mems, opts, reason } = ctx;
   return [
     { role: 'system', content: systemSelf(st.identity) },
-    { role: 'user', content: `${selfCard(st, self)}
+    { role: 'user', content: `${selfCard(st, self, ctx.life)}
 
 ${situationCard(ctx)}
 
@@ -171,37 +187,36 @@ ${memoriesCard(mems, c)}
 ${reason}
 What I could do now:
 ${optionsCard(opts)}
-Choose as myself. Keep to the plan unless there's a real reason; mind my body and my money.
+Choose as myself. Keep to the plan unless there's a real reason; mind my body and my money.${hintsLine(ctx.life)}
 JSON (types matter): {"thought": string (1-2 private sentences), "choice": string (one id from the list, copied exactly, e.g. "home"), "hours": number (how long to stay, 0.25 to 4 — a duration like 1.5, NOT a clock time), "say": null or string (a short line I'd say out loud in English, ≤ 60 chars, only if natural)}` },
   ];
 }
 
 // ------------------------------------------------------------------ reflection (going to bed)
 export function reflectMessages(ctx) {
-  const { st, self, clock: c, today, money, people, recentJournals = [], overused = [] } = ctx;
+  const { st, self, clock: c, today, money, people, recentJournals = [], overused = [], thinkOver = null } = ctx, L = ctx.life;
   const goals = (st.goals || []).filter((g) => g.status === 'active').map((g, i) => `g${i + 1}. ${g.text} (${Math.round(g.progress || 0)}%)`).join('\n') || '(none)';
   return [
     { role: 'system', content: systemSelf(st.identity) },
-    { role: 'user', content: `${selfCard(st, self)}
+    { role: 'user', content: `${selfCard(st, self, L)}
 
-## Today, ${c.dayName} (day ${c.day})
+## Today, ${c.date ? `${c.dayName} ${c.dom} ${c.monthName} ${c.year}` : `${c.dayName} (day ${c.day})`}
 ${today.map((m) => `${hhmm(m.t % 24)} · ${m.text}`).join('\n') || '(a quiet day, nothing much)'}
-Money: ${yen(money.start)} this morning, earned ${yen(money.earned)}, spent ${yen(money.spent)}, rent ${yen(2000)} ${money.rentPaid ? 'paid at midnight' : 'tonight'} → about ${yen(money.end)}.
+Money: ${yen(money.start)} this morning, earned ${yen(money.earned)}, spent ${yen(money.spent)}${L ? '' : `, rent ${yen(2000)} ${money.rentPaid ? 'paid at midnight' : 'tonight'}`} → about ${yen(money.end)}.
 My goals:
 ${goals}
 People I know:
 ${people || '(nobody in particular yet)'}
 
-${recentJournals.length ? `What I wrote in bed the last few nights:\n${recentJournals.map((x) => `- ${x}`).join('\n')}\n` : ''}
+${recentJournals.length ? `What I wrote in bed the last few nights:\n${recentJournals.map((x) => `- ${x}`).join('\n')}\n` : ''}${thinkOver ? `\n## Something I keep turning over\n${thinkOver.prompt}\n` : ''}
 ## Task: lying in bed, thinking back over the day
 Write a few honest journal lines, then update what I know about myself, my goals and the people in my life. Keep what's still true, change what today changed, be specific.
-Write about what was particular to today (a person, a word someone said, a small change, a number) rather than repeating the last nights' entries; an ordinary day is fine, just say what made this one this one.${overused.length ? ` Words I've leaned on a lot lately (use them only if they really matter today): ${overused.join(', ')}.` : ''}
+Write about what was particular to today (a person, a word someone said, a small change, a number) rather than repeating the last nights' entries; an ordinary day is fine, just say what made this one this one.${overused.length ? ` Words I've leaned on a lot lately (use them only if they really matter today): ${overused.join(', ')}.` : ''}${hintsLine(L)}
 JSON (types matter): {"journal": string (3-5 sentences, first person), "day_summary": string (one line: the day in a nutshell), "insights": [{"text": string (a realisation about myself, someone, or my life), "importance": integer 1-10}],
 "beliefs": [string] (≤ 6 short first-person beliefs; revise old ones),
 "goals": [{"text": string, "status": "active" | "done" | "abandoned", "progress": integer 0-100, "next": string (next small step)}],
 "people": [{"key": string (key from the list, or a new name), "name": string, "how": string (how I know them), "feeling": number -5 to 5, "notes": string (what I know/feel, ≤ 20 words)}],
-"story": string (my story so far, one paragraph ≤ 120 words, first person, updated with today),
-"tomorrow": string (one line about tomorrow)}` },
+"${L ? '' : 'story": string (my story so far, one paragraph ≤ 120 words, first person, updated with today),\n"'}tomorrow": string (one line about tomorrow)${thinkOver ? `,\n"think_over": ${thinkOver.schema} (about the thing I keep turning over)` : ''}}` },
   ];
 }
 
@@ -210,7 +225,7 @@ export function catchupMessages(ctx) {
   const { st, self, clock: c, gap, facts, coarse, optIds, forced } = ctx;
   return [
     { role: 'system', content: systemSelf(st.identity) },
-    { role: 'user', content: `${selfCard(st, self)}
+    { role: 'user', content: `${selfCard(st, self, ctx.life)}
 
 ## Time that has passed
 The last moment I remember clearly: ${gap.fromStamp}${gap.lastDoing ? ` (${gap.lastDoing})` : ''}. It's now ${c.dayName} ${c.timeStr} (day ${c.day}), ${c.weather}. About ${Math.round(gap.hours)} hours have gone by.
@@ -231,7 +246,7 @@ export function openerMessages(ctx) {
     : `someone I haven't met (${String(npc.occupation || 'local').toLowerCase()}, ${npc.doing})`;
   return [
     { role: 'system', content: systemSelf(st.identity) },
-    { role: 'user', content: `${selfCard(st, self)}
+    { role: 'user', content: `${selfCard(st, self, ctx.life)}
 
 ${situationCard(ctx)}
 
@@ -239,7 +254,7 @@ ${memoriesCard(mems, c)}
 
 ## Task: say something
 I'm about to talk to ${who}. ${why}
-Say the first thing — natural small talk for the moment and place, or something I actually want to say to them. One or two short sentences.
+Say the first thing — natural small talk for the moment and place, or something I actually want to say to them. One or two short sentences.${hintsLine(ctx.life)}
 JSON (types matter): {"thought": string (why I'm talking to them, private), "say": string (my line, ≤ 90 characters)}` },
   ];
 }
@@ -248,7 +263,7 @@ export function followMessages(ctx) {
   const { st, self, npc, rel, transcript } = ctx;
   return [
     { role: 'system', content: systemSelf(st.identity) },
-    { role: 'user', content: `${selfCard(st, self)}
+    { role: 'user', content: `${selfCard(st, self, ctx.life)}
 
 ${situationCard(ctx)}
 
@@ -256,14 +271,25 @@ ${situationCard(ctx)}
 ${transcript.map((l) => `${l.me ? 'Me' : npc.name}: ${l.text}`).join('\n')}
 
 ## Task: reply
-Reply naturally (one or two short sentences, ≤ 90 characters). Wrap up if it's a natural end.
-JSON (types matter): {"thought": string (private), "say": string (my reply), "feeling_change": number -1 to 1, "learned": null or string (anything new I learned about ${npc.name})}` },
+Reply naturally (one or two short sentences, ≤ 90 characters). Wrap up if it's a natural end.${hintsLine(ctx.life)}
+JSON (types matter): {"thought": string (private), "say": string (my reply), "feeling_change": number -1 to 1, "learned": null or string (anything new I learned about ${npc.name})${ctx.plansSchema ? `, ${ctx.plansSchema} (only plans we really agreed on in this conversation; [] if none)` : ''}}` },
   ];
 }
 
 export function npcMessages(ctx) {
   const { npc, resident, rel, transcript, clock: c, place, last } = ctx;
   const knows = rel && ((rel.talks || 0) > 0 || rel.coworker);
+  if (ctx.card) {
+    // the person's own card (social: their life, what they remember of him, why they came over): no invented history
+    return [
+      { role: 'system', content: `You are ${npc.name}, ${String(npc.occupation || 'a resident').toLowerCase()} in ${TOWN}. You are an ordinary townsperson going about your day; nothing about your world seems unusual. Speak in short, natural everyday English (an occasional Japanese word is fine). Reply with one JSON object only.` },
+      { role: 'user', content: `It's ${c.dayName} ${c.timeStr}, ${c.weather}. You're ${npc.doing || 'out and about'} — ${place}.
+${ctx.card}
+${ctx.opener ? `You go up to ${resident.name} (${resident.job})${ctx.intent ? ` — what you want: ${ctx.intent}${ctx.topic ? ` (${ctx.topic})` : ''}` : ''}. Say your first line, in one or two short English sentences (≤ 90 characters).` : `${transcript.map((l) => `${l.me ? resident.name : 'You'}: ${l.text}`).join('\n')}
+Reply as yourself to what was just said, in one or two short English sentences (≤ 90 characters); don't greet again${last ? ', and let the conversation end naturally' : ''}.`}
+JSON: {"say": string (your line)}` },
+    ];
+  }
   return [
     { role: 'system', content: `You are ${npc.name}, ${String(npc.occupation || 'a resident').toLowerCase()} in ${TOWN}. You live in ${npc.home || 'town'}. Personality: ${npc.personality || 'ordinary'}. `
       + 'You are an ordinary townsperson going about your day; nothing about your world seems unusual. Speak in short, natural everyday English (an occasional Japanese word is fine). Reply with one JSON object only.' },

@@ -77,7 +77,7 @@ export function tickDrives(D, t, dt, env, P) {
   const E = P.E, O = P.O;
   if (!env.sleeping) {
     const inChat = env.chatting;
-    const rise = C.socialRisePerH * (0.6 + 0.8 * E) * (inChat ? 0 : env.inCompany ? C.socialSurfaceMul : 1);
+    const rise = C.socialRisePerH * (0.4 + 1.2 * E) * (inChat ? 0 : env.inCompany ? C.socialSurfaceMul : 1);
     D.social = clamp(D.social + rise * dt);
     const rep = Math.max(D.rep, env.monotony || 0);
     const eq = clamp(C.boredomEqBase + C.boredomEqSlope * (rep - C.boredomEqFrom)) * (0.7 + 0.6 * O);

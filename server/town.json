@@ -8441,7 +8441,7 @@
  "npcs": [
   {
    "id": 0,
-   "name": "Omar Inoue",
+   "name": "Natsuki Inoue",
    "occupation": {
     "id": "gardener",
     "label": "Gardener",
@@ -8515,7 +8515,7 @@
   },
   {
    "id": 2,
-   "name": "Omar Nakamura",
+   "name": "Daisuke Nakamura",
    "occupation": {
     "id": "retiree",
     "label": "Retiree",
@@ -9257,7 +9257,7 @@
   },
   {
    "id": 23,
-   "name": "Lena Shimizu",
+   "name": "Megumi Shimizu",
    "occupation": {
     "id": "factory",
     "label": "Factory engineer",
@@ -9479,7 +9479,7 @@
   },
   {
    "id": 29,
-   "name": "Saki Hayashi",
+   "name": "Ryota Hayashi",
    "occupation": {
     "id": "centre",
     "label": "Community centre staff",
@@ -10177,7 +10177,7 @@
   },
   {
    "id": 49,
-   "name": "Tomas Ikeda",
+   "name": "Asuka Ikeda",
    "occupation": {
     "id": "commuter",
     "label": "Commuter",
@@ -10251,7 +10251,7 @@
   },
   {
    "id": 51,
-   "name": "Takumi Suzuki",
+   "name": "Hayato Suzuki",
    "occupation": {
     "id": "factory",
     "label": "Factory engineer",
@@ -10510,7 +10510,7 @@
   },
   {
    "id": 58,
-   "name": "Maya Sato",
+   "name": "Sayaka Sato",
    "occupation": {
     "id": "visitor",
     "label": "Visitor",
@@ -10688,7 +10688,7 @@
   },
   {
    "id": 63,
-   "name": "Omar Suzuki",
+   "name": "Kana Suzuki",
    "occupation": {
     "id": "commuter",
     "label": "Commuter",
@@ -10866,7 +10866,7 @@
   },
   {
    "id": 68,
-   "name": "Omar Kobayashi",
+   "name": "Shiori Kobayashi",
    "occupation": {
     "id": "commuter",
     "label": "Commuter",
@@ -11319,7 +11319,7 @@
   },
   {
    "id": 81,
-   "name": "Kaito Kato",
+   "name": "Takeru Kato",
    "occupation": {
     "id": "commuter",
     "label": "Commuter",
@@ -11356,7 +11356,7 @@
   },
   {
    "id": 82,
-   "name": "Takumi Hayashi",
+   "name": "Kosuke Hayashi",
    "occupation": {
     "id": "homemaker",
     "label": "Homemaker",
@@ -11987,7 +11987,7 @@
   },
   {
    "id": 100,
-   "name": "Takumi Tanaka",
+   "name": "Misaki Tanaka",
    "occupation": {
     "id": "factory",
     "label": "Factory engineer",
@@ -12128,7 +12128,7 @@
   },
   {
    "id": 104,
-   "name": "Lena Suzuki",
+   "name": "Masato Suzuki",
    "occupation": {
     "id": "student",
     "label": "Student",

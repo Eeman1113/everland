@@ -12,8 +12,8 @@
 // Deterministic: only deps.rng (seeded); no unseeded randomness; no wall clock. All rates in game time (CONFIG).
 
 import { CONFIG } from './config.mjs';
-import { clamp, num, r3, r4, clip, dayOf, hourOf, F, keywords, words, isStop, ringPush, kindOf, h32, sortBy } from './util.mjs';
-import { appraise, actorsOf, normType, tone as toneOf } from './appraisal.mjs';
+import { clamp, num, r3, r4, relax, clip, dayOf, hourOf, F, keywords, words, isStop, ringPush, kindOf, h32, sortBy } from './util.mjs';
+import { appraise, actorsOf, normType, aboutHim, sympathize, SELF_STATE, tone as toneOf } from './appraisal.mjs';
 import * as AF from './affect.mjs';
 import * as DR from './drives.mjs';
 import * as HB from './habits.mjs';
@@ -79,10 +79,35 @@ export function createPsyche(deps = {}) {
     const ill = b.illness && typeof b.illness === 'object' ? num(b.illness.severity, 0.5) : num(b.illness, num(b.sick ? 0.5 : 0));
     let pain = num(b.pain, NaN);
     if (!Number.isFinite(pain) && b.pain && typeof b.pain === 'object') pain = Math.max(0, ...Object.values(b.pain).map((x) => num(x)));
-    return {
+    const raw = {
       pain: clamp(Number.isFinite(pain) ? pain : 0), sleepDebt: Math.max(0, num(b.sleepDebt, num(b.sleep?.debt))),
-      hunger: clamp(num(n.hunger, num(b.hunger))), energy: clamp(num(n.energy, num(b.energy, 1))), illness: clamp(ill),
+      hunger: clamp(num(b.hunger, num(n.hunger))),
+      // physiology first (body module: 1 − fatigue); the abstract body's coarse energy need only as a fallback
+      energy: clamp(num(b.energy, num(n.energy, 1))), illness: clamp(ill),
     };
+    // Hedonic adaptation to chronic conditions (Frederick & Loewenstein 1999; chronic pain: partial adaptation): what
+    // he FEELS is the departure from his own habitual level. His usual short work-night sleep (~6 h; 49 % of Japanese
+    // men his age sleep < 6 h, MHLW) and his usual lower-back/shoulder ache are his normal, not a fresh deficit.
+    const H = S?.meta?.hab;
+    if (!H) return { ...raw, raw };
+    const HC = CONFIG.habituation;
+    const felt = { ...raw, raw };
+    felt.pain = clamp(raw.pain - HC.painAdapt * Math.min(raw.pain, H.pain));
+    felt.sleepDebt = Math.max(0, raw.sleepDebt - H.sleepDebt);
+    // hunger: the gap between meals is ordinary; what is felt is hours on an empty stomach beyond the usual gap
+    felt.hunger = clamp(HC.hungerFeltFrom + (1 - HC.hungerFeltFrom) * clamp((num(H.emptyH) - HC.emptyOkH) / HC.emptyFullH));
+    if (num(H.emptyH) <= HC.emptyOkH) felt.hunger = Math.min(raw.hunger, HC.hungerFeltFrom);
+    return felt;
+  }
+  /** Slow baselines of his own body (called from tick). */
+  function habituate(raw, dt) {
+    const HC = CONFIG.habituation;
+    if (!S.meta.hab) S.meta.hab = { pain: r3(raw.pain), sleepDebt: r3(clamp(Math.max(HC.sleepDebtSeed, raw.sleepDebt), HC.sleepDebtFloor, HC.sleepDebtCap)), since: r3(S.meta.lastT) };
+    const H = S.meta.hab;
+    if (!(dt > 0)) return;
+    H.pain = r4(relax(H.pain, raw.pain, dt, HC.painTauDays * 24));
+    H.emptyH = raw.hunger >= 0.95 ? r3(num(H.emptyH) + dt) : raw.hunger < 0.8 ? 0 : num(H.emptyH);
+    H.sleepDebt = r4(clamp(relax(H.sleepDebt, raw.sleepDebt, dt, HC.sleepTauDays * 24), HC.sleepDebtFloor, HC.sleepDebtCap));
   }
   function weatherOf(ctx, t) {
     let w = ctx?.weather;
@@ -250,7 +275,8 @@ export function createPsyche(deps = {}) {
     }
     if (d.spend) S.meta.dailySpend = r3(0.9 * num(S.meta.dailySpend, 3500) + 0.1 * d.spend);
     // likes / dislikes / quirks
-    const sp = AF.setPointAt(S.A, t);
+    // "it soured him" is judged against how he has felt lately overall, not against the set point
+    const sp = num(S.meta.vLong, AF.setPointAt(S.A, t));
     for (const pr of PR.closePrefsDay(S.R, day, t, sp)) {
       pr.eventId = emit({ type: 'psyche:prefProposal', t, causes: pr.evidence.filter((x) => typeof x === 'string').slice(0, 12).concat(pr.evidence.filter((x) => typeof x === 'object')), effects: { op: pr.op, field: pr.field, value: pr.value, to: pr.to || null, proposal: pr.id }, perceived: false,
         text: `${pr.op} ${pr.field}: ${pr.value} — ${pr.reason}`, line: `[mind] ${name()}: ${pr.op === 'move' ? `"${pr.value}" is fading from his ${pr.field}` : `"${pr.value}" is becoming one of his ${pr.field}`} (${pr.reason})` });
@@ -367,7 +393,10 @@ export function createPsyche(deps = {}) {
     } else if (/^(conflict|argument|quarrel)/i.test(type)) evid('A', -1.5, ev.id);
     for (const a of actors) if (type !== 'chatStart' && type !== 'said') DR.experience(S.D, DR.personTokenFor(a), t, { novelty: type !== 'chatEnd' });
     // 3. appraisal → affect
-    const ap = appraise(evA, ctx);
+    // hidden rules: what he did not perceive cannot move him; someone else's illness moves him only through sympathy
+    let ap = ev.perceived === false ? null : appraise(evA, ctx);
+    if (ap && SELF_STATE.test(type) && !aboutHim(ev)) ap = sympathize(ap, Math.max(0.2, ...actors.map((a) => closeness(ctx, a))));
+    if (ap && ev.perceived === 'partial') ap.r *= 0.7;
     const famType = DR.familiarity(S.D, `type:${type}`, t);
     DR.experience(S.D, `type:${type}`, t, { novelty: false });
     let im = { dv: 0, da: 0 };
@@ -380,7 +409,7 @@ export function createPsyche(deps = {}) {
         if (k === 'social') DR.satisfy(S.D, 'social', v);
         else if (k !== 'safety') DR.satisfy(S.D, k, v);
       }
-      if (ap.g < -0.2) AF.addConcern(S.A, { id: ev.id, t, w: Math.abs(ap.g) * ap.r * (0.5 + 0.5 * ap.irrev), text: ev.text || type });
+      if (ap.g < -0.2 && !ap.other) AF.addConcern(S.A, { id: ev.id, t, w: Math.abs(ap.g) * ap.r * (0.5 + 0.5 * ap.irrev), text: ev.text || type });
       const big = Math.abs(ap.g) * ap.r * ap.irrev;
       if (big >= CONFIG.setPoint.bigEventMin) {
         const sh = AF.shiftSetPoint(S.A, { t, delta: CONFIG.setPoint.shiftScale * ap.g * ap.irrev * ap.r, positive: ap.g > 0, cause: ev.id, why: ev.text || type });
@@ -388,7 +417,7 @@ export function createPsyche(deps = {}) {
           text: `a life event moves his emotional set point ${sh.delta > 0 ? 'up' : 'down'} (${sh.delta})`, line: `[mind] ${name()}: "${clip(ev.text || type, 60)}" moves his baseline mood ${sh.delta > 0 ? 'up' : 'down'}` });
       }
       // unexpected events (no expectation resolved) can be worth reflecting on too
-      if (!resolved.length && ap.r >= 0.35) {
+      if (!resolved.length && ap.r >= 0.35 && !ap.other) {
         const goals = goalsOf(ctx);
         const surprise = r3(clamp((0.25 + 0.75 * (1 - famType)) * clamp(ap.r + 0.2)));
         const parts = { novelty: 1 - famType, irrev: ap.irrev, emotion: clamp((Math.abs(im.dv) + 0.5 * Math.abs(im.da)) / 0.2), relation: Math.abs(ap.social),
@@ -431,6 +460,7 @@ export function createPsyche(deps = {}) {
   function closeness(ctx, who) {
     const rels = mindOf(ctx).rels || {};
     const w = String(who || '').toLowerCase();
+    if (rels[who] || rels[`n${who}`]) { const r = rels[who] || rels[`n${who}`]; return clamp(0.4 + 0.1 * num(r.feeling) + 0.02 * Math.min(10, num(r.talks)), 0.1, 1); }
     for (const k in rels) { const r = rels[k]; if (r?.name && String(r.name).toLowerCase() === w) return clamp(0.4 + 0.1 * num(r.feeling) + 0.02 * Math.min(10, num(r.talks)), 0.1, 1); }
     return 0.4;
   }
@@ -471,6 +501,7 @@ export function createPsyche(deps = {}) {
       dt = Math.max(0, Math.min(dt, t - S.meta.lastT + 1e-9));
       // day rollover(s)
       while (S.meta.day < dayOf(t)) { closeDay(S.meta.day, last); S.meta.day++; }
+      if (dt > 0) habituate(bodyOf(ctx || {}).raw || {}, dt);
       const env = envOf(ctx || { t });
       env.monotony = S.meta.act && t - S.meta.act.t > 3 && !env.sleeping ? 0.5 : 0;
       last = env;
@@ -482,6 +513,7 @@ export function createPsyche(deps = {}) {
         env.drives = DR.drivesView(S.D);
         AF.tickAffect(S.A, t, h, env);
       }
+      S.meta.vLong = r4(relax(num(S.meta.vLong, S.A.v), S.A.v, dt, 30 * 24));
       const rows = AF.sampleAffect(S.A, t);
       for (const r of rows) archive({ kind: 'affectDay', row: r });
       const d = dm(); d.h += dt; if (S.A.v < -0.1) d.negH += dt; d.sH += dt * S.A.stress;
@@ -512,7 +544,8 @@ export function createPsyche(deps = {}) {
       return { label: A.label, word: A.label, valence: r3(A.v), arousal: r3(A.a), mood: r3(A.mood), setPoint: r3(AF.setPointAt(A, t)), stress: r3(A.stress), causes,
         concerns: A.concerns.filter((c) => c.w > 0.03).map((c) => ({ eventId: c.cause, text: c.text, weight: r3(c.w), reflected: c.reflected })) };
     },
-    stress() { return r3(S?.A?.stress ?? 0); },
+    /** On the body module's scale, where 0.3 is an ordinary day (body/util.mjs treats stress − 0.3 as the excess). */
+    stress() { return r3(clamp(CONFIG.stress.bodyRest + (1 - CONFIG.stress.bodyRest) * num(S?.A?.stress, 0.05))); },
     affectCard() {
       const m = mod.mood();
       const why = feelingWhy(m);

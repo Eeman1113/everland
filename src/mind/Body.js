@@ -374,6 +374,14 @@ export class Resident {
         const spot = p.spots?.[a.id % (p.spots.length || 1)] || p.pos;
         return tag({ kind: 'stroll', poi: p, spot: spot.clone(), duration: Math.min(hours, 1), read: name });
       }
+      case 'goto': {
+        // a watched resident's life activity at a real building or a friend's door, by position ('goto:x,z'):
+        // walk to its door and go in (clinic, hospital, pharmacy, groceries, library, gym, a visit), or stand there
+        const [x, z] = name.split(',').map(Number); if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+        const tg = act.target || {}, KIND = new Set(['clinic', 'hospital', 'pharmacy', 'grocery', 'library', 'gym', 'event', 'shop', 'stroll']);
+        const kind = KIND.has(tg.kind) ? tg.kind : 'shop';
+        return tag({ kind, poi: { pos: new THREE.Vector3(x, 0, z), name: tg.name || null }, indoors: tg.indoors !== false && kind !== 'stroll', duration: Math.min(hours, 12) });
+      }
       default: return null;
     }
   }
@@ -447,9 +455,9 @@ export class Resident {
     this.event({ type: 'chatEnd', with: c.b?.id, name: c.b?.name, reason, text: `stopped talking with ${c.b?.name}` });
   }
 
-  teleport(place) {
+  teleport(place, extra = null) {
     const a = this.agent, m = this.mgr;
-    const g = this.goalFor({ id: place === 'work' ? 'work' : place, hours: 1 }, a) || this.goalFor({ id: 'home', hours: 1 }, a);
+    const g = this.goalFor({ ...(extra || {}), id: place === 'work' ? 'work' : place, hours: 1 }, a) || this.goalFor({ id: 'home', hours: 1 }, a);
     if (!g) return false;
     if (this.chat) this.endChat('left');
     a.path = null; a.legs = []; a.tram = null; a.sky = null; a.plat = null; a.scripted = false; a.waitFor = null;

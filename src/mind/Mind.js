@@ -15,6 +15,10 @@
 //   money         wallet; 'earned' / 'paid' / tram 'boarded' events; rent at midnight
 //   conversations maybeTalk() picks someone; on the Body's 'chatStart' the Mind runs ≤ 2 round trips
 //   catch-up      time that passed while the tab was closed: accounting in code, the narrative in one call
+//   life          (server only, attachLife()) the Persistent Life host (server/life/host): the economy keeps the books
+//                 (payroll, monthly rent, prices), memory v2 retrieves and grounds, psyche runs System 1 (habits and
+//                 valuation decide most free-time choices without the LLM) and nightly reflection items, the social
+//                 world starts conversations, and the life's options (cook, shop, clinic, call…) join the options
 //
 // Pure JS: no three.js, no DOM — runs in node (scripts/mind-sim.mjs).
 // =====================================================================================================
@@ -25,6 +29,12 @@ import { DAY_NAMES, DAY_SHORT, clamp, num, hhmm, parseHour, stamp, yen, speech, 
   numLoose, importance, feelingNum, unit, percent, durationHours, oneOf, listOf, strList, obj, closestOption } from './util.js';
 
 const KINDS = new Set(['work', 'home', 'sleep', 'eat', 'cafe', 'shop', 'yatai', 'bench', 'square', 'park', 'shrine', 'garden', 'river', 'beach', 'visit', 'stay']);
+// the Persistent Life's option kinds (server/life/host: an option id's prefix), accepted only when a life is attached
+const LIFE_KINDS = new Set(['cook', 'snack', 'coffee', 'tea', 'drink', 'smoke', 'look', 'dishes', 'laundry', 'clean', 'rubbish', 'futon', 'read', 'records', 'order', 'refuel', 'repair', 'collect', 'replace', 'paybill',
+  'borrow', 'return', 'medicine', 'rest', 'pharmacy', 'clinic', 'callInSick', 'ambulance', 'rehab', 'stretch', 'atm', 'bankbook', 'shift', 'pension', 'answer', 'call', 'message', 'dropby', 'meet', 'reminisce', 'gym', 'library', 'konbini']);
+const HOME_FOOD = new Set(['cook', 'konbini']);  // meals that aren't 'eat' (the lunch logic counts them)
+const HARD_DAILY_CALLS = 14;   // every call that isn't a one-off boot call (plan, decide, chat, reflect, life), per game day
+const MIND_SCHEMA = 2;         // st.schema (top-level v stays 1: the server's boot gate)
 const OUTDOOR = new Set(['yatai', 'bench', 'square', 'park', 'shrine', 'garden', 'river', 'beach', 'visit']);
 const FOOD = new Set(['eat', 'yatai']);
 const PAID_KINDS = new Set(['eat', 'cafe', 'shop', 'yatai', 'kiosk']);
@@ -80,6 +90,8 @@ export class Mind {
     this._lastWeather = null; this._lastSayAt = 0; this._lastSaySecs = 0;
     this._bldg = new Map();         // building catalogue (not saved): name → { name, district, desc, topics, language }
     this.cur = null;                // the action under way { id, kind, t, endT, hours, note, intent, block, prefetched }
+    this.life = opts.life || null;  // the Persistent Life host's mindApi (server/life/host), or null (browser, sims)
+    this._restored = false;
     this.stats = { calls: 0, byDay: {}, byPurpose: {}, failures: 0, invalid: 0, junk: 0, fallbacks: 0, exhausted: 0 };
   }
 
@@ -89,7 +101,8 @@ export class Mind {
   /** { name, gender, age } or null before identity exists. */
   profile() {
     const id = this.st?.identity; if (!id) return null;
-    return { name: id.name, gender: ['female', 'male', 'nonbinary'].includes(id.gender) ? id.gender : 'nonbinary', age: id.age };
+    let age = id.age; if (this.life?.age) { try { const a = this.life.age(); if (Number.isFinite(a)) age = a; } catch { /* the identity's */ } } // derived from the calendar
+    return { name: id.name, gender: ['female', 'male', 'nonbinary'].includes(id.gender) ? id.gender : 'nonbinary', age };
   }
 
   /** Things the resident owns: [{ id, name, since (game h), note, price? }] (copies). */
@@ -102,11 +115,24 @@ export class Mind {
   /** Do they have a relationship entry for this townsperson? */
   knows(npcId) { return !!this.st?.rels?.[relKey(npcId)]; }
 
+  /** Load a saved mind synchronously (before init), so a life host can be built on it before the catch-up runs. */
+  restore(saved) {
+    if (saved && typeof saved === 'object' && saved.identity && saved.identity.name) { this._load(saved); this._restored = true; }
+    return !!this._restored;
+  }
+
+  /** The Persistent Life host's mindApi (server/life/host): attached after restore(), before init(). */
+  attachLife(api) {
+    this.life = api || null;
+    if (this.life?.onMoney && !this.opts.onMoney) this.opts.onMoney = (m) => this.life.onMoney(m);
+    if (this.st && this.life) this._migrate(this._clock());
+  }
+
   async init(saved, { realGapMs = 0, gameGapHours = 0 } = {}) {
     const c = this._clock();
     try {
       if (saved && typeof saved === 'object' && saved.identity && saved.identity.name) {
-        this._load(saved);
+        if (!this._restored) this._load(saved);
         if (this.st.identity.provisional && this._canCall('identity')) await this._birth(c, true);
         const gap = Number.isFinite(saved.lastT) ? c.gameTime - saved.lastT : num(gameGapHours);
         if (gap > 1.5) await this._catchUp(gap, c, realGapMs);
@@ -178,6 +204,13 @@ export class Mind {
       }
       // 2. the plan / habit, asking the model only when something deviates
       const ev = this._evaluate(c, opts, this._perceive());
+      if (ev.reason && this.life) {
+        // System 1 (psyche): a strong habit or a clear preference acts without the model; only a real choice is thought over
+        const s1 = this._system1(ev, c, opts);
+        if (s1.action) return this._commit(s1.action, c, opts);
+        if (s1.think && this._canCall('decide')) { this._requestDecision(ev.reason, ev.action, c, s1.opts); return null; }
+        return this._commit(ev.action, c, opts);
+      }
       if (ev.reason && this._canCall('decide')) {
         this._requestDecision(ev.reason, ev.action, c, opts);
         return null;
@@ -197,7 +230,8 @@ export class Mind {
         case 'earned': {
           const amt = Math.max(0, Math.round(num(ev.amount ?? ev.yen)));
           this._settleMoney(c); // a wage tick just after midnight belongs to the new day
-          if (amt) this._money(amt, 'earned', ev.text, c); break;
+          // with the economy's payroll the hours accrue there and the wages arrive monthly (mirrored back via mirrorMoney)
+          if (amt && !this.life?.accrualOnly?.(ev, now)) this._money(amt, 'earned', ev.text, c); break;
         }
         case 'paid': {
           const amt = Math.max(0, Math.round(num(ev.amount ?? ev.cost)));
@@ -222,7 +256,7 @@ export class Mind {
           const intent = this.cur && (this.cur.kind === kind || this.cur.id === ev.id) ? this.cur.intent : null;
           const m = this.mem.add({ t: now, k: 'act', text: this._actText(kind, place, intent), imp: kind === 'work' || kind === 'sleep' ? 1 : 2, where: place });
           if (m) Object.defineProperty(m, '_kind', { value: kind, enumerable: false });
-          if (kind === 'eat' || kind === 'yatai' || kind === 'kiosk') { const h = c.hour; if (h >= 10.5 && h < 15) st.lunchDay = c.day; }
+          if (kind === 'eat' || kind === 'yatai' || kind === 'kiosk' || HOME_FOOD.has(kind)) { const h = c.hour; if (h >= 10.5 && h < 15) st.lunchDay = c.day; }
           if (kind === 'sleep' && this._reflectDue(c)) this._reflect(c);
           break;
         }
@@ -243,6 +277,7 @@ export class Mind {
         }
         case 'chatStart': {
           const id = ev.with;
+          if (ev.initiator === 'npc' && !this._chat?.running) { this._chat = { id, name: ev.name, asked: this._now(), adopted: true, npcFirst: true, intent: ev.intent || null, topic: ev.topic || null }; this._converse(this._chat); break; }
           if (this._chat && this._chat.id === id && !this._chat.running) this._converse(this._chat);
           else if (!this._chat) { this._chat = { id, name: ev.name, asked: this._now(), adopted: true }; this._converse(this._chat); }
           break;
@@ -271,6 +306,7 @@ export class Mind {
       if (!this.ready || this._chat || this._pending || this._inflight || this._queued || !Array.isArray(nearby) || !nearby.length) return null;
       const c = this._clock(), st = this.st;
       if (this._isSleepTime(c.hour, c.dow)) return null;
+      try { if (this.life?.constraints?.()?.confinedTo) return null; } catch { /* */ }
       const b = this._budgetDay(c), cap = this._cap();
       const maxChats = cap >= 10 ? 2 : cap >= 6 ? 1 : 0;
       if (b.chats >= maxChats || c.gameTime - (st.lastChatT ?? -99) < 2.0 || !this._canCall('chat')) return null;
@@ -321,7 +357,28 @@ export class Mind {
       plan: null, places: {}, visited: [], budget: { day: c.day, calls: 0, chats: 0, decisions: 0 },
       lastT: c.gameTime, lastRentDay: c.day, lastReflectDay: null, lastReflectT: c.gameTime, lastChatT: -99, lastDecideT: -99, lunchDay: null,
     };
-    this.mem = new MemoryStream();
+    this.mem = this._wrapMem(new MemoryStream());
+  }
+
+  /** Every memory the Mind encodes also reaches the life's memory (v2: dated, cued, never deleted), except the nightly
+   *  reflection's own journal / insights / day summary, which memory.addReflection stores itself. */
+  _wrapMem(ms) {
+    const add = ms.add.bind(ms);
+    ms.add = (m) => { const r = add(m); if (r && this.life && !this._noLifeMem) { try { this.life.memAdd(m); } catch { /* the life must never break the mind */ } } return r; };
+    return ms;
+  }
+
+  /** Mind schema migrations (idempotent; fingerprinted to identity + born; each logged once). Top-level v stays 1. */
+  _migrate(c) {
+    const st = this.st; if (!st) return;
+    const fp = `${st.identity?.name || '?'}|${st.born}`;
+    if ((st.schema || 1) >= MIND_SCHEMA && st.migrated?.fp === fp) return;
+    const from = st.schema || 1;
+    // 1 → 2: the Persistent Life takes over the story (memory v2 chapters), the books (economy) and the prices; the
+    // mind keeps everything it had (st.story stays as it was, frozen: no longer rewritten or shown in prompts)
+    st.schema = MIND_SCHEMA;
+    st.migrated = { fp, from, to: MIND_SCHEMA, t: +c.gameTime.toFixed(2) };
+    this._log(c, `[mind] state migrated: schema ${from} → ${MIND_SCHEMA} (${fp}; the story moves to memory chapters, the books to the economy; nothing removed)`);
   }
 
   _load(saved) {
@@ -344,7 +401,9 @@ export class Mind {
     if (this.st.money && typeof this.st.money === 'object') { this.st.money.rent = num(this.st.money.rent, 0); this.st.money.other = num(this.st.money.other, 0); }
     this.st.possessions = Array.isArray(s.possessions) ? s.possessions.filter((p) => p && p.id && p.name).map((p) => ({ ...p })) : this._seedPossessions(s, c);
     if (!this.st.identity.provisional) delete this.st.identity.provisional;
-    this.mem = new MemoryStream(s.mem);
+    if (s.schema) this.st.schema = s.schema;
+    if (s.migrated) this.st.migrated = s.migrated;
+    this.mem = this._wrapMem(new MemoryStream(s.mem));
     if (s.cur) this.cur = null; // the Body restarts whatever it was doing
   }
 
@@ -496,6 +555,14 @@ export class Mind {
     this._selfCache = s; this._selfT = this._now();
     return s;
   }
+  /** Today's work as the economy schedules it (holidays, cut hours, extra shifts), or null without a life. */
+  _today(c = this._clock()) {
+    if (!this.life?.schedule) return null;
+    if (this._todayC && this._todayC.day === c.day && Math.abs(this._todayC.t - c.gameTime) < 0.25) return this._todayC.v;
+    let v = null; try { v = this.life.schedule(c.gameTime); } catch { v = null; }
+    this._todayC = { day: c.day, t: c.gameTime, v };
+    return v;
+  }
 
   _options() { try { const o = this.body.options(); return Array.isArray(o) ? o.filter((x) => x && x.id) : []; } catch { return []; } }
   _perceive() {
@@ -503,7 +570,16 @@ export class Mind {
     catch { return { where: 'town', doing: 'idle', needs: { hunger: 0.3, energy: 0.7, social: 0.3, fun: 0.3 }, nearby: [], sights: [] }; }
   }
 
-  _workday(dow) { return !(this._self().job.daysOff || []).includes(dow); }
+  _workday(dow) {
+    const c = this._clock();
+    if (this.life && dow === c.dow) {
+      const s = this._today(c);
+      if (s) { if (!s.workday) return false; return !this.life.constraints?.()?.cantWork; }
+    }
+    return !(this._self().job.daysOff || []).includes(dow);
+  }
+  /** [start, end] of today's shift (the economy's schedule when there is one). */
+  _shift(c = this._clock()) { const s = this._today(c); const j = this._self().job.shift; return s?.workday ? [s.start ?? j[0], s.end ?? j[1]] : j; }
   _wakeHour(dow) { const id = this.st.identity || DEFAULT_IDENTITY; return this._workday(dow) ? id.wakeWork ?? 5.9 : id.wakeOff ?? 8; }
   _bed() { return this.st.identity?.bedtime ?? 23; }
   /** Sleep window: from bedtime (possibly after midnight) until the wake hour. */
@@ -524,6 +600,7 @@ export class Mind {
   _learn(opts) {
     const places = this.st.places;
     for (const o of opts) {
+      if (o.life) continue; // the life's activities aren't places to remember
       const k = kindOf(o);
       if (k === 'visit') { this._noteBuilding(String(o.id).slice(6)); continue; }
       if (!KINDS.has(k) || k === 'stay') continue;
@@ -551,6 +628,15 @@ export class Mind {
     return d;
   }
 
+  /** The economy's own moves (payroll, bills, groceries, medical): mirrored into this wallet and the day's bucket.
+   *  Never echoed back (the economy sets its echo flag while it calls this). */
+  mirrorMoney(delta, bucket, what) {
+    if (!this.st) return 0;
+    const c = this._clock();
+    const kind = bucket === 'earned' ? 'earned' : bucket === 'rent' ? 'rent' : bucket === 'spent' ? 'spent' : 'other';
+    return this._money(delta, kind, what, c);
+  }
+
   /** Close the day's books: one ledger row and one log line, with the reconciliation check. */
   _closeDay(c, extra = '') {
     const st = this.st, m = st.money;
@@ -568,12 +654,14 @@ export class Mind {
   _settleMoney(c) {
     const st = this.st;
     if (c.day > st.lastRentDay) {
-      const nights = Math.min(60, c.day - st.lastRentDay), from = st.lastRentDay;
+      // nightly rent until the economy's monthly lease takes over (economy.mindRentNights: none from the cutover day on)
+      const due = this.life?.mindRentNights ? Math.max(0, this.life.mindRentNights(st.lastRentDay, c.day)) : c.day - st.lastRentDay;
+      const nights = Math.min(60, due), from = st.lastRentDay;
       const who = this.name || 'The resident';
-      this._money(-RENT * nights, 'rent', 'rent', c, { log: `· ${who} pays rent ${yen(RENT * nights)} (${nights === 1 ? `night of Day ${from}` : `${nights} nights, Days ${from}–${c.day - 1}`})` });
+      if (nights > 0) this._money(-RENT * nights, 'rent', 'rent', c, { log: `· ${who} pays rent ${yen(RENT * nights)} (${nights === 1 ? `night of Day ${from}` : `${nights} nights, Days ${from}–${c.day - 1}`})` });
       st.lastRentDay = c.day;
       this._closeDay(c);
-      if (st.wallet < 0) this.mem.add({ t: c.gameTime, k: 'obs', text: `Rent went out and I'm in the red (${yen(st.wallet)}). I need to be careful.`, imp: 7 });
+      if (st.wallet < 0 && nights > 0) this.mem.add({ t: c.gameTime, k: 'obs', text: `Rent went out and I'm in the red (${yen(st.wallet)}). I need to be careful.`, imp: 7 });
       this._newDay(c.day);
     }
     if (st.money?.day !== c.day) { if (st.money?.day < c.day) this._closeDay(c); this._newDay(c.day); }
@@ -589,7 +677,24 @@ export class Mind {
     }
     return this.st.budget;
   }
-  _cap() { return Math.max(2, Math.round(this.opts.dailyCalls * Math.min(this._failScale, 1) * this._quotaScale)); }
+  _cap() { return Math.min(HARD_DAILY_CALLS - 1, Math.max(2, Math.round(this.opts.dailyCalls * Math.min(this._failScale, 1) * this._quotaScale))); }
+
+  /** The life's budget.request (npcLife, memory chapters, …): only from real slack in today's allowance; low priority
+   *  waits for more slack (the plan, the reflection and the day's conversations always come first). */
+  lifeGrant(kind, priority = 0.5) {
+    if (this._now() < this._backoffUntil || !this.ready) return false;
+    const c = this._clock(), b = this._budgetDay(c), cap = this._cap(), used = b.calls + this._queued;
+    const reflectReserve = this.st.lastReflectDay === this._eveningDay(c) ? 0 : 1;
+    const planReserve = this.st.plan?.day === c.day && this.st.plan.src === 'llm' ? 0 : c.hour >= 4 && c.hour < 14 ? 1 : 0;
+    const chatReserve = c.hour < 20 ? Math.max(0, 2 - b.chats) * 2 : 0;
+    const slack = cap - used - reflectReserve - planReserve - chatReserve;
+    return slack >= 1 + (1 - Math.max(0, Math.min(1, +priority || 0))) * 2;
+  }
+
+  /** One LLM call for a life module (through the one queue and today's allowance); resolves to parsed JSON or null. */
+  askLife(kind, tier, messages, { maxTokens = 700, temperature = 0.7 } = {}) {
+    return this._ask(`life:${kind}`, tier || 'small', messages, { maxTokens: maxTokens || 700, temperature: temperature ?? 0.7 });
+  }
 
   _canCall(purpose) {
     if (this._now() < this._backoffUntil) return false;
@@ -617,7 +722,7 @@ export class Mind {
     if (this._now() < this._backoffUntil) return false;
     if (purpose === 'identity' || purpose === 'catchup') return true;
     const b = this._budgetDay(), cap = this._cap();
-    return b.calls < cap + (purpose === 'reflect' ? 1 : 0);
+    return b.calls < Math.min(HARD_DAILY_CALLS, cap + (purpose === 'reflect' ? 1 : 0));
   }
 
   async _refreshQuota() {
@@ -677,6 +782,8 @@ export class Mind {
     if (this._planning || c.hour < 4 || c.hour >= this._bed() - 1) return false;
     if (pl?.day === c.day && (pl.src === 'llm' || pl.tries >= 2)) return false;
     if (pl?.day === c.day && pl.retryAfter && c.gameTime < pl.retryAfter) return false;
+    // in hospital / waiting for the ambulance: nothing to plan (no call spent on a day he can't shape)
+    try { if (this.life?.constraints?.()?.confinedTo) return false; } catch { /* */ }
     return this._canCall('plan');
   }
 
@@ -691,9 +798,9 @@ export class Mind {
     const per = this._perceive(), workday = this._workday(c.dow);
     const wake = this._wakeHour(c.dow);
     const wakeNote = c.hour <= wake + 0.6 ? `I'm waking up at ${hhmm(Math.max(c.hour, wake))} on ${c.dayName}.` : `It's already ${c.timeStr} on ${c.dayName}.`;
-    const mems = this._memsFor(c, `${st.plan?.focus || ''} ${(st.goals || []).map((g) => g.text).join(' ')}`, [], 7, 3);
+    const mems = this._memsFor(c, `${st.plan?.focus || ''} ${(st.goals || []).map((g) => g.text).join(' ')}`, [], 7, 3, 'plan');
     const opts = this._options();
-    const ctx = { st, self, clock: c, per, rels: st.rels, workday, todayMoney: st.money, catalog: P.catalogCard(st.places, this._townShops()), buildings: P.buildingsCard(this._buildingCard(opts, 6)), mems, wakeNote };
+    const ctx = { st, self, clock: c, per, rels: st.rels, workday, todayMoney: st.money, catalog: P.catalogCard(st.places, this._townShops()), buildings: P.buildingsCard(this._buildingCard(opts, 6)), mems, wakeNote, life: this._lifeCtx('plan', c, opts) };
     const prev = st.plan?.day === c.day ? st.plan : null;
     this._ask('plan', 'big', P.planMessages(ctx), { maxTokens: 1600, temperature: 0.9 }).then((j) => {
       this._planning = false;
@@ -701,6 +808,8 @@ export class Mind {
       let plan = null;
       try { plan = this._validPlan(j, c2); } catch (e) { this._warn('validPlan', e); plan = null; }
       if (plan) {
+        // the mood word is how he really feels (psyche), not what the model guessed
+        if (this.life) { const m = this.life.mood?.(); if (m?.word) plan.mood = String(m.word).split(/[\s,;/]+/)[0]; }
         // keep 'started' marks on blocks already under way
         st.plan = plan;
         this._log(c2, `${this.name} plans the day (${plan.mood || 'calm'}): ${plan.blocks.map((b) => `${hhmm(b.from)} ${b.do}`).join(', ')} — focus: ${plan.focus || '—'}${plan.thought ? ` · “${plan.thought}”` : ''}`);
@@ -713,6 +822,21 @@ export class Mind {
         this._log(c2, `${this.name} goes with the usual routine today (no plan came)`);
       }
     }).catch(() => { this._planning = false; });
+  }
+
+  /** What the life adds to a prompt: who he is now (memory v2), how he is (the modules' cards), what not to repeat,
+   *  the real date and his real age, the rent as it now is. null without a life. */
+  _lifeCtx(purpose, c, opts = []) {
+    if (!this.life) return null;
+    const L = this.life, safe = (f, d) => { try { const v = f(); return v ?? d; } catch { return d; } };
+    const cut = safe(() => L.rentCutover?.(), null);
+    const rentText = cut && c.day < cut.day ? `Rent ${yen(RENT)} a night until ${cut.ym}-01, then ${yen(42000)} a month` : cut ? `Rent ${yen(42000)} a month (debited on the 27th)` : null;
+    const per = safe(() => L.perception?.(), { facts: [], cues: [] });
+    return {
+      purpose, self: String(safe(() => L.selfContext(purpose), '')).slice(0, { plan: 1200, reflect: 1400, catchup: 900 }[purpose] || 700), cards: safe(() => L.cards(purpose), ''), hints: safe(() => L.noveltyHints(opts, purpose), []),
+      age: safe(() => L.age(c.gameTime), null), rentText, facts: per.facts || [], cues: per.cues || [], mood: safe(() => L.mood()?.word, null),
+      ids: purpose === 'plan' ? safe(() => L.planCatalog(), []) : [],
+    };
   }
 
   /** Shōtengai places they know by name but haven't seen in an option list yet (resolve() falls back to the same kind). */
@@ -730,12 +854,16 @@ export class Mind {
     s = s.replace(/\s*:\s*/, ':');
     let [k0, ...rest] = s.split(':');
     const ALIAS = { eating: 'eat', restaurant: 'eat', lunch: 'eat', dinner: 'eat', breakfast: 'eat', coffee: 'cafe', café: 'cafe', kissa: 'cafe', shopping: 'shop', errand: 'shop', errands: 'shop', browse: 'shop', rest: 'home', relax: 'home', bed: 'sleep', nap: 'home', walk: 'park', stroll: 'park', stall: 'yatai', streetfood: 'yatai', look: 'visit', explore: 'visit', lookaround: 'visit', shift: 'work', job: 'work' };
+    // a life option id, exactly ('cook:teishoku', 'call:p:keiko moriyama', 'meet:c12'): as it is
+    if (this.life && this.life.isLifeId?.(s)) return s;
+    const isKind = (x) => KINDS.has(x) || (!!this.life && LIFE_KINDS.has(x));
     let k = k0.toLowerCase().replace(/[^a-zé]/g, '');
-    if (!rest.length && !KINDS.has(ALIAS[k] || k)) {
+    if (this.life && LIFE_KINDS.has(k0)) k = k0; // camelCase life kinds (callInSick)
+    if (!rest.length && !isKind(ALIAS[k] || k)) {
       // "Eat at Ramen Hoshi" / "look around Dhvani" / a bare known place name
       const m = s.match(/^(\S+)(?:\s+(?:around|at|in|by))?\s+(.+)$/i);
       const k1 = m && m[1].toLowerCase().replace(/[^a-zé]/g, '');
-      if (m && KINDS.has(ALIAS[k1] || k1)) { k = k1; rest = [m[2]]; }
+      if (m && isKind(ALIAS[k1] || k1)) { k = k1; rest = [m[2]]; }
       else {
         const lc = s.toLowerCase();
         const place = Object.values(this.st.places).find((p) => p.id.split(':').slice(1).join(':').toLowerCase() === lc);
@@ -745,7 +873,7 @@ export class Mind {
       }
     }
     const alias = ALIAS[k] || k;
-    if (!KINDS.has(alias)) return null;
+    if (!isKind(alias)) return null;
     const name = rest.join(':').trim().replace(/^["“]|["”]$/g, '');
     if (!name) return alias;
     if (alias === 'visit') {
@@ -866,6 +994,8 @@ export class Mind {
   /** Resolve a plan spec ('eat', 'eat:Ramen Hoshi', 'visit', 'park') to an option available now. */
   _resolve(spec, opts, intent = '') {
     if (!spec) return null;
+    // life: no work today (a holiday, a sick call, the doctor's orders): the plan's 'work' has nowhere to go
+    if (this.life && String(spec).split(':')[0] === 'work') { const c = this._clock(); if (!this._workday(c.dow)) return null; }
     const w = this.st.wallet, afford = (o) => !o.cost || o.cost <= w;
     let o = opts.find((x) => x.id === spec);
     if (o) return afford(o) ? o : null;
@@ -878,9 +1008,11 @@ export class Mind {
       if (o) return o;
       // a building elsewhere in town (each one stands somewhere: the body walks there)
       if (kind === 'visit') { const b = this._building(name); if (b?.known) return { id: `visit:${b.name}`, kind: 'visit', cost: 0, label: `Look around "${b.name}"`, minutes: 20 }; }
-      // a known place a little further away (still open: other places of its kind are)
+      // a known place a little further away (still open: other places of its kind are) — one that really stands in
+      // this town (a name remembered from elsewhere would leave the body with nowhere to go)
       const known = this.st.places[`${kind}:${name}`];
-      if (known && (!known.cost || known.cost <= w)) return { id: known.id, kind, cost: known.cost, label: known.label, minutes: 20 };
+      let real = true; try { const tp = this.body.townPlaces?.(); if (Array.isArray(tp) && tp.length) real = tp.includes(known?.id); } catch { real = true; }
+      if (known && real && (!known.cost || known.cost <= w)) return { id: known.id, kind, cost: known.cost, label: known.label, minutes: 20 };
     }
     if (kind === 'visit') {
       // the building the intent is about, when one of them matches it; otherwise one not seen lately
@@ -917,7 +1049,10 @@ export class Mind {
     const k = kindOf(o);
     if (k === 'visit') intent = this._visitIntent(String(o.id).slice(6), intent);
     if (extra.block && k !== 'sleep' && k !== 'work') hours = Math.max(0.25, num(hours, 1) - num(o.minutes) / 60); // be done by the block's end, travel included
-    return { id: o.id, kind: k, hours: +clamp(num(hours, 1), 0.25, k === 'sleep' ? 12 : k === 'work' ? 10 : 4).toFixed(2), intent: text(intent, 80), minutes: num(o.minutes), cost: num(o.cost), ...extra };
+    if (o.life && o.dur) hours = o.dur; // a life activity takes the time it takes (the module says how long)
+    const a = { id: o.id, kind: k, hours: +clamp(num(hours, 1), o.life ? 1 / 60 : 0.25, k === 'sleep' ? 12 : k === 'work' ? 10 : 4).toFixed(2), intent: text(intent, 80), minutes: num(o.minutes), cost: num(o.cost), ...extra };
+    if (o.life) { a.life = true; a.label = text(o.label, 90); }
+    return a;
   }
 
   _sleepAction(opts, c) {
@@ -940,7 +1075,8 @@ export class Mind {
 
   _evaluate0(c, opts, per) {
     const h = c.hour, n = per.needs, st = this.st, rain = c.weather === 'rain';
-    const [s0, s1] = this._self().job.shift, wd = this._workday(c.dow);
+    const [s0, s1] = this._shift(c), wd = this._workday(c.dow);
+    if (this.life) { const b = this._bodyFirst(c, opts, s1); if (b) return b; }
     if (this._isSleepTime(h, c.dow)) return { action: this._sleepAction(opts, c) };
     const block = this._block(h), next = this._nextBlock(h);
 
@@ -956,7 +1092,7 @@ export class Mind {
         const o = this._resolve(meal.do, opts);
         if (o) { meal.started = true; return { action: this._action(o, Math.min(0.8, meal.to - h), meal.intent || 'lunch break') }; }
       }
-      if (!lunchDone && !meal && h >= 12 && h < 13.6 && (n.hunger > 0.3 || h >= 12.5)) {
+      if (!lunchDone && !meal && h >= Math.min(12, s1 - 2) && h < 13.6 && (n.hunger > 0.3 || h >= 12.5)) {
         const o = this._quickFood(opts) || this._resolve(this._tight() ? 'yatai' : 'eat', opts) || this._resolve('yatai', opts);
         if (o) return { action: this._action(o, 0.5, 'lunch break') };
       }
@@ -983,7 +1119,9 @@ export class Mind {
       } else {
         const o = this._resolve(block.do, opts, block.intent);
         const kind = block.do.split(':')[0];
-        if (!o) {
+        if (!o && kind === 'work' && this.life) {
+          action = this._habit(c, opts, per, left); // not working today: free time, no deliberation needed
+        } else if (!o) {
           action = this._habit(c, opts, per, left);
           reason = `My plan said ${block.do} (${block.intent || ''}) now, but that isn't possible right now${PAID_KINDS.has(kind) && st.wallet < 1500 ? ' — I can\'t really afford it' : ''}.`;
         } else {
@@ -1008,6 +1146,31 @@ export class Mind {
     return { action, reason };
   }
 
+  /** Life: what his body won't let him skip (constraints from the body module), before the plan. */
+  _bodyFirst(c, opts, s1) {
+    let lc = {}; try { lc = this.life.constraints?.() || {}; } catch { lc = {}; }
+    const o = (id) => opts.find((x) => x.id === id);
+    if (lc.confinedTo) return { action: this._action({ id: 'stay', kind: 'stay' }, 1, lc.confinedTo.kind === 'hospital' ? 'in hospital' : 'waiting for the ambulance') };
+    // the phone is ringing: he picks up (System 1)
+    const ring = opts.find((x) => kindOf(x) === 'answer');
+    if (ring && !lc.onPhone) return { action: this._action(ring, ring.dur || 0.15, 'the phone') };
+    // a promise is due now (social: meet options exist only inside the agreed window): he goes, unless his body says no
+    const meet = opts.find((x) => kindOf(x) === 'meet');
+    if (meet && !lc.mustRest && !(this._today(c)?.workday && c.hour >= this._shift(c)[0] - 0.5 && c.hour < this._shift(c)[1] - 0.25)) return { action: this._action(meet, meet.dur || 1, 'as we agreed') };
+    if (o('ambulance') && (lc.mustRest || lc.conscious === false)) return { action: this._action(o('ambulance'), 0.7, 'I need a doctor, now') };
+    const sched = this._today(c);
+    if (lc.cantWork && sched?.workday && c.hour >= 5 && c.hour < s1 - 1 && o('callInSick')) return { action: this._action(o('callInSick'), 0.1, `I can't work like this (${(lc.cantWorkWhy || []).join(', ') || 'unwell'})`) };
+    const med = opts.find((x) => kindOf(x) === 'medicine');
+    if (med && !(c.gameTime - (this._medT ?? -99) < 4) && (lc.mustRest || lc.cantWork || per0(this))) { this._medT = c.gameTime; return { action: this._action(med, 0.1, 'something for it from the cupboard') }; }
+    // rehab exercises once a day at home (the body offers them only then)
+    const rehab = o('rehab'); if (rehab && c.hour >= 9 && c.hour < 21) return { action: this._action(rehab, rehab.dur || 0.5, 'the exercises the doctor gave me') };
+    // a follow-up appointment at the clinic is due (body: clinic:followUp within ±2 days, clinic open)
+    const fu = o('clinic:followUp'); if (fu && !lc.mustRest) return { action: this._action(fu, fu.dur || 0.75, 'my appointment') };
+    if (lc.mustRest && !this._isSleepTime(c.hour, c.dow)) { const r = o('rest') || o('home'); if (r) return { action: this._action(r, 2, 'lie down, I feel awful') }; }
+    return null;
+    function per0(m) { try { return (m.life.perception?.().facts || []).some((f) => /fever|ache|hurts|pain|sick|cough/i.test(f)); } catch { return false; } }
+  }
+
   /** Rule-based choice: needs, money, weather, interests. Never null (falls back to home / stay). */
   /** On a short break: the closest place to eat (walking across town takes the whole break), cheapest of the close ones when money's tight. */
   _quickFood(opts) {
@@ -1023,8 +1186,13 @@ export class Mind {
     const cap = (x) => clamp(Math.min(x, maxHours), 0.3, 2.5);
     const tryK = (spec, hours, intent) => { const o = this._resolve(spec, opts); return o ? this._action(o, cap(hours), intent) : null; };
     if (h >= this._bed() - 1.2) return tryK('home', this._bed() - h, 'home for the evening') || this._sleepAction(opts, c);
-    const [s0] = this._self().job.shift;
+    const [s0] = this._shift(c);
     if (this._workday(c.dow) && h < s0 - 0.6) return tryK('home', s0 - 0.6 - h, 'get ready for work') || this._action({ id: 'stay', kind: 'stay' }, 0.3, 'wait');
+    // life: hungry at home with something in the kitchen → cook it (cheaper; in the rain or the evening, nearly always)
+    if (this.life && n.hunger > 0.55 && h >= 6 && h < 22) {
+      const cooks = opts.filter((o) => kindOf(o) === 'cook' || o.id === 'eat:leftover');
+      if (cooks.length && (tight || rain || h >= 17.5 || h < 10.5 || this.rnd() < 0.55)) { const o = cooks.find((x) => x.id === 'eat:leftover') || cooks[Math.floor(this.rnd() * cooks.length)]; return this._action(o, o.dur || 0.5, 'something from my own kitchen'); }
+    }
     if (n.hunger > 0.6 && h >= 10.5 && h < 22) {
       const a = tight ? tryK('yatai', 0.5, 'something cheap to eat') || tryK('eat', 0.7, 'food') : (h > 17.5 || rain ? tryK('eat', 0.9, 'a proper meal') : tryK(this.rnd() < 0.5 ? 'yatai' : 'eat', 0.7, 'food'));
       if (a) return a;
@@ -1056,7 +1224,8 @@ export class Mind {
     });
     const terms = `${reason} ${per.where} ${per.nearby.map((p) => p.name).join(' ')} ${fallback?.id || ''}`;
     const ctx = { st, self, clock: c, per, rels: st.rels, workday: this._workday(c.dow), todayMoney: st.money, plan: st.plan, opts: list, reason,
-      mems: this._memsFor(c, terms, per.nearby.map((p) => p.id), 5, 4) };
+      mems: this._memsFor(c, terms, per.nearby.map((p) => p.id), 5, 4, 'decide'), life: this._lifeCtx('decide', c, list) };
+    this._lastDecideOpts = list;
     const req = { asked: this._now(), forT: c.gameTime, reason, fallback, done: false, result: null, immediate };
     this._pending = req;
     st.lastDecideT = c.gameTime;
@@ -1107,11 +1276,23 @@ export class Mind {
     // a bubble now and then: the plan's own line, or the decision's
     const line = a.say || (a.block?.say && !a.block.said && this.rnd() < 0.7 ? a.block.say : null);
     if (line && !same) { if (a.block) a.block.said = true; this._sayMe(line, 3.5); }
-    if (!same) this._log(c, `${this.name} ${this._verb(a)}${a.thought ? ` — “${a.thought}”` : a.intent ? ` (${a.intent})` : ''}${line ? ` · says “${line}”` : ''}${a.llm ? '' : ' [plan]'}`);
+    if (!same) this._log(c, `${this.name} ${this._verb(a)}${a.thought ? ` — “${a.thought}”` : a.intent ? ` (${a.intent})` : ''}${line ? ` · says “${line}”` : ''}${a.llm ? '' : a.s1 ? ` [system 1: ${a.s1}]` : ' [plan]'}`);
+    if (!same && a.llm && this.life) this._expect(a, c, opts);
     if (k === 'sleep' && this._reflectDue(c)) this._reflect(c);
     const out = { id: a.id, hours: a.hours, note: a.intent || '' };
     if (a.wakeAt != null) out.wakeAt = a.wakeAt;
     return out;
+  }
+
+  /** A deliberate (LLM) choice leaves a decision record and an expectation (psyche: surprise → reflection). */
+  _expect(a, c, opts) {
+    try {
+      const o = opts.find((x) => x.id === a.id) || { id: a.id, label: a.id };
+      const decisionId = `d${c.day}-${Math.round(c.gameTime * 60)}`;
+      this.life.noteDecision?.({ decisionId, chosen: { id: o.id, label: o.label || o.id }, options: (this._lastDecideOpts || opts).slice(0, 8).map((x) => ({ id: x.id, label: x.label || x.id })), reason: a.reason || '' });
+      const place = o.place || (String(a.id).includes(':') && !o.life ? String(a.id).split(':').slice(1).join(':') : null);
+      if (num(a.minutes) > 0 && place) this.life.expect?.({ about: o.label || a.id, prediction: { type: 'arrived', place }, confidence: 0.8, due: c.gameTime + num(a.minutes) / 60 + 0.6, decisionId, stake: 0.3, valence: 0.3, text: `I'll be at ${place} soon` });
+    } catch (e) { this._warn('expect', e); }
   }
 
   /** While something runs: if what comes next will need the model, ask now so the answer is ready. */
@@ -1125,7 +1306,43 @@ export class Mind {
     const opts = this._options(), per = this._perceive();
     const future = { ...c, hour: c.hour + left, gameTime: c.gameTime + left };
     const ev = this._evaluate(future, opts, per);
+    if (ev.reason && this.life) { const s1 = this._system1(ev, future, opts, true); if (s1.think && this._canCall('decide')) this._requestDecision(ev.reason, ev.action, c, s1.opts); return; }
     if (ev.reason && this._canCall('decide')) this._requestDecision(ev.reason, ev.action, c, opts);
+  }
+
+  /**
+   * System 1 (life): the legal, sensible options right now go to psyche. A strong habit → that; no reason to deliberate
+   * (no close call, nothing new and tempting, no unusual mood, no promise involved) → psyche's choice; otherwise
+   * think: the model chooses among psyche's top 8 (plus the plan's own fallback). peek = prefetch (no commitment).
+   */
+  _system1(ev, c, opts, peek = false) {
+    const h = c.hour, bed = this._bed();
+    const [s0, s1] = this._shift(c), wd = this._workday(c.dow);
+    const fb = ev.action ? opts.find((o) => o.id === ev.action.id) : null;
+    const cands = opts.filter((o) => {
+      const k = kindOf(o);
+      if (o.id === 'stay' || k === 'callInSick' || k === 'ambulance' || k === 'answer' || k === 'shift' || k === 'pension') return false;
+      if (k === 'sleep') return h >= bed - 1;
+      if (k === 'work') return wd && h >= s0 - 1 && h < s1;
+      if (o.cost && o.cost > this.st.wallet) return false;
+      if (c.weather === 'rain' && OUTDOOR.has(k)) return false;
+      return true;
+    });
+    if (fb && !cands.includes(fb)) cands.push(fb);
+    if (cands.length < 2) return { action: null, think: false, opts };
+    let r = null; try { r = this.life.system1(cands); } catch (e) { this._warn('system1', e); r = null; }
+    if (!r) return { action: null, think: true, opts };
+    if (r.think) {
+      const top = [...(r.ranked || [])]; if (fb && !top.includes(fb)) top.push(fb);
+      return { action: null, think: true, opts: top.length >= 2 ? top : opts };
+    }
+    if (peek || !r.option) return { action: null, think: false, opts };
+    const o = r.option, k = kindOf(o);
+    const left = ev.action?.block ? ev.action.block.to - h : ev.action?.hours ?? 1;
+    const hours = o.dur ? o.dur : k === 'sleep' ? this._hoursUntilWake(c) : Math.max(0.4, Math.min(left, 2));
+    const a = k === 'sleep' ? this._sleepAction(opts, c) : this._action(o, hours, r.habit ? 'as I usually do' : ev.action?.id === o.id ? ev.action.intent : 'feels right', { block: ev.action?.block?.do && this._resolve(ev.action.block.do, [o]) ? ev.action.block : null });
+    if (a) { a.s1 = r.habit ? 'habit' : 'instinct'; a.reason = ev.reason; }
+    return { action: a, think: false, opts };
   }
 
   // ================================================================== perception
@@ -1142,6 +1359,45 @@ export class Mind {
         else if (fb && fb.id !== cur.id) { try { if (this.body.act({ id: fb.id, hours: fb.hours, note: fb.intent })) this._commit(fb, c, opts); } catch { /* ignore */ } }
       }
     } else this._lastWeather = c.weather;
+    // life: serious (the body offers 119 only then) → he calls, whatever he is doing; too ill to go on at work →
+    // he tells Mr. Sato and goes home (the sick call is the employer's record of the missed hours)
+    if (this.life && !this._pending) {
+      try {
+        const lc = this.life.constraints?.() || {};
+        if (!lc.confinedTo && this.cur?.kind !== 'ambulance') {
+          const os = this._options(), amb = os.find((o) => o.id === 'ambulance'), sick = os.find((o) => o.id === 'callInSick');
+          const pick = amb && (lc.mustRest || lc.conscious === false) ? amb : lc.mustRest && this.cur?.kind === 'work' && sick ? sick : null;
+          if (pick && (this._urgentTried || '') !== `${pick.id}|${c.day}|${Math.floor(c.hour)}`) {
+            this._urgentTried = `${pick.id}|${c.day}|${Math.floor(c.hour)}`;
+            if (this._chat) { try { this.body.endChat('left'); } catch { /* */ } }
+            const a = this._action(pick, pick.dur || 0.2, pick.id === 'ambulance' ? 'I need a doctor, now' : 'I have to go home, I feel terrible');
+            if (a && this.body.act({ id: a.id, hours: a.hours, note: a.intent })) this._commit(a, c, os);
+          }
+        }
+      } catch (e) { this._warn('urgent', e); }
+    }
+    // life: a meeting he agreed to is due now (social offers meet:<id> only inside its window): he leaves what he is
+    // doing for it, unless he is at work, asleep, in care or mid-conversation
+    if (this.life && !this._chat && !this._pending && this.cur?.kind !== 'meet' && !this._isSleepTime(c.hour, c.dow)) {
+      try {
+        const meet = this._options().find((o) => kindOf(o) === 'meet');
+        const lc = this.life.constraints?.() || {}, sh = this._shift(c), atWork = this._today(c)?.workday && c.hour >= sh[0] - 0.5 && c.hour < sh[1] - 0.25;
+        if (meet && !lc.confinedTo && !lc.mustRest && !atWork && (this._meetTried || '') !== meet.id) {
+          this._meetTried = meet.id;
+          const a = this._action(meet, meet.dur || 1, 'as we agreed');
+          if (a && this.body.act({ id: a.id, hours: a.hours, note: a.intent })) this._commit(a, c, this._options());
+        }
+      } catch (e) { this._warn('meet', e); }
+    }
+    // life: feelings about people that the social world changed (kept / broken promises, an apology…), by evidence
+    if (this.life?.relDeltas) {
+      try {
+        for (const d of this.life.relDeltas() || []) {
+          const r = this.st.rels[d.relKey]; if (!r || !Number.isFinite(+d.delta)) continue;
+          r.feeling = +clamp(num(r.feeling) + +d.delta, -5, 5).toFixed(1);
+        }
+      } catch (e) { this._warn('relDeltas', e); }
+    }
     // notable sights (not the everyday tram)
     for (const s of per.sights) {
       if (/^rain|tram waiting/i.test(s)) continue;
@@ -1153,8 +1409,17 @@ export class Mind {
   }
 
   // ================================================================== memory retrieval
-  /** k relevant + r recent memories (deduped), for a prompt. */
-  _memsFor(c, terms, who = [], k = 6, r = 4) {
+  /** k relevant + r recent memories (deduped), for a prompt. With a life: memory v2 (dated, cued, archive included). */
+  _memsFor(c, terms, who = [], k = 6, r = 4, purpose = 'decide') {
+    if (this.life?.retrieve) {
+      try {
+        const people = who.map((id) => this.st.rels[relKey(id)]?.name).filter(Boolean);
+        const recent = this.life.recent(r) || [];
+        const rel = this.life.retrieve({ query: String(terms || ''), people, k, purpose, t: c.gameTime, exclude: recent.map((m) => m.id) }) || [];
+        const out = [...rel, ...recent].sort((a, b) => a.t - b.t).map((m) => ({ ...m, text: text(m.text, 170) })); // (the local model's context)
+        if (out.length) return out;
+      } catch (e) { this._warn('memsFor', e); }
+    }
     const recent = this.mem.recent(r);
     const rel = this.mem.retrieve({ now: c.gameTime, terms, who, k, exclude: recent });
     return [...rel, ...recent].sort((a, b) => a.t - b.t);
@@ -1164,7 +1429,7 @@ export class Mind {
   async _converse(chat) {
     chat.running = true;
     const st = this.st, c = this._clock(), self = this._self();
-    const id = chat.id;
+    const id = chat.id, L = this.life;
     let npc = null; try { npc = this.body.npc(id); } catch { /* ignore */ }
     const finish = () => { try { if (!chat.ended) this.body.endChat(); } catch { /* ignore */ } if (this._chat === chat) this._chat = null; };
     if (!npc) { finish(); return; }
@@ -1175,45 +1440,85 @@ export class Mind {
       const coworker = npc.coworker ?? (/caf[eé]/i.test(npc.occupation || '') && String(per.where || '').includes(self.job.place));
       if (coworker && !st.rels[key]) Object.assign(upsertRel(st.rels, { id, name: npc.name, how: `works with me at ${self.job.place}`, feeling: 1 }, c.gameTime), { coworker: true });
       const rel = st.rels[key];
-      const why = coworker ? `We work together at ${self.job.place}.` : rel ? (rel.feeling >= 2 ? 'I like them and haven\'t talked in a while.' : 'I know them a little.')
+      const why = chat.npcFirst ? `${npc.name.split(' ')[0]} came over to talk to me.` : coworker ? `We work together at ${self.job.place}.` : rel ? (rel.feeling >= 2 ? 'I like them and haven\'t talked in a while.' : 'I know them a little.')
         : 'I don\'t know them yet, but the moment seems right to say something.';
       const place = String(per.where || 'town');
+      const company = coworker ? 'coworker' : rel ? (rel.feeling >= 2 ? 'friend' : 'acquaintance') : 'stranger';
       const ctx = { st, self, clock: c, per, rels: st.rels, workday: this._workday(c.dow), todayMoney: st.money, npc, rel, why,
-        mems: this._memsFor(c, `${npc.name} ${npc.occupation} ${place}`, [id], 5, 3) };
+        mems: this._memsFor(c, `${npc.name} ${npc.occupation} ${place}`, [id], 5, 3, 'chat'), life: this._lifeCtx('chat', c) };
+      if (L) ctx.plansSchema = L.plansSchema?.() || null;
       const resident = { name: this.name, job: `${self.job.title.toLowerCase()} from ${self.job.place}`, knownFace: coworker };
       const transcript = [];
-      // 1. my opener
-      const o = await this._ask('chat', 'big', P.openerMessages(ctx), { maxTokens: 600, temperature: 0.9 });
-      if (chat.ended) return;
-      const opener = speech(o?.say) || this._cannedOpener(c, rel, npc);
-      await this._sayMe(opener); transcript.push({ me: true, text: opener });
-      if (text(o?.thought, 120)) this._log(this._clock(), `${this.name} → ${npc.name}: “${opener}” (thinking: ${text(o.thought, 120)})`);
-      else this._log(this._clock(), `${this.name} → ${npc.name}: “${opener}”`);
-      // 2. their reply
-      const nctx = { npc, resident, rel, transcript, clock: this._clock(), place, last: false };
-      let r1 = await this._ask('chat', 'small', P.npcMessages(nctx), { maxTokens: 400, temperature: 0.9 });
-      if (chat.ended) return;
-      const reply1 = speech(r1?.say) || this._cannedReply(rel);
-      await this._sayOther(id, reply1); transcript.push({ me: false, text: reply1 });
-      this._log(this._clock(), `${npc.name}: “${reply1}”`);
-      // 3. maybe one more exchange
-      let change = 0.3, learned = null;
-      if (this._canCall('chat2') && this.rnd() < 0.7 && !chat.ended) {
-        const f = await this._ask('chat', 'big', P.followMessages({ ...ctx, transcript }), { maxTokens: 600, temperature: 0.9 });
+      const card = L ? (() => { try { return L.npcCard(id, { intent: chat.intent, topic: chat.topic }); } catch { return ''; } })() : '';
+      const nctx = { npc, resident, rel, transcript, clock: this._clock(), place, last: false, card, intent: chat.intent || null, topic: chat.topic || null };
+      // my lines: grounded (memory v2: speech) and his 'yo' as a habit that follows mood and company (psyche)
+      let turn = 0;
+      const mine = (s0) => {
+        let s1 = s0; if (!s1) return s1;
+        if (L) {
+          try { const g = L.check(s1, { purpose: 'speech', t: this._clock().gameTime }); if (typeof g?.rewritten === 'string' && g.rewritten.trim()) s1 = speech(g.rewritten) || s1; } catch { /* keep */ }
+          try { if (/\byo\b/i.test(s1) && !L.sayYo(company, `${id}|${Math.round(c.gameTime * 60)}|${turn}`)) s1 = s1.replace(/[,\s]*\byo\b[.!]?/gi, (m) => (/[.!]$/.test(m) ? m.slice(-1) : '')).replace(/\s+([.!?])/g, '$1').trim() || s1; } catch { /* keep */ }
+        }
+        turn++;
+        return s1;
+      };
+      const canLlm = this._canCall('chat2') || (!chat.npcFirst);
+      let change = L ? 0 : 0.3, learned = null, plans = null;
+      if (chat.npcFirst) {
+        // 1. they speak first (their reason: social.wantsToTalk's intent and topic)
+        const o = canLlm ? await this._ask('chat', 'small', P.npcMessages({ ...nctx, opener: true }), { maxTokens: 400, temperature: 0.9 }) : null;
         if (chat.ended) return;
-        const line2 = speech(f?.say);
-        if (line2) {
-          change = clamp(numLoose(f.feeling_change, 0.3), -1, 1);
-          learned = text(f.learned, 120); if (!learned || /^(null|none|nothing|n\/a|no|-)\.?$/i.test(learned)) learned = null;
-          await this._sayMe(line2); transcript.push({ me: true, text: line2 });
-          this._log(this._clock(), `${this.name}: “${line2}”${text(f.thought, 100) ? ` (thinking: ${text(f.thought, 100)})` : ''}`);
+        const opener = speech(o?.say) || this._cannedNpcOpener(chat, npc);
+        await this._sayOther(id, opener); transcript.push({ me: false, text: opener });
+        this._log(this._clock(), `${npc.name} → ${this.name}: “${opener}”`);
+        // 2. my answer
+        const f = canLlm ? await this._ask('chat', 'big', P.followMessages({ ...ctx, transcript, clock: this._clock() }), { maxTokens: 650, temperature: 0.9 }) : null;
+        if (chat.ended) return;
+        const line = mine(speech(f?.say)) || this._cannedReply(rel);
+        if (f) { change = clamp(numLoose(f.feeling_change, 0), -1, 1); learned = text(f.learned, 120); plans = f.plans; }
+        await this._sayMe(line); transcript.push({ me: true, text: line });
+        this._log(this._clock(), `${this.name}: “${line}”${text(f?.thought, 100) ? ` (thinking: ${text(f.thought, 100)})` : ''}`);
+        // 3. their last word
+        if (canLlm && this._canCall('chat2') && !chat.ended) {
           const r2 = await this._ask('chat', 'small', P.npcMessages({ ...nctx, transcript, clock: this._clock(), last: true }), { maxTokens: 400, temperature: 0.9 });
           if (chat.ended) return;
           const reply2 = speech(r2?.say) || this._cannedBye();
           await this._sayOther(id, reply2); transcript.push({ me: false, text: reply2 });
           this._log(this._clock(), `${npc.name}: “${reply2}”`);
         }
+      } else {
+        // 1. my opener
+        const o = await this._ask('chat', 'big', P.openerMessages(ctx), { maxTokens: 600, temperature: 0.9 });
+        if (chat.ended) return;
+        const opener = mine(speech(o?.say)) || this._cannedOpener(c, rel, npc);
+        await this._sayMe(opener); transcript.push({ me: true, text: opener });
+        if (text(o?.thought, 120)) this._log(this._clock(), `${this.name} → ${npc.name}: “${opener}” (thinking: ${text(o.thought, 120)})`);
+        else this._log(this._clock(), `${this.name} → ${npc.name}: “${opener}”`);
+        // 2. their reply
+        let r1 = await this._ask('chat', 'small', P.npcMessages(nctx), { maxTokens: 400, temperature: 0.9 });
+        if (chat.ended) return;
+        const reply1 = speech(r1?.say) || this._cannedReply(rel);
+        await this._sayOther(id, reply1); transcript.push({ me: false, text: reply1 });
+        this._log(this._clock(), `${npc.name}: “${reply1}”`);
+        // 3. maybe one more exchange
+        if (this._canCall('chat2') && this.rnd() < 0.7 && !chat.ended) {
+          const f = await this._ask('chat', 'big', P.followMessages({ ...ctx, transcript }), { maxTokens: 650, temperature: 0.9 });
+          if (chat.ended) return;
+          const line2 = mine(speech(f?.say));
+          if (line2) {
+            change = clamp(numLoose(f.feeling_change, L ? 0 : 0.3), -1, 1);
+            learned = text(f.learned, 120); plans = f.plans;
+            await this._sayMe(line2); transcript.push({ me: true, text: line2 });
+            this._log(this._clock(), `${this.name}: “${line2}”${text(f.thought, 100) ? ` (thinking: ${text(f.thought, 100)})` : ''}`);
+            const r2 = await this._ask('chat', 'small', P.npcMessages({ ...nctx, transcript, clock: this._clock(), last: true }), { maxTokens: 400, temperature: 0.9 });
+            if (chat.ended) return;
+            const reply2 = speech(r2?.say) || this._cannedBye();
+            await this._sayOther(id, reply2); transcript.push({ me: false, text: reply2 });
+            this._log(this._clock(), `${npc.name}: “${reply2}”`);
+          }
+        }
       }
+      if (!learned || /^(null|none|nothing|n\/a|no|-)\.?$/i.test(learned)) learned = null;
       // remember it
       const t = this._clock().gameTime;
       const firstMeet = !rel || (!(rel.talks > 0) && !rel.coworker);
@@ -1222,10 +1527,20 @@ export class Mind {
       const r = upsertRel(st.rels, { id, name: npc.name, how: rel?.how || (coworker ? `works with me at ${self.job.place}` : `${String(npc.occupation || '').toLowerCase()}, met at ${place.split(',')[0]}`),
         feeling: (rel?.feeling ?? 0) + change, notes: learned ? `${rel?.notes ? `${rel.notes}; ` : ''}${learned}`.slice(-160) : rel?.notes, last: transcript[0]?.text ? `${text(transcript[0].text, 60)} / ${text(transcript[1]?.text, 60)}` : null }, t);
       r.talks = (r.talks || 0) + 1; r.lastTalk = t; r.occupation = npc.occupation;
-      r.npcMemo = text(`${this.name} said "${transcript[0]?.text}"`, 120);
+      r.npcMemo = text(`${this.name} said "${transcript.find((l) => l.me)?.text || transcript[0]?.text}"`, 120);
+      // the plans they agreed on (social: commitments) — from the same follow-up call, no extra one
+      if (L && Array.isArray(plans) && plans.length) { try { L.applyPlans(plans, { with: id, lines: transcript.map((l) => ({ me: l.me, text: l.text })), t, ev: null }); } catch (e) { this._warn('plans', e); } }
       await this.opts.sleepMs(2500);
     } catch (e) { this._warn('converse', e); }
     finally { finish(); }
+  }
+
+  /** A canned first line from someone who came over to him (no budget for the model): their reason, plainly. */
+  _cannedNpcOpener(chat, npc) {
+    const tp = text(chat.topic, 60);
+    const by = { remind: tp ? `Don't forget — ${tp}!` : 'Still on for later?', cancel: tp ? `Sorry — I ${tp.replace(/^can't/i, "can't")}.` : 'Sorry, I have to cancel.', apologise: 'Hey… sorry about last time.', invite: tp ? `Fancy ${tp}?` : 'Fancy doing something sometime?',
+      news: tp ? `Did you hear? ${tp}.` : 'Did you hear the news?', thread: tp ? `${tp.replace(/^./, (x) => x.toUpperCase())}.` : 'Long week, huh?', help: tp ? `Could I ask a favour — ${tp}?` : 'Could I ask a favour?', complain: 'You didn\'t show up last time, you know.' };
+    return speech(by[chat.intent] || `Hey, ${String(this.name || '').split(' ')[0]}! Got a minute?`) || 'Hey — got a minute?';
   }
 
   async _sayMe(line, secs) { return this._sayAs('me', line, secs); }
@@ -1270,10 +1585,19 @@ export class Mind {
       if (!canAsk && this._now() < this._backoffUntil && this._backoffUntil - this._now() < 120000 && !(c.hour >= 3 && c.hour < 5)) return; // try again in a moment (update retries while asleep)
       const recentJournals = (st.journals?.length ? st.journals : this.mem.list.filter((m) => m.k === 'thought' && m.imp === 5).map((m) => text(m.text, 200))).slice(-3);
       const overused = this._overusedWords(recentJournals);
-      let j = canAsk ? await this._ask('reflect', 'big', P.reflectMessages({ st, self, clock: c, today: today.map((m) => ({ ...m, text: text(m.text, 160) })), money, people, recentJournals, overused }), { maxTokens: 2200, temperature: 0.8 }) : null;
+      // life: psyche's deepest item to think over rides in the same call (no extra one); the story is memory's now
+      const think = this.life && canAsk ? (() => { try { return this.life.reflectionItem?.() || null; } catch { return null; } })() : null;
+      let j = canAsk ? await this._ask('reflect', 'big', P.reflectMessages({ st, self, clock: c, today: today.map((m) => ({ ...m, text: text(m.text, 160) })), money, people, recentJournals, overused, life: this._lifeCtx('reflect', c), thinkOver: think }), { maxTokens: 2400, temperature: 0.8 }) : null;
       j = j ? obj(j, ['journal', 'day_summary', 'beliefs', 'goals', 'story']) : null;
       if (j && !['journal', 'day_summary', 'beliefs', 'goals', 'story', 'insights', 'people'].some((k) => k in j)) j = null; // nothing usable: like no call
       const t = this._clock().gameTime;
+      let stored = null;
+      if (j && this.life) {
+        // the grounding gate first: beliefs, goals, people and texts as memory v2 rewrote them; journal and insights stored there
+        const { think_over: th, ...rest } = j;
+        try { const g = this.life.addReflection(rest, { t }); if (g?.rewritten) j = { ...j, ...g.rewritten, story: undefined }; stored = g?.stored || {}; } catch (e) { this._warn('addReflection', e); }
+        try { if (think) { if (th && typeof th === 'object') this.life.applyReflection(think.itemId, th); else this.life.fallbackReflections([think.itemId]); if (think.rest?.length) this.life.fallbackReflections(think.rest); } } catch (e) { this._warn('psycheReflect', e); }
+      } else if (this.life) { try { this.life.fallbackReflections(); } catch (e) { this._warn('psycheFallback', e); } }
       if (j) {
         const beliefs = strList(j.beliefs, 6, 140).filter((b) => b.length >= 6);
         if (beliefs.length) st.beliefs = beliefs;
@@ -1301,17 +1625,21 @@ export class Mind {
           if (!r && !pn) continue;
           upsertRel(st.rels, { key: key || undefined, name: pn || r?.name, how: text(p.how, 80), feeling: Number.isFinite(numLoose(p.feeling, NaN)) ? feelingNum(p.feeling) : r?.feeling, notes: text(p.notes, 160) }, t);
         }
-        for (const ins of listOf(j.insights, 3)) { const tx = text(typeof ins === 'string' ? ins : ins?.text, 200); if (tx) this.mem.add({ t, k: 'refl', text: tx, imp: importance(ins?.importance, 6, 4, 10) }); }
-        const journal = text(j.journal, 240);
-        if (journal) { this.mem.add({ t, k: 'thought', text: journal, imp: 5 }); st.journals = [...(st.journals || []), text(journal, 200)].slice(-4); }
-        const summary = text(j.day_summary, 200);
-        if (summary) this.mem.add({ t, k: 'day', text: `${DAY_SHORT[c.hour < 5 ? (c.dow + 6) % 7 : c.dow]}: ${summary}`, imp: 6 });
-        const story = text(j.story, 900);
-        if (story.length > 40) st.story = story;
+        this._noLifeMem = !!this.life; // memory v2 stored the journal, insights and day summary itself (addReflection)
+        try {
+          for (const ins of listOf(j.insights, 3)) { const tx = text(typeof ins === 'string' ? ins : ins?.text, 200); if (tx) this.mem.add({ t, k: 'refl', text: tx, imp: importance(ins?.importance, 6, 4, 10) }); }
+          const journal0 = text(j.journal, 240);
+          if (journal0) { this.mem.add({ t, k: 'thought', text: journal0, imp: 5 }); st.journals = [...(st.journals || []), text(journal0, 200)].slice(-4); }
+          const summary0 = text(j.day_summary, 200);
+          if (summary0) this.mem.add({ t, k: 'day', text: `${DAY_SHORT[c.hour < 5 ? (c.dow + 6) % 7 : c.dow]}: ${summary0}`, imp: 6 });
+        } finally { this._noLifeMem = false; }
+        const journal = text(j.journal, 240), summary = text(j.day_summary, 200);
+        if (!this.life) { const story = text(j.story, 900); if (story.length > 40) st.story = story; }
         const tomorrow = text(j.tomorrow, 160);
         if (tomorrow) this.mem.add({ t, k: 'thought', text: `Tomorrow: ${tomorrow}`, imp: 3 });
         this._log(this._clock(), `${this.name} reflects: “${text(journal || summary || '', 300)}”`);
-        if (st.story) this._log(this._clock(), `story so far: ${st.story}`);
+        if (st.story && !this.life) this._log(this._clock(), `story so far: ${st.story}`);
+        if (this.life && stored?.repetitive?.length) this._log(this._clock(), `[memory] the journal repeated an earlier night's (${stored.repetitive.map((r) => r.field).join(', ')}); kept the old one`);
       } else {
         // no budget: a plain day summary from what mattered most
         const top = [...today].sort((a, b) => b.imp - a.imp).slice(0, 3).map((m) => text(m.text, 70));
@@ -1379,7 +1707,8 @@ export class Mind {
       } else { offDays++; dayLines.push(`${DAY_NAMES[dow]} (day ${d}): day off`); }
     }
     const wages = Math.round(workH * job.wagePerHour);
-    const nights = Math.max(0, c.day - st.lastRentDay);
+    // nightly rent only for nights before the economy's monthly lease took over (its own debits cover the rest)
+    const nights = Math.max(0, this.life?.mindRentNights ? this.life.mindRentNights(st.lastRentDay, c.day) : c.day - st.lastRentDay);
     const rent = nights * RENT;
     const ordinary = Math.round((gapH / 24) * 1600 / 10) * 10 + workDays * 360;
     const walletEst = st.wallet + wages - rent - ordinary;
@@ -1400,8 +1729,16 @@ export class Mind {
 
     let j = null;
     if (gapH >= 4 && this._canCall('catchup')) { // a quick reload isn't worth a story; a real absence is
-      j = obj(await this._ask('catchup', 'big', P.catchupMessages({ st, self, clock: c, gap, facts, coarse, optIds, forced }), { maxTokens: 1700, temperature: 0.85 }), ['summary', 'moments', 'needs']);
+      j = obj(await this._ask('catchup', 'big', P.catchupMessages({ st, self, clock: c, gap, facts, coarse, optIds, forced, life: this._lifeCtx('catchup', c) }), { maxTokens: 1700, temperature: 0.85 }), ['summary', 'moments', 'needs']);
       if (!Object.keys(j).length) j = null;
+      // life: the grounding gate (nothing invented: people, money, completions) before any of it becomes a memory
+      if (j && this.life?.check) {
+        try {
+          const g = this.life.check(j, { t: c.gameTime, purpose: 'catchup', window: [t0, t1] });
+          if (g?.rewritten && typeof g.rewritten === 'object') j = { ...j, ...g.rewritten };
+          for (const p of g?.proposals || []) if (p.proposeNewPerson?.field === 'people') this.life.social && this.life.createPerson?.(p.proposeNewPerson, `met while away (${stamp(t0, c.day, c.dow)} – ${c.dayName} ${c.timeStr}), named in his memory of it`);
+        } catch (e) { this._warn('catchupGate', e); }
+      }
     }
     const tNow = this._clock().gameTime;
     // ---- apply the accounting (estimates, all through the ledger: the day in progress closes with the gap in 'other')
@@ -1409,7 +1746,7 @@ export class Mind {
       const extra = j ? clamp(Math.round(numLoose(j.extra_spent, 0)), 0, Math.max(0, Math.min(15000, walletEst * 0.4))) : 0;
       const who = this.name || 'The resident';
       this._money(wages, 'earned', 'wages while away', c);
-      this._money(-rent, 'rent', 'rent while away', c);
+      if (rent) this._money(-rent, 'rent', 'rent while away', c);
       this._money(-(ordinary + extra), 'spent', 'meals and small things while away', c);
       this._log(c, `· ${who} catch-up while away (${Math.round(gapH)} h${nights ? `, ${nights} night${nights > 1 ? 's' : ''}` : ''}, estimated): wages +${yen(wages)}, rent −${yen(rent)}, meals and small things −${yen(ordinary + extra)}${extra ? ` (incl. ${yen(extra)} extra remembered)` : ''} → ${yen(st.wallet)}`);
       st.lastRentDay = c.day;
@@ -1468,6 +1805,13 @@ export class Mind {
   // ================================================================== words
   _actText(kind, place, intent) {
     const p = place, i = intent ? ` — ${intent}` : '';
+    const life = { cook: 'Cooked at home', snack: 'Had a snack at home', coffee: 'Made coffee at home', tea: 'Made tea at home', drink: 'Had a drink at home', smoke: 'Smoked on the balcony', look: 'Checked the fridge and cupboards',
+      dishes: 'Washed the dishes', laundry: 'Did the laundry', clean: 'Cleaned the flat', rubbish: 'Took the rubbish out', futon: 'Aired the futon', read: `Read at ${p}`, records: 'Played a jazz record at home', rest: 'Rested at home',
+      medicine: 'Took some medicine', pharmacy: `Went to ${p}`, clinic: `Saw the doctor at ${p}`, hospital: `Was in ${p}`, callInSick: 'Phoned in sick', ambulance: 'Called an ambulance', rehab: 'Did my rehab exercises', stretch: 'Stretched my back',
+      call: 'Made a phone call', message: 'Sent a message', answer: 'Answered the phone', dropby: `Dropped by ${p}`, meet: `Met up at ${p}`, reminisce: 'Sat and thought back over the old days', gym: `Worked out at ${p}`, library: `Sat in ${p}`,
+      konbini: `Grabbed something at ${p}`, atm: `Got cash at ${p}`, paybill: `Paid a bill at ${p}`, bankbook: `Updated my bankbook at ${p}`, refuel: `Filled up the scooter at ${p}`, repair: 'Saw about the scooter', collect: 'Collected the scooter',
+      borrow: `Borrowed a book at ${p}`, return: `Returned a book at ${p}`, replace: `Bought a replacement at ${p}`, order: 'Ordered something by phone', shift: 'Talked to Mr. Sato about a shift' }[kind];
+    if (life) return `${life}${i}.`;
     const m = { work: `Worked at ${p}`, sleep: 'Went to bed', home: 'Spent time at home', eat: `Ate at ${p}`, yatai: `Got street food at ${p}`, cafe: `Had a coffee at ${p}`, shop: `Browsed ${p}`,
       bench: `Sat on ${p}`, square: `Hung out at ${p}`, park: `Walked in ${p}`, shrine: `Visited ${p}`, garden: `Watched the koi at ${p}`, river: `Sat by ${p}`, stroll: `Looked around ${p}`,
       sunbathe: 'Lay on the beach', swim: 'Swam in the sea', beachwalk: 'Walked along the waterline', beachchair: 'Relaxed under a beach umbrella', kiosk: 'Bought something at the beach kiosk', chat: `Chatted at ${p}` }[kind];
@@ -1475,12 +1819,51 @@ export class Mind {
   }
 
   _verb(a) {
+    if (a.life) return `${Mind.thirdPerson.call({ _gender: this.st?.identity?.gender }, a.label || a.id)} for ${num(a.hours, 1).toFixed(1)} h`; // life activities: new phrases (the old ones unchanged)
     const [k, name] = String(a.id).split(':');
     const job = this._self().job;
     const v = { work: `heads to work at ${job.place}`, home: 'goes home', sleep: 'goes to bed', eat: `goes to eat at ${name}`, cafe: name === job.place ? `sits down as a customer at ${name}` : `gets a coffee at ${name}`,
       shop: `browses ${name}`, yatai: 'grabs street food at a yatai', bench: 'sits on a bench', square: 'heads to the central square', park: 'walks in Sakura Linear Park', shrine: 'climbs to the shrine',
       garden: 'goes to watch the koi', river: 'sits by the river', beach: 'goes to the beach', visit: `looks around "${name}"${this._bldgFacts(name)}`, stay: 'stays put' }[k];
     return v ? `${v} for ${num(a.hours, 1).toFixed(1)} h` : String(a.id);
+  }
+
+  /** 'Cook teishoku' → 'cooks teishoku'; 'Do my rehab exercises' → 'does his rehab exercises' (life log phrases). */
+  static thirdPerson(label) {
+    let s = String(label || '').trim(); if (!s) return 'does something';
+    if (/^(My|A|An|The)\b/.test(s)) s = `Go to ${s.replace(/^My\b/, 'my')}`;   // 'My follow-up appointment…' → 'goes to his follow-up…'
+    const m = s.match(/^([A-Z][a-z]+)(\b.*)$/);
+    if (m) {
+      const v = m[1].toLowerCase(), IRR = { have: 'has', do: 'does', go: 'goes', be: 'is' };
+      const v3 = IRR[v] || (/(s|sh|ch|x|z|o)$/.test(v) ? `${v}es` : /[^aeiou]y$/.test(v) ? `${v.slice(0, -1)}ies` : `${v}s`);
+      s = v3 + m[2];
+      // a second verb joined by 'and' agrees too ('phones Ramen Hoshi and says…', 'goes home and rests…')
+      s = s.replace(/\b(and|then) (say|rest|lie|tell|ask|sit|think|read|put|take|make|have|do|go)\b/g, (_, c, w) => `${c} ${IRR[w] || (/(s|sh|ch|x|z|o)$/.test(w) ? `${w}es` : `${w}s`)}`);
+    }
+    const pr = { male: ['his', 'he', 'him'], female: ['her', 'she', 'her'] }[this._gender] || ['his', 'he', 'him'];
+    return s.replace(/\bmy\b/g, pr[0]).replace(/\bI can't\b/g, `${pr[1]} can't`).replace(/\bI feel\b/g, `${pr[1]} feels`).replace(/\bI\b/g, pr[1]).replace(/\bme\b/g, pr[2]).replace(/\bmyself\b/g, 'himself');
+  }
+
+  /** psyche: an evidence-driven change to his likes / dislikes / beliefs. The old value goes to the archive (never
+   *  deleted); returns true when applied. */
+  applyIdentityProposal(p, t = this._clock().gameTime) {
+    const st = this.st, id = st?.identity; if (!id || !p) return false;
+    const arch = (field, value, why) => { try { this.opts.archive?.({ kind: 'identity', field, value, why: text(why, 160), t: +t.toFixed(2), proposal: p.id }); } catch { /* */ } };
+    const c = this._clock();
+    if (p.kind === 'belief' || p.field === 'beliefs') {
+      const stmt = text(p.statement, 140); if (!stmt || st.beliefs.includes(stmt)) return false;
+      if (p.replaces) { const i = st.beliefs.findIndex((b) => b.toLowerCase() === String(p.replaces).toLowerCase()); if (i >= 0) { arch('beliefs', st.beliefs[i], `revised: ${stmt}`); st.beliefs[i] = stmt; } else st.beliefs.push(stmt); }
+      else st.beliefs.push(stmt);
+      while (st.beliefs.length > 6) arch('beliefs', st.beliefs.shift(), 'made room for a newer belief');
+      this._log(c, `[mind] ${this.name} has come to believe: “${stmt}”`);
+      return true;
+    }
+    if (p.field === 'likes' || p.field === 'dislikes' || p.field === 'quirks') {
+      const list = id[p.field] ||= [], v = text(p.value, 60); if (!v) return false;
+      if (p.op === 'add') { if (list.includes(v)) return false; list.push(v); while (list.length > 6) arch(p.field, list.shift(), 'made room'); this._log(c, `[mind] ${this.name} ${p.field === 'likes' ? 'has come to like' : p.field === 'dislikes' ? 'has come to dislike' : 'has a new habit:'} ${v}`); return true; }
+      if (p.op === 'move') { const i = list.indexOf(v); if (i < 0) return false; list.splice(i, 1); arch(p.field, v, p.reason || `faded (${p.to || 'former'})`); this._log(c, `[mind] ${this.name} no longer cares much for ${v}`); return true; }
+    }
+    return false;
   }
 
   /** ' (Shōtengai: Pixel-art Naruto watch list…)' — only what the town data says about the building. */

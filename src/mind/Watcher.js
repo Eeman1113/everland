@@ -75,7 +75,9 @@ export function serverGameTime(p) {
   const c = p.clock; return c.gameTime + Math.max(0, Date.now() - c.serverNow) / 1000 / (c.secondsPerHour || 30);
 }
 
-/** Option id the in-browser body understands, for the server's current place. */
+/** Option id the in-browser body understands, for the server's current place. Life activities (server/life) arrive
+ *  already mapped: 'home' (cooking, chores, a call at home), the place he already is, a town place, or 'goto:x,z' with
+ *  `resident.target` (a real building's door: clinic, hospital, pharmacy, supermarket, library, gym, a friend's home). */
 function targetId(r) {
   if (!r || r.kind === 'think' || !r.placeId) return null;
   if (r.kind === 'sleep') return 'sleep';
@@ -99,7 +101,9 @@ class RemoteMind {
   nextAction() {
     const r = this.p?.resident, id = targetId(r); if (!id) return null;
     const now = serverGameTime(this.p);
-    return { id, hours: Math.max(0.2, (r.untilT ?? now + 0.5) - Math.max(now, r.arriveT ?? now)), note: 'hosted' };
+    // a place this tab can't act out (an older or newer server's kind): stay put rather than retrying a teleport
+    if (this.bad?.has(id)) return this.res.agent?.goal?.kind && this.res.agent.goal.kind !== 'think' ? { id: 'stay', hours: 0.5, note: 'hosted' } : null;
+    return { id, hours: Math.max(0.2, (r.untilT ?? now + 0.5) - Math.max(now, r.arriveT ?? now)), note: 'hosted', target: r.target || null };
   }
 
   update(dt) {
@@ -169,7 +173,9 @@ class RemoteMind {
   finish(r, id, now) {
     const res = this.res, a = res.agent;
     this.lagT = 0; this.fadeT = 0; a.speed = this.baseSpeed ?? a.speed;
-    if (!res.teleport(id === 'sleep' ? 'home' : id)) { this.lagT = -5; return; } // (unknown here: try again in a while)
+    if (this.bad?.has(id)) return;
+    if (id !== 'sleep' && !res.goalFor({ id, hours: 1, target: r.target || null }, a)) { (this.bad ||= new Set()).add(id); return; } // a kind this tab can't act out: stay where he is
+    if (!res.teleport(id === 'sleep' ? 'home' : id, { target: r.target || null })) { (this.bad ||= new Set()).add(id); this.lagT = -5; return; } // unknown here: never retried
     a.until = res.mgr.gameTime + Math.max(0.02, (r.untilT ?? now + 0.5) - now);
     a.ghost = Math.min(a.ghost || 0, 0.12); // back in view at once (the sim's springy pop-in)
     res.travelMode = null;
@@ -190,13 +196,15 @@ class RemoteMind {
     if (g.weather && p.clock.weather && (g.weather.state !== p.clock.weather || !g.weather.locked)) g.weather.set(p.clock.weather, true);
     if (!res.agent) return;
     res.applyLook(p.resident);
+    // the citizen card shows what he is really doing (a life activity: cooking, at the clinic, on the phone…)
+    res.agent.labelOverride = p.resident.optionId && p.resident.label ? String(p.resident.label) : null;
     this.modes(p.resident); // the trip's mode before any local trip is planned below
     // where they should be: interrupt the in-browser activity when the server moved on
     const id = targetId(p.resident), cur = res.agent.goal?.optionId;
     const changed = !prev || targetId(prev.resident) !== id || prev.resident.untilT !== p.resident.untilT;
     if (id && (first || changed) && cur !== id) {
       const a = res.agent;
-      if (first && p.resident.state !== 'walking' && p.resident.state !== 'riding') res.teleport(id === 'sleep' ? 'home' : id);
+      if (first && p.resident.state !== 'walking' && p.resident.state !== 'riding') { if (!res.teleport(id === 'sleep' ? 'home' : id, { target: p.resident.target || null })) (this.bad ||= new Set()).add(id); }
       else if (!res.act(this.nextAction())) { /* mid-trip: nextAction() picks it up on arrival */ }
       if (first) a.until = Math.min(a.until, res.mgr.gameTime + 0.02);
     }

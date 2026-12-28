@@ -13,7 +13,12 @@ import { CANON, RESERVED_FIRST } from '../social/canon.mjs';
 import { validateNpcLife } from '../social/cards.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const TOWN = JSON.parse(fs.readFileSync(path.join(here, '..', '..', 'town.json'), 'utf8'));
+const TOWN_FILE = JSON.parse(fs.readFileSync(path.join(here, '..', '..', 'town.json'), 'utf8'));
+// town.json may already carry the renames (the integration applies town-renames.json): the seed is checked against the
+// genesis names, reconstructed by reverting them (ids never change)
+const RENAMES = JSON.parse(fs.readFileSync(path.join(here, '..', 'social', 'data', 'town-renames.json'), 'utf8')).renames;
+const APPLIED = RENAMES.length > 0 && RENAMES.every((r) => TOWN_FILE.npcs.find((x) => x.id === r.id)?.name === r.to);
+const TOWN = APPLIED ? { ...TOWN_FILE, npcs: TOWN_FILE.npcs.map((x) => { const r = RENAMES.find((q) => q.id === x.id); return r ? { ...x, name: r.from } : x; }) } : TOWN_FILE;
 const LIVE = '/private/tmp/claude-501/-Users-eemanmajumder-code-shit-everland/13650f66-433e-4e56-9dbe-40b8213bbb62/scratchpad/live/state.json';
 const HIST = JSON.parse(fs.readFileSync(path.join(here, '..', 'social', 'data', 'history.json'), 'utf8'));
 if (!fs.existsSync(LIVE)) { console.log('social-seed.test: real state not found, skipped'); process.exit(0); }
@@ -80,6 +85,7 @@ const file = JSON.parse(fs.readFileSync(path.join(here, '..', 'social', 'data', 
 const rn = computeRenames(TOWN, { protectedIds: new Set(Object.keys(MIND.rels).filter((k) => /^n\d+$/.test(k)).map((k) => +k.slice(1))), metNames: new Set(Object.keys(HIST.persons)) });
 assert.deepEqual(file.renames, rn); n++;
 assert.deepEqual(o.renames, rn); n++;
+if (APPLIED) { assert.deepEqual(computeRenames(TOWN_FILE, { protectedIds: new Set(Object.keys(MIND.rels).filter((k) => /^n\d+$/.test(k)).map((k) => +k.slice(1))), metNames: new Set(Object.keys(HIST.persons)) }), []); n++; } // applied: nothing left to rename
 for (const r of rn) {
   ok(!MIND.rels[`n${r.id}`], `renamed n${r.id} is not in his rels`);
   const dupKept = TOWN.npcs.filter((x) => x.name === r.from).length > 1;

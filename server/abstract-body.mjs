@@ -28,6 +28,16 @@
 //   minutesTo() uses the same planner at the current time, so the minutes in the mind's options are the real ones.
 //   The browser watcher acts the trip out at real walking speed; Watcher.js catches up gracefully.
 //   Before (≤ 2026-12-28) trips were timed from real walking speed (1.9 m/s real): median 81 game min, max 386.
+//
+// Persistent Life (server/life/host, attachLife()): when a life host is attached the body also
+//   - takes the weather from the climate model (presence keeps 'clear' | 'cloudy' | 'rain'), daylight from the calendar
+//   - merges the life modules' options (home, care, shops, errands, calls, visits, meetings) and runs them: the body
+//     does the travelling and the time; the module applies its effects in begin()/end()
+//   - obeys the body module's constraints (hospital / ambulance, scooter, walking speed, appetite) and the economy's
+//     work schedule (holidays, cut hours, extra shifts)
+//   - lets the social module steer the crowd (npcOverride), start conversations (wantsToTalk) and bring registry
+//     people who aren't town npcs (Mr. Sato, …) into a conversation
+//   - uses the life's seeded rng instead of Math.random
 // =====================================================================================================
 import { DISTRICTS } from '../src/data/layout.js';
 import { PERSONALITIES, CHARACTER_MODELS } from '../src/data/citizens.js';
@@ -83,6 +93,7 @@ export function districtName(x, z) {
 
 /** Game minutes on foot for d map metres (no door time). */
 export const walkMinutes = (d) => (d * TRAVEL.TOWN_SCALE * TRAVEL.ROUTE) / TRAVEL.WALK_MPM;
+const walkMinutes0 = walkMinutes;
 /** Game minutes door to door on foot for d map metres (the crowd's trips; the resident's walking option). */
 export const walkTripMinutes = (d) => (d < TRAVEL.NEAR_M ? 0 : clamp(TRAVEL.DOOR_MIN + walkMinutes(d), TRAVEL.MIN_TRIP, TRAVEL.MAX_TRIP));
 /** Game hours door to door on foot (kept for callers of the old export). */
@@ -107,7 +118,7 @@ export class AbstractBody {
    * @param {number} [p.maxGapH]    migrating a browser save: never fast-forward more than this (game h)
    */
   constructor({ town, saved = null, now = () => Date.now(), onEvent = null, maxGapH = 24 * 7 }) {
-    this.town = town; this.now = now; this.onEventHook = onEvent; this.mind = null;
+    this.town = town; this.now = now; this.onEventHook = onEvent; this.mind = null; this.life = null; this.rnd = Math.random;
     this.personality = PERSONALITIES.find((p) => p.id === 'social') || { social: 1, hunger: 1, energy: 1 };
     this._index(town);
     const R = town.resident || {}, W = R.work || {};
@@ -148,7 +159,7 @@ export class AbstractBody {
       if (Number.isFinite(h.talkT)) this.talkT = h.talkT;
       if (Array.isArray(h.holds)) for (const [id, until] of h.holds) if (Number.isFinite(until) && until > t) this.holds.set(id, until);
       if (h.pin && h.pin.id != null) this._pin = h.pin;
-      if (h.chat && h.chat.id != null && Number.isFinite(h.chat.until) && this.npcById.has(h.chat.id)) this.chat = { ...h.chat };
+      if (h.chat && h.chat.id != null && Number.isFinite(h.chat.until) && (this.npcById.has(h.chat.id) || h.chat.virtual)) this.chat = { ...h.chat };
       if (Array.isArray(h.bubbles)) this.bubbles = h.bubbles.filter((b) => b && Number.isFinite(b.untilMs) && b.untilMs > nowMs).slice(-MAX_BUBBLES);
       if (h.lastTrip !== undefined) this.lastTrip = h.lastTrip;
       restoredLastT = Number.isFinite(h.lastT) ? h.lastT : Number.isFinite(sb.gameTime) ? sb.gameTime : null;
@@ -192,8 +203,17 @@ export class AbstractBody {
 
   clock() {
     const t = this.gameTime(), { day, hour: h, dow } = this._parts(t);
-    const daylight = h < 5 || h >= 21 ? 'night' : h < 11 ? 'morning' : h < 14 ? 'noon' : h < 18 ? 'afternoon' : 'evening';
-    return { gameTime: t, day, dow, dayName: DAY_NAMES[dow], hour: h, timeStr: hhmm(h), weather: this.weather.state, daylight };
+    let daylight = h < 5 || h >= 21 ? 'night' : h < 11 ? 'morning' : h < 14 ? 'noon' : h < 18 ? 'afternoon' : 'evening';
+    const out = { gameTime: t, day, dow, dayName: DAY_NAMES[dow], hour: h, timeStr: hhmm(h), weather: this.weather.state, daylight };
+    if (this.life) {
+      // the real date, the season and the sun (a winter evening at 18:00 is dark)
+      try {
+        const x = this.life.mindApi.clockExtra(t);
+        if (x.light === 'night' && h > 12 && daylight === 'evening') out.daylight = 'night';
+        Object.assign(out, { date: x.date, monthName: x.monthName, dom: x.dom, year: x.year, season: x.season, holiday: x.holiday, sunrise: x.sunrise, sunset: x.sunset, tempC: x.tempC, precip: x.precip, age: x.age });
+      } catch (e) { this._warn('clock', e); }
+    }
+    return out;
   }
   /** 'Tue 07:40' for log lines. */
   stamp() { const c = this.clock(); return `${DAY_SHORT[c.dow]} ${c.timeStr}`; }
@@ -218,8 +238,29 @@ export class AbstractBody {
     if (this.chat) this.endChat('done');
   }
   get ready() { return !!this.mind?.ready; }
+
+  /** The Persistent Life host (server/life/host): options, weather, constraints, the crowd's lives, the seeded rng. */
+  attachLife(host) {
+    this.life = host || null;
+    if (!host) return;
+    try { this.rnd = host.rngFor('abstract-body'); } catch { this.rnd = Math.random; }
+    this._weather(this.gameTime(), true);
+  }
+  /** Life constraints (body + economy + social), merged by the host; {} without a life. */
+  _con() { try { return this.life ? this.life.constraints() || {} : {}; } catch { return {}; } }
+  /** Today's shift: the economy's schedule (holidays, cut hours, extra shifts) when a life is attached. */
+  _shiftToday(t = this.gameTime()) {
+    const c = this._parts(t);
+    const base = { workday: !this.job.daysOff.includes(c.dow), start: this.job.shift[0], end: this.job.shift[1] };
+    if (!this.life) return base;
+    try { const s = this.life.mindApi.schedule(t); if (s) return { workday: !!s.workday, start: s.workday ? s.start ?? base.start : base.start, end: s.workday ? s.end ?? base.end : base.end, reason: s.reason }; } catch { /* */ }
+    return base;
+  }
+  /** Lump needs effects of a finished life activity (host CONFIG.NEEDS). */
+  adjustNeeds(fx = {}) { const n = this.needs; for (const k of ['hunger', 'energy', 'social', 'fun']) if (Number.isFinite(fx[k])) n[k] = clamp(n[k] + fx[k], 0, 1); }
   emit(ev) {
     try { this.onEventHook?.(ev); } catch { /* ignore */ }
+    try { this.life?.fromBody(ev); } catch (e) { /* the life must never break the body */ }
     if (!this.ready) { if (this._queue && this._queue.length < 200) this._queue.push(ev); return; }
     try { this.mind.onEvent(ev); } catch (e) { this._warn('onEvent', e); }
   }
@@ -238,16 +279,26 @@ export class AbstractBody {
     const dh = clamp(t - this.lastT, 0, 1); this.lastT = t;
     this._weather(t);
     this._decay(dh);
+    if (this.life) this._confine(t);
     if (this.state === 'walking' || this.state === 'riding') this._travelTick(t);
     if (this.state === 'activity' || this.state === 'indoors') {
       this._satisfy(this.activity, dh);
       if (this.chat) this._satisfy('chat', dh);
+      // on the phone (social): whatever he is doing waits until the call is over
+      if (t >= this.until && this.life && !this.chat && this._con().onPhone) this.until = t + 0.03;
       if (t >= this.until && !this.chat && !this._awaitingMind()) this.nextActivity();
     } else if (this.state === 'idle' && !this._awaitingMind()) this.nextActivity();
     this._residentTick(dt, dh, t);
   }
 
-  _weather(t) {
+  _weather(t, force = false) {
+    if (this.life) {
+      // the climate model (core/climate.mjs): a pure function of time; presence keeps clear | cloudy | rain
+      if (!force && this._wxT != null && Math.abs(t - this._wxT) < 0.05) return;
+      this._wxT = t;
+      try { const w = this.life.climateAt(t); this.climate = w; const st = w.label === 'rain' || w.precip !== 'none' && w.precip !== 'drizzle' ? 'rain' : w.label === 'clear' ? 'clear' : 'cloudy'; this.weather = { state: st, nextT: t + 0.05 }; } catch (e) { this._warn('climate', e); }
+      return;
+    }
     let guard = 0;
     while (t >= this.weather.nextT && guard++ < 400) {
       const s = weatherStep(this.weather.state, Math.round(this.weather.nextT * 1000));
@@ -256,9 +307,9 @@ export class AbstractBody {
   }
 
   _decay(dh) {
-    const p = this.personality, n = this.needs;
-    n.hunger = Math.min(1, n.hunger + dh * 0.09 * p.hunger);
-    n.energy = Math.max(0, n.energy - dh * 0.045 * p.energy);
+    const p = this.personality, n = this.needs, c = this.life ? this._con() : {};
+    n.hunger = Math.min(1, n.hunger + dh * 0.09 * p.hunger * (Number.isFinite(c.appetiteMul) ? c.appetiteMul : 1));
+    n.energy = Math.max(0, n.energy - dh * 0.045 * p.energy * (Number.isFinite(c.energyDecayMul) ? c.energyDecayMul : 1));
     n.social = Math.min(1, n.social + dh * 0.07 * p.social);
     n.fun = Math.min(1, n.fun + dh * 0.06);
   }
@@ -266,14 +317,16 @@ export class AbstractBody {
     const n = this.needs;
     if (kind === 'eat' || kind === 'yatai' || kind === 'kiosk') n.hunger = Math.max(0, n.hunger - dh * 1.6);
     if (kind === 'sleep') n.energy = Math.min(1, n.energy + dh * 0.14);
+    if (kind === 'hospital') { n.energy = Math.min(1, n.energy + dh * 0.08); n.hunger = Math.max(0, n.hunger - dh * 0.1); }   // ward meals, bed rest
+    if (kind === 'dropby' || kind === 'meet') { n.social = Math.max(0, n.social - dh * 1.2); n.fun = Math.max(0, n.fun - dh * 0.8); }
     if (kind === 'bench' || kind === 'beachchair' || kind === 'sunbathe') n.energy = Math.min(1, n.energy + dh * 0.3);
     if (kind === 'cafe' || kind === 'square' || kind === 'chat' || kind === 'break') n.social = Math.max(0, n.social - dh * 1.2);
     if (['park', 'shrine', 'garden', 'river', 'shop', 'sunbathe', 'swim', 'beachball', 'sandcastle', 'beachwalk', 'beachchair'].includes(kind)) n.fun = Math.max(0, n.fun - dh * 1.1);
   }
 
   _residentTick(dt, dh, t) {
-    const c = this._parts(t), sh = this.job.shift;
-    const workday = !this.job.daysOff.includes(c.dow), onShift = workday && c.hour >= sh[0] - 0.5 && c.hour <= sh[1] + 0.25;
+    const c = this._parts(t), today = this._shiftToday(t), sh = [today.start, today.end];
+    const workday = today.workday, onShift = workday && c.hour >= sh[0] - 0.5 && c.hour <= sh[1] + 0.25;
     if (onShift && this.goal?.kind === 'work' && this.state === 'activity') {
       this.workAcc += dh;
       if (this.workAcc >= 0.5) {
@@ -286,10 +339,23 @@ export class AbstractBody {
     if (this.chat) {
       if (t > this.chat.until) this.endChat('timeout');
     } else if (this.ready && (this.talkT -= dt) <= 0) {
-      this.talkT = TALK_EVERY * (0.7 + Math.random() * 0.6);
-      if (this._stationary() && !['sleep', 'home'].includes(this.goal?.kind)) {
+      this.talkT = TALK_EVERY * (0.7 + this.rnd() * 0.6);
+      if (this._stationary() && !['sleep', 'home'].includes(this.goal?.kind) && !(this.life && this._con().onPhone)) {
         this.perceive();
-        const near = this._free.filter((n) => n.dist < 4);
+        let near = this._free.filter((n) => n.dist < 4);
+        if (this.life) {
+          // the people of the registry who are here but aren't town npcs (Mr. Sato at the counter, …)
+          const ctx = this.life.ctxNow(), extra = this.life.presentAt(ctx) || [];
+          near = [...near, ...extra.filter((x) => x.free !== false || x.coworker)];
+          // somebody comes up to him first (social: intents with causes)
+          try {
+            const w = near.length ? this.life.wantsToTalk({ ...ctx, nearby: near }) : null;
+            if (w && !this.chat) {
+              const id = w.npcId != null ? w.npcId : w.person;
+              if (this.startChat(id, { initiator: 'npc', intent: w.intent, topic: w.topic, person: w.person })) return;
+            }
+          } catch (e) { this._warn('wantsToTalk', e); }
+        }
         if (near.length) {
           try { const id = this.mind.maybeTalk?.(near); if (id != null && !this.chat) this.startChat(id); } catch (e) { this._warn('maybeTalk', e); }
         }
@@ -303,17 +369,57 @@ export class AbstractBody {
   nextActivity() {
     const cur = this.goal;
     if (cur && this.state !== 'idle' && cur.kind !== 'think') {
-      this.emit({ type: 'activityEnd', kind: this.activity || cur.kind, place: this.placeName(cur), text: `finished: ${ACTIVITY_LABEL[this.activity] || ACTIVITY_LABEL[cur.kind] || cur.kind}`, earned: cur.kind === 'work' ? this.shiftEarned : undefined });
+      this._endLife(cur);
+      this.emit({ type: 'activityEnd', kind: this.activity || cur.kind, place: this.placeName(cur), note: cur.note || '', text: `finished: ${cur.label || ACTIVITY_LABEL[this.activity] || ACTIVITY_LABEL[cur.kind] || cur.kind}`, earned: cur.kind === 'work' ? this.shiftEarned : undefined });
       if (cur.kind === 'work') this.shiftEarned = 0;
     }
     const g = this._choose();
     const wasIn = this.state === 'indoors', willIn = this._isIndoors(g);
-    if (cur && this.state !== 'idle' && g.placeId === cur.placeId && g.kind === cur.kind && wasIn === willIn) { this.until = this.gameTime() + (g.duration ?? 0.5); this.goal = { ...cur, ...g, paid: cur.paid || g.paid }; return; }
+    if (cur && this.state !== 'idle' && !g.life && !cur.life && g.placeId === cur.placeId && g.kind === cur.kind && wasIn === willIn) { this.until = this.gameTime() + (g.duration ?? 0.5); this.goal = { ...cur, ...g, paid: cur.paid || g.paid }; return; }
     if (cur && wasIn && willIn && g.placeId === cur.placeId) { this.beginActivity(g); return; }
     this.travel(g);
   }
 
+  /** A life option that began and is now over (or cut short): the module applies its effects once. */
+  _endLife(g, cut = false) {
+    if (!g?.life || !g.begun || g.ended || !this.life) return;
+    g.ended = true;
+    try { this.life.end(g.lifeOpt, { cut }); } catch (e) { this._warn('life.end', e); }
+  }
+
+  /** Hospital / ambulance (body module): he is where the care is, whatever he had in mind. */
+  /** The emergency department (body: hospitalAdmit … same-day discharge): he is there for the treatment, then home. */
+  erVisit(t, hours = 1.5) { this._er = { until: t + hours }; }
+  _confine(t) {
+    let c = this._con().confinedTo;
+    if (!c && this._er) { if (t < this._er.until) c = { kind: 'hospital', until: this._er.until, er: true }; else { this._er = null; if (this.goal?.confined === 'hospital') this.forced = { id: 'home', hours: 2, note: 'home from the hospital' }; } }
+    if (!c) {
+      // discharged (or the ambulance came): the confinement is over now, and from the hospital he goes home first
+      if (this.goal?.confined && !this.goal.released) { this.goal.released = true; this.until = Math.min(this.until, t); if (this.goal.confined === 'hospital') this.forced = { id: 'home', hours: 2, note: 'home from the hospital' }; }
+      return;
+    }
+    if (this.goal?.confined === c.kind) return;
+    if (this.chat) this.endChat('left');
+    this._endLife(this.goal, true);
+    if (c.kind === 'hospital') {
+      const p = this._hospital();
+      this.trip = null; this.pos = xz(p); const t0 = r3(t); this.lastTrip = { from: { ...this.pos }, departT: t0, arriveT: t0 };
+      this._begin({ kind: 'hospital', placeId: p.id || 'hospital', name: c.place || p.name || 'the hospital', pos: xz(p), indoors: true, duration: Math.max(0.5, (c.until ?? t + 24) - t), confined: 'hospital', label: 'in hospital', paid: true }, true);
+    } else {
+      // the ambulance is on its way: he stays where he is
+      if (this.state === 'walking' || this.state === 'riding') { this.trip = null; }
+      const here = this.goal && this.goal.kind !== 'think' ? this.goal : null;
+      this._begin({ kind: 'stay', placeId: here?.placeId || 'think', name: this.placeName(here), pos: xz(this.pos), indoors: this.state === 'indoors', duration: Math.max(0.2, (c.until ?? t + 1) - t), confined: 'ambulance', label: 'waiting for the ambulance', paid: true,
+        browserId: here ? here.browserId || (here.optionId === 'sleep' ? 'home' : here.optionId || here.placeId) : null }, true);
+    }
+  }
+  _hospital() {
+    let p = null; try { p = (this.life?.placesExtra?.() || []).find((x) => x.id === 'hospital' || x.kind === 'hospital') || null; } catch { p = null; }
+    return p || { id: 'hospital', name: 'the hospital', x: this.home.x, z: this.home.z };
+  }
+
   _choose() {
+    if (this.life) { const c = this._con().confinedTo; if (c && this.goal?.confined) return { ...this.goal, duration: Math.max(0.2, (c.until ?? this.gameTime() + 1) - this.gameTime()), paid: true }; }
     if (this.ready) { const g = this._goal(); if (g) return g; }
     const hg = this._habitGoal(); hg.duration = Math.min(hg.duration ?? 0.5, 0.75); return hg;
   }
@@ -325,13 +431,16 @@ export class AbstractBody {
     if (act) { const g = this.goalFor(act); if (g) { this.pauses = 0; return g; } }
     if (++this.pauses > PAUSES_BEFORE_HABIT) { this.pauses = 0; this.emit({ type: 'habit', text: 'fell back on routine' }); return null; }
     const cur = this.goal, h = this.clock().hour;
-    if (cur && cur.kind !== 'think' && (this.state === 'activity' || this.state === 'indoors') && !(cur.kind === 'work' && h >= this.job.shift[1])) return { ...cur, duration: PAUSE_H, paid: true };
+    if (cur && cur.kind !== 'think' && (this.state === 'activity' || this.state === 'indoors') && !(cur.kind === 'work' && h >= this._shiftToday().end)) return { ...this._plain(cur), duration: PAUSE_H, paid: true };
     return { kind: 'think', placeId: 'think', pos: xz(this.pos), duration: PAUSE_H, name: null };
   }
 
+  /** The same place and kind without the life option (a pause, a 'stay' after a module activity ended). */
+  _plain(g) { if (!g?.life) return g; const { life, lifeOpt, begun, ended, ...rest } = g; return { ...rest, kind: g.placeId === 'home' ? 'home' : g.kind, label: undefined }; }
+
   /** A plain rule: sleep at night, work in the shift on workdays, eat when hungry, else a public place. */
   _habitGoal() {
-    const c = this.clock(), h = c.hour, sh = this.job.shift, workday = !this.job.daysOff.includes(c.dow);
+    const c = this.clock(), h = c.hour, tw = this._shiftToday(), sh = [tw.start, tw.end], workday = tw.workday && !this._con().cantWork;
     if (h >= 23 || h < 6.2) return this.goalFor({ id: 'sleep', hours: 0 });
     if (workday && h >= sh[0] - 0.4 && h < sh[1]) return this.goalFor({ id: 'work', hours: sh[1] - h });
     if (this.needs.hunger > 0.6 && h >= 10.5 && h < 22.5) { const g = this.goalFor({ id: 'eat', hours: 0.7 }) || this.goalFor({ id: 'yatai', hours: 0.5 }); if (g) return g; }
@@ -354,20 +463,40 @@ export class AbstractBody {
   /** Begin `g`; `at` (game h, ≤ now) is when it really began: an arrival noticed late (a restart) loses no time. */
   beginActivity(g, at = null) { this._begin(g, true, at); }
   _begin(g, events, at = null) {
-    const now = this.gameTime(), t = Number.isFinite(at) ? Math.min(now, at) : now, sh = this.job.shift, h = this._parts(t).hour;
+    const now = this.gameTime(), t = Number.isFinite(at) ? Math.min(now, at) : now, tw = this._shiftToday(t), sh = [tw.start, tw.end], h = this._parts(t).hour;
+    // a life option: the module begins it now that he is there (null = no longer possible → over at once)
+    if (events && g.life && !g.begun && this.life) {
+      let r = null; try { r = this.life.begin(g.lifeOpt); } catch (e) { this._warn('life.begin', e); }
+      if (!r) { this.goal = { ...this._plain(g), kind: g.placeId === 'home' ? 'home' : 'think', duration: 0 }; this.trip = null; this.activity = this.goal.kind; this.until = t; this.state = this._isIndoors(this.goal) ? 'indoors' : 'activity'; return; }
+      g.begun = true;
+      if (Number.isFinite(r.minutes)) g.duration = Math.max(1, r.minutes) / 60;
+      if (r.goalPatch) { const { kind, placeId, name, pos, indoors, note } = r.goalPatch; if (note) g.label = note; if (placeId && placeId !== g.placeId && pos) { g.placeId = placeId; g.name = name || g.name; } if (indoors != null) g.indoors = indoors; void kind; void pos; }
+    }
     this.goal = g; this.trip = null;
     this.activity = g.kind === 'beach' ? (g.beachKind || 'sunbathe') : g.kind;
     this.until = t + (g.duration ?? 0.5);
     if (g.kind === 'work') { const left = h <= sh[1] && h >= sh[0] - 1 ? sh[1] - h : 0; this.until = Math.min(this.until, t + left); }
     this.state = this._isIndoors(g) ? 'indoors' : 'activity';
     if (!events || g.kind === 'think') return;
-    if (PAID.has(g.kind) && !g.paid) {
+    if (PAID.has(g.kind) && !g.paid && !g.life) {
       g.paid = true;
-      const cost = g.cost ?? priceOf(g.kind, g.name);
+      const cost = g.cost ?? this._price(g.kind, g);
       if (cost) this.emit({ type: 'paid', amount: cost, kind: g.kind, place: this.placeName(g), text: `paid ¥${cost} at ${this.placeName(g)}` });
     }
-    this.emit({ type: 'activityStart', kind: this.activity, id: g.optionId || null, place: this.placeName(g), cost: g.cost || 0, text: `${ACTIVITY_LABEL[this.activity] || this.activity} — ${this.placeName(g)}` });
+    this.emit({ type: 'activityStart', kind: this.activity, id: g.optionId || null, place: this.placeName(g), cost: g.life ? 0 : g.cost || 0, note: g.note || '', text: `${g.label || ACTIVITY_LABEL[this.activity] || this.activity} — ${this.placeName(g)}` });
     if (g.read) { const info = this.readBuilding(g.read); if (info) this.emit({ type: 'read', project: info, text: `looked around ${info.name} (${info.district})` }); }
+  }
+
+  /** A place's posted price: the economy's menus (prices move with the CPI; his own workplace has a staff price). */
+  _price(kind, p) {
+    if (this.life) {
+      try {
+        const id = p?.placeId || p?.id || (p?.name ? `${kind}:${p.name}` : kind), staff = (p?.name || '') === this.job.place;
+        const v = this.life.mindApi.price(kind, kind === 'yatai' ? 'yatai' : id, this.gameTime(), { staff });
+        if (Number.isFinite(v) && v >= 0) return Math.round(v);
+      } catch { /* the hash price below */ }
+    }
+    return kind === 'yatai' ? 450 : kind === 'kiosk' ? 300 : priceOf(kind, p?.name);
   }
 
   // ------------------------------------------------------------------ travel
@@ -375,6 +504,17 @@ export class AbstractBody {
   hasScooter() {
     try { const p = this.mind?.possessions?.(); return Array.isArray(p) && p.some((x) => x && (x.id === 'scooter' || /scooter/i.test(String(x.id || '')))); }
     catch { return false; }
+  }
+  /** Can he ride it now? He owns it, it works (fuel, not at the workshop) and his body allows it (life). */
+  canRide() {
+    if (!this.hasScooter()) return false;
+    if (!this.life) return true;
+    if (!this.life.scooterOk()) return false;
+    // …and it is where he is: he can't ride home a scooter he left at Ramen Hoshi (or came by ambulance)
+    const at = this.life.scooterAt?.(); if (!at || at === 'out') return true;
+    if (this.state === 'walking' || this.state === 'riding') return false;
+    const here = this.placeName(this.goal);
+    return at === here || (at === 'home' && here === 'home');
   }
 
   /** The tram lines from town.json: stops in line order, cumulative ride minutes, loop or shuttle. */
@@ -417,6 +557,9 @@ export class AbstractBody {
   planTrip(from, to, t = this.gameTime(), opt = {}) {
     const T = TRAVEL, d = dist(from, to);
     if (d < T.NEAR_M) return { mode: 'walk', minutes: 0, legs: [] };
+    // a body that hurts walks slower (life: body constraints speedMul; walking legs only)
+    const sp = this.life ? clamp(Number.isFinite(this._con().speedMul) ? this._con().speedMul : 1, 0.25, 1) : 1;
+    const walkMinutes = (m) => walkMinutes0(m) / sp;
     const walk = { mode: 'walk', minutes: T.DOOR_MIN + walkMinutes(d), legs: [{ mode: 'walk', from, to, min: T.DOOR_MIN + walkMinutes(d) }] };
     const cands = [walk];
     // the tram: the nearest stop of each line at both ends, the real wait for the next departure
@@ -442,7 +585,7 @@ export class AbstractBody {
     }
     if (tram && tram.minutes <= walk.minutes - T.TRAM_SAVE_MIN && tram.minutes <= walk.minutes * (1 - T.TRAM_SAVE_FRAC)) cands.push(tram);
     // his scooter: parked a few steps from the door, not in the rain
-    const scooter = opt.scooter ?? this.hasScooter(), rain = (opt.weather ?? this.weather?.state) === 'rain';
+    const scooter = opt.scooter ?? this.canRide(), rain = (opt.weather ?? this.weather?.state) === 'rain';
     if (scooter && !rain && d >= T.SCOOTER_MIN_M) {
       const k = Math.min(0.45, T.SCOOTER_PARK_M / d), p1 = xz(lerp(from, to, k)), p2 = xz(lerp(from, to, 1 - k));
       const ride = T.SCOOTER_PREP + (dist(p1, p2) * T.TOWN_SCALE * T.ROUTE) / T.SCOOTER_MPM;
@@ -526,7 +669,7 @@ export class AbstractBody {
 
   placeName(g) {
     if (!g) return 'somewhere';
-    if (g.kind === 'sleep' || g.kind === 'home') return 'home';
+    if (g.kind === 'sleep' || g.kind === 'home' || g.placeId === 'home') return 'home';
     if (g.kind === 'work') return this.job.place;
     if (g.kind === 'beach') return 'the beach';
     if (g.name) return g.name;
@@ -542,6 +685,7 @@ export class AbstractBody {
     if (this.state === 'walking' && leg?.mode === 'wait') return `waiting for the tram at ${leg.at || 'the stop'}`;
     if (this.state === 'walking') return `walking to ${this.placeName(this.goal)}`;
     if (this.goal?.kind === 'think') return 'standing still for a moment';
+    if (this.goal?.label) return `${String(this.goal.label).replace(/^./, (x) => x.toLowerCase())} — ${this.placeName(this.goal)}`;
     return `${(ACTIVITY_LABEL[this.activity] || this.activity || 'idle').toLowerCase()} — ${this.placeName(this.goal)}`;
   }
 
@@ -571,7 +715,8 @@ export class AbstractBody {
   options() {
     const c = this.clock(), out = [];
     const add = (id, label, pos, extra = {}) => out.push({ id, label, minutes: pos ? this.minutesTo(pos) : 0, cost: 0, ...extra });
-    const sh = this.job.shift, off = this.job.daysOff.includes(c.dow), place = this.job.place;
+    const tw = this._shiftToday(), sh = [tw.start, tw.end], off = !tw.workday, place = this.job.place;
+    const priceOf = (kind, name) => this._price(kind, { name, placeId: `${kind}:${name}` });
     const workLabel = off ? `Go to ${place} (it's your day off)` : c.hour < sh[1] ? `Go to work at ${place} (shift ${hhmm(sh[0])}–${hhmm(sh[1])})` : `Go to ${place} (your shift is over)`;
     add('work', workLabel, this.workPos, { kind: 'work' });
     add('home', 'Go home and potter about', this.home, { kind: 'home' });
@@ -581,7 +726,7 @@ export class AbstractBody {
     if (foodOpen) for (const p of this.nearestOf('eat', this.pos, 3)) add(`eat:${p.name}`, `Eat at ${p.name}`, p, { kind: 'eat', cost: p.cost ?? priceOf('eat', p.name) });
     if (c.hour >= 7 && c.hour < 20) for (const p of this.nearestOf('cafe', this.pos, 2)) add(`cafe:${p.name}`, p.name === place ? `Sit down as a customer at ${p.name}` : `Coffee at ${p.name}`, p, { kind: 'cafe', cost: p.cost ?? priceOf('cafe', p.name) });
     if (open) for (const p of this.nearestOf('shop', this.pos, 3)) add(`shop:${p.name}`, `Browse ${p.name}`, p, { kind: 'shop', cost: p.cost ?? priceOf('shop', p.name) });
-    if (c.hour >= 10 && c.hour < 23) { const y = this.nearestOf('yatai')[0]; if (y) add('yatai', 'Street food at a yatai stall', y, { kind: 'yatai', cost: 450 }); }
+    if (c.hour >= 10 && c.hour < 23) { const y = this.nearestOf('yatai')[0]; if (y) add('yatai', 'Street food at a yatai stall', y, { kind: 'yatai', cost: this._price('yatai', y) }); }
     for (const k of ['bench', 'square', 'park', 'shrine', 'garden', 'river']) {
       const p = this.nearestOf(k)[0]; if (!p) continue;
       const lbl = { bench: 'Sit on a bench nearby', square: 'Hang out in the central square', park: 'Walk in Sakura Linear Park', shrine: 'Visit the shrine on the hill', garden: 'Watch the koi in the garden', river: 'Sit by the river' }[k];
@@ -593,6 +738,14 @@ export class AbstractBody {
     const seed = Math.floor(c.gameTime), far = this.buildings.filter((p) => !close.includes(p));
     for (let k = 0; k < 2 && far.length; k++) { const b = far[hashStr(seed + ':' + k) % far.length]; if (!close.includes(b)) close.push(b); }
     for (const b of close) add(`visit:${b.name}`, `Look around "${b.name}" (${b.districtName || districtName(b.x, b.z)})`, b, { kind: 'visit' });
+    if (this.life) {
+      // the life's options (home, care, groceries, errands, calls, visits, meetings): a module option replaces the plain
+      // one with the same id (e.g. 'shop:Marukō Supermarket' with his list, paid by the household — no browse price)
+      let lo = []; try { lo = this.life.options() || []; } catch (e) { this._warn('life.options', e); }
+      const ids = new Map(lo.map((o) => [o.id, o]));
+      for (let i = out.length - 1; i >= 0; i--) if (ids.has(out[i].id)) out.splice(i, 1);
+      for (const o of lo) out.push({ id: o.id, kind: o.kind, label: o.label, minutes: o.minutes, cost: o.cost, hours: o.hours, dur: o.dur, life: true, inPlace: !!o.life?.inPlace });
+    }
     return out;
   }
 
@@ -603,7 +756,11 @@ export class AbstractBody {
   /** Turn a Mind choice into a goal. Returns null for an unknown/unavailable option. */
   goalFor(act) {
     const id = String(act?.id ?? act?.choice ?? ''); if (!id) return null;
-    const c = this.clock(), sh = this.job.shift;
+    if (this.life && id !== 'stay' && id !== 'home' && id !== 'sleep' && id !== 'work') {
+      let o = null; try { o = this.life.optionById(id); } catch { o = null; }
+      if (o) return this._lifeGoal(o, act);
+    }
+    const c = this.clock(), tw = this._shiftToday(), sh = [tw.start, tw.end];
     const hours = Math.max(0.15, Math.min(10, +act.hours || 1));
     const [verb, ...rest] = id.split(':'), name = rest.join(':');
     const tag = (g) => (g ? Object.assign(g, { optionId: id, note: act.note || '' }) : null);
@@ -619,16 +776,17 @@ export class AbstractBody {
         return tag({ kind: 'sleep', placeId: 'home', name: null, pos: xz(this.home), indoors: true, duration: Math.min(hours > 1 ? hours : until, 12) });
       }
       case 'stay': {
-        const cur = this.goal; if (!cur || cur.kind === 'think' || this.state === 'walking' || this.state === 'riding') return null;
+        const cur = this.goal; if (!cur || cur.kind === 'think' || cur.confined || this.state === 'walking' || this.state === 'riding') return null;
         const dur = cur.kind === 'work' ? Math.min(hours, sh[1] - c.hour) : hours; if (dur < 0.1) return null; // no unpaid overtime
-        return Object.assign(tag({ ...cur, duration: dur, paid: true }), { optionId: cur.optionId || cur.placeId });
+        const base = this._plain(cur);
+        return Object.assign(tag({ ...base, duration: dur, paid: true }), { optionId: base.optionId || base.placeId });
       }
       case 'eat': case 'cafe': case 'shop': {
         const arr = this.byKind[verb] || [];
         const p = name ? arr.find((q) => q.name === name) : this.nearestOf(verb)[0]; if (!p) return null;
-        return tag(at(p, verb, Math.min(hours, verb === 'shop' ? 1 : 2), { cost: p.cost ?? priceOf(verb, p.name) }));
+        return tag(at(p, verb, Math.min(hours, verb === 'shop' ? 1 : 2), { cost: p.cost ?? this._price(verb, { name: p.name, placeId: p.id }) }));
       }
-      case 'yatai': { const p = this.nearestOf('yatai')[0]; if (!p) return null; return tag(at(p, 'yatai', Math.min(hours, 0.8), { cost: 450 })); }
+      case 'yatai': { const p = this.nearestOf('yatai')[0]; if (!p) return null; return tag(at(p, 'yatai', Math.min(hours, 0.8), { cost: this._price('yatai', p) })); }
       case 'bench': case 'square': case 'park': case 'shrine': case 'garden': case 'river': {
         const p = this.nearestOf(verb)[0]; if (!p) return null; return tag(at(p, verb, hours));
       }
@@ -644,8 +802,36 @@ export class AbstractBody {
     }
   }
 
+  /** A life option → a goal: the place (his home, a real building from places-extra.json, a friend's home, where a
+   *  meeting is) or right where he is (a phone call, medicine from the cupboard); the module says how long it takes. */
+  _lifeGoal(o, act) {
+    const L = o.life || {}, here = this.goal && this.goal.kind !== 'think' && this.state !== 'walking' && this.state !== 'riding' ? this.goal : null;
+    const dur = Math.max(1 / 60, Number.isFinite(o.dur) ? o.dur : 0.25);
+    let g;
+    if (L.inPlace) {
+      const base = here ? this._plain(here) : { placeId: 'think', name: null, pos: xz(this.pos), indoors: this.state === 'indoors' };
+      g = { placeId: base.placeId, name: base.name, district: base.district || null, pos: xz(base.pos || this.pos), indoors: base.placeId === 'home' ? true : !!base.indoors };
+    } else if (L.placeId === 'home' || L.place === 'home') g = { placeId: 'home', name: 'home', pos: xz(this.home), indoors: true };
+    else g = { placeId: L.placeId || `life:${o.id}`, name: L.place || null, district: L.pos ? districtName(L.pos.x, L.pos.z) : null, pos: xz(L.pos || this.pos), indoors: L.indoors !== false };
+    Object.assign(g, { kind: o.kind, duration: dur, life: true, lifeOpt: o, label: o.label, optionId: o.id, note: act?.note || '', paid: true, cost: 0 });
+    // where the browser body acts it out (presence.resident.placeId): home, the place he already is, a town.json place,
+    // or a real building / a friend's door by position ('goto:x,z')
+    const tp = g.placeId && this.placeById.has(g.placeId) ? g.placeId : null;
+    if (g.placeId === 'home') g.browserId = 'home';
+    else if (L.inPlace) g.browserId = here ? (here.browserId || (here.optionId === 'sleep' ? 'home' : here.optionId || here.placeId)) : null;
+    else if (tp) g.browserId = tp;
+    else g.browserId = `goto:${g.pos.x},${g.pos.z}`;
+    const BK = { clinic: 'clinic', hospital: 'hospital', pharmacy: 'pharmacy', library: 'library', gym: 'gym', shop: 'grocery', konbini: 'grocery', dropby: 'event', meet: 'event' };
+    g.browserKind = BK[o.kind] || (L.indoors === false ? 'stroll' : 'shop');
+    // the crowd's key for the same place (a friend's home, the place a meeting is at): they and he are "here" together
+    if (o.id.startsWith('visit:')) { const pr = this.life.person?.(o.id.slice(6)); if (pr?.npc != null) g.key = `home:${pr.npc}`; }
+    else if (tp) g.key = /^(eat|cafe|shop):/.test(tp) ? `name:${this.placeById.get(tp).name}` : tp;
+    return g;
+  }
+
   /** Start doing something now (interrupting what's under way where that's possible). */
   act(action) {
+    if (this.goal?.confined) return false; // in hospital / waiting for the ambulance
     const leg = this._leg();
     // mid-journey (riding, or walking to a tram stop) the trip has to finish first
     if (this.state === 'riding' && leg?.mode !== 'scooter') return false; // (on the scooter he can just turn off)
@@ -665,24 +851,40 @@ export class AbstractBody {
   }
 
   npc(id) {
-    const n = this.npcById.get(id) ?? this.npcById.get(+id); if (!n) return null;
+    const n = this.npcById.get(id) ?? this.npcById.get(+id);
+    if (!n) return this._virtual(id);
     const s = this.npcAt(n);
     return { id: n.id, name: n.name, occupation: n.occupation?.label || 'Resident', personality: n.personality?.label || '', doing: s.doing, home: n.home?.district || districtName(n.home?.x ?? 0, n.home?.z ?? 0),
       coworker: this._coworker(n), workplace: n.work?.name || null };
   }
 
-  startChat(npcId) {
-    const n = this.npcById.get(npcId) ?? this.npcById.get(+npcId);
+  /** A person of the life's registry who is here but is not a town npc (Mr. Sato at the counter, …), or null. */
+  _virtual(id) {
+    if (!this.life || id == null || this.npcById.has(id) || this.npcById.has(+id)) return null;
+    let p = null; try { p = (this.life.presentAt(this.life.ctxNow()) || []).find((x) => x.id === id); } catch { p = null; }
+    const r = this.life.person?.(id); if (!r && !p) return null;
+    return { id, name: p?.name || r?.name || String(id), occupation: p?.occupation || r?.occupation || 'Resident', personality: '', doing: p?.coworker ? 'working' : 'here', home: 'town', coworker: !!p?.coworker, workplace: p?.coworker ? this.job.place : null, virtual: true };
+  }
+
+  /** o: { initiator: 'npc', intent, topic } when they start it (social.wantsToTalk). */
+  startChat(npcId, o = {}) {
+    const n = this.npcById.get(npcId) ?? this.npcById.get(+npcId) ?? this._virtual(npcId);
     if (this.chat) return !!n && this.chat.id === n.id;
     if (!n || !this._stationary()) return false;
-    this.perceive();
-    const p = this._free.find((x) => x.id === n.id);
-    if (!p || p.dist > 5) return false;
+    if (!n.virtual) {
+      this.perceive();
+      const p = this._free.find((x) => x.id === n.id);
+      if (!p || p.dist > 5) return false;
+    }
     const t = this.gameTime();
-    this.chat = { id: n.id, name: n.name, until: t + CHAT_MAX_H, startT: t };
-    this.holds.set(n.id, t + CHAT_MAX_H + 1);
-    this._pin = { id: n.id, key: this._placeKey(), pos: xz(this.pos), placeName: this.placeName(this.goal) };
-    this.emit({ type: 'chatStart', with: n.id, name: n.name, text: `started talking with ${n.name}` });
+    this.chat = { id: n.id, name: n.name, until: t + CHAT_MAX_H, startT: t, virtual: !!n.virtual, initiator: o.initiator || 'me', intent: o.intent || null };
+    if (!n.virtual) {
+      this.holds.set(n.id, t + CHAT_MAX_H + 1);
+      this._pin = { id: n.id, key: this._placeKey(), pos: xz(this.pos), placeName: this.placeName(this.goal) };
+    }
+    const ev = { type: 'chatStart', with: n.id, name: n.name, text: o.initiator === 'npc' ? `${n.name} came over to talk` : `started talking with ${n.name}` };
+    if (o.initiator === 'npc') Object.assign(ev, { initiator: 'npc', intent: o.intent || null, topic: o.topic || null });
+    this.emit(ev);
     return true;
   }
 
@@ -701,7 +903,7 @@ export class AbstractBody {
   endChat(reason = 'done') {
     const c = this.chat; if (!c) return;
     this.chat = null;
-    this.holds.set(c.id, this.gameTime() + 0.05);
+    if (!c.virtual) this.holds.set(c.id, this.gameTime() + 0.05);
     this.talkT = TALK_EVERY;
     this.emit({ type: 'chatEnd', with: c.id, name: c.name, reason, text: `stopped talking with ${c.name}` });
   }
@@ -710,6 +912,7 @@ export class AbstractBody {
     const g = this.goalFor({ id: place === 'work' ? 'work' : place, hours: 1 }) || this.goalFor({ id: 'home', hours: 1 });
     if (!g) return false;
     if (this.chat) this.endChat('left');
+    this._endLife(this.goal, true);
     this.trip = null; this.pos = xz(g.pos); g.paid = true;
     const t = r3(this.gameTime()); this.lastTrip = { from: { ...this.pos }, departT: t, arriveT: t };
     this.beginActivity(g);
@@ -725,8 +928,13 @@ export class AbstractBody {
   _slot(n, t) {
     const { hour: h, dow } = this._parts(t), occ = n.occupation || {};
     const home = { key: `home:${n.id}`, kind: 'sleep', name: null, pos: n.home || { x: 0, z: 0 }, indoors: true };
+    // their own lives (social): away / sick / with Takeshi / a day off. Overrides are as of now (cheap: one map lookup)
+    let ov = null;
+    if (this.life) { try { ov = this.life.npcOverride(n.id, this._ovT ?? t); } catch { ov = null; } }
+    if (ov?.hidden) return home;
+    if (ov?.slot) return { key: ov.slot.key || `ov:${n.id}`, kind: ov.slot.kind || 'home', name: ov.slot.name || null, pos: ov.slot.pos || home.pos, indoors: ov.slot.indoors !== false, placeId: ov.slot.placeId };
     if (inRange(h, n.sleepAt ?? 23, n.wakeAt ?? 6.5)) return home;
-    const dayOff = WEEKEND_OFF.has(occ.work) && (dow === 0 || (dow === 6 && n.id % 2 === 0));
+    const dayOff = (WEEKEND_OFF.has(occ.work) && (dow === 0 || (dow === 6 && n.id % 2 === 0))) || !!ov?.skipWork;
     if (n.work && Array.isArray(occ.shift) && !dayOff && inRange(h, occ.shift[0], occ.shift[1])) {
       const key = n.work.name ? `name:${n.work.name}` : `work:${Math.round(n.work.x)},${Math.round(n.work.z)}`;
       return { key, kind: 'work', name: n.work.name || null, pos: { x: n.work.x, z: n.work.z }, indoors: false };
@@ -752,6 +960,7 @@ export class AbstractBody {
 
   /** Where a citizen is right now, and whether they're on the way there. */
   npcAt(n, t = this.gameTime()) {
+    this._ovT = this.gameTime();
     if (this._pin && (this.chat?.id === n.id || (this.holds.has(n.id) && this._pin.id === n.id))) {
       return { key: this._pin.key, kind: 'chat', name: this._pin.placeName, pos: this._pin.pos, travelling: false, doing: `${ACTIVITY_LABEL.chat} with ${this.name.split(' ')[0]}`, free: false };
     }
@@ -776,6 +985,7 @@ export class AbstractBody {
     if (!g || this.state === 'walking' || this.state === 'riding' || g.kind === 'home' || g.kind === 'sleep') return null;
     if (g.kind === 'work') return `name:${this.job.place}`;
     if (g.kind === 'think') return null;
+    if (g.key) return g.key;
     return g.name ? `name:${g.name}` : g.placeId;
   }
 
@@ -807,11 +1017,14 @@ export class AbstractBody {
     const t = this.gameTime(), nowMs = this.now(), g = this.goal || {}, tr = this.trip;
     const kind = this.state === 'walking' || this.state === 'riding' ? g.kind : g.kind === 'visit' ? 'stroll' : g.kind;
     const here = xz(this.pos);
+    const lifeG = !!(g.life || g.confined);
+    const bid = g.confined === 'hospital' ? `goto:${xz(g.pos).x},${xz(g.pos).z}` : lifeG ? g.browserId || (g.placeId === 'home' ? 'home' : null) : null;
     const resident = {
       name: this.name, model: this.model, size: 1,
       state: this.state === 'idle' ? 'activity' : this.state,
       kind: kind || 'think', activity: this.activity,
-      place: this.placeName(g), placeId: g.kind === 'think' || !g.kind ? null : g.optionId === 'sleep' ? 'home' : g.optionId || g.placeId || null,
+      // placeId: what a watching browser body acts out (life activities map to home / the place he is / a building by position)
+      place: this.placeName(g), placeId: g.kind === 'think' || !g.kind ? null : lifeG ? bid : g.optionId === 'sleep' ? 'home' : g.optionId || g.placeId || null,
       spot: g.placeId && this.placeById.has(g.placeId) ? g.placeId : null,   // the town.json place id (bench#3, eat:Ramen Hoshi…)
       from: tr ? tr.from : this.lastTrip?.from || here, to: tr ? tr.to : here,
       departT: tr ? tr.departT : this.lastTrip?.departT ?? r3(t), arriveT: tr ? tr.arriveT : this.lastTrip?.arriveT ?? r3(t),
@@ -824,17 +1037,30 @@ export class AbstractBody {
       work: { name: this.cafeName, title: this.job.title }, age: (() => { try { return this.mind?.profile?.()?.age ?? null; } catch { return null; } })(),
       possessions: (() => { try { return (this.mind?.possessions?.() || []).map(({ id, name, since }) => ({ id, name, since })); } catch { return []; } })(), // his scooter parked at home, for watchers
     };
+    if (lifeG) {
+      // life activities (new fields; older watchers read placeId only): the real option, a label for the citizen card, the
+      // building to walk to (goto:x,z) and how to be there
+      resident.optionId = g.optionId || null; resident.label = g.label || null;
+      if (bid && bid.startsWith('goto:')) resident.target = { x: xz(g.pos).x, z: xz(g.pos).z, kind: g.confined === 'hospital' ? 'hospital' : g.browserKind || 'shop', indoors: g.indoors !== false, name: g.name || null };
+    }
+    if (g.confined) resident.confined = g.confined;
     const cn = this.chat && this.npcById.get(this.chat.id), chat = this.chat ? { with: this.chat.id, name: this.chat.name, job: cn ? [cn.occupation?.label, cn.work?.name].filter(Boolean).join(' · ') || null : null } : null;
-    const bubbles = this.bubbles.slice(-MAX_BUBBLES);
+    const bubbles = this.bubbles.slice(-MAX_BUBBLES).map((b) => (this.timeScale > 1 ? { ...b, untilMs: Math.round(Date.now() + (b.untilMs - nowMs) / this.timeScale) } : b));
     const { pos, doing, ...sigRes } = resident;
-    const sig = JSON.stringify([sigRes, chat, bubbles, this.weather.state]);
+    const sig = JSON.stringify([sigRes, chat, this.bubbles.slice(-MAX_BUBBLES), this.weather.state]);
     if (sig !== this._sig) { this._sig = sig; this.seq++; }
     const c = this._parts(t);
-    return {
-      v: 1, seq: this.seq,
-      clock: { gameTime: r3(t), day: c.day, hour: r3(c.hour), weather: this.weather.state, secondsPerHour: SECONDS_PER_HOUR, serverNow: nowMs, dow: c.dow, timeStr: hhmm(c.hour) },
-      resident, chat, bubbles,
-    };
+    // (a test clock running timeScale× faster: watchers get real wall ms and the real seconds per game hour)
+    const ts = this.timeScale > 1 ? this.timeScale : 0, wall = ts ? Date.now() : nowMs;
+    const clock = { gameTime: r3(t), day: c.day, hour: r3(c.hour), weather: this.weather.state, secondsPerHour: ts ? SECONDS_PER_HOUR / ts : SECONDS_PER_HOUR, serverNow: wall, dow: c.dow, timeStr: hhmm(c.hour) };
+    if (this.life) {
+      // richer clock for watchers and the observer (the browser keeps reading weather as clear | cloudy | rain)
+      try {
+        const x = this.life.mindApi.clockExtra(t), w = this.climate || {};
+        Object.assign(clock, { date: x.date, season: x.season, holiday: x.holiday || null, tempC: w.tempC ?? x.tempC, precip: w.precip ?? x.precip, sunrise: r3(x.sunrise), sunset: r3(x.sunset) });
+      } catch (e) { this._warn('presence.clock', e); }
+    }
+    return { v: 1, seq: this.seq, clock, resident, chat, bubbles };
   }
 
   worldClock() { return this.presence().clock; }

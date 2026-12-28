@@ -126,7 +126,8 @@ export function shiftSetPoint(A, { t, delta, positive, cause, why }) {
 }
 
 function labelFor(A, t, env) {
-  const C = CONFIG.affect, v = A.v, a = A.a, b = env.body || {}, d = env.drives || {};
+  // labels describe how he feels relative to his own normal (the set point): "steady" is his ordinary self
+  const C = CONFIG.affect, v = A.v - setPointAt(A, t), a = A.a, b = env.body || {}, d = env.drives || {};
   // a recent strong tagged impulse colours the feeling while the sign still agrees
   let tagged = null;
   for (let i = A.impulses.length - 1; i >= 0; i--) {
@@ -135,13 +136,13 @@ function labelFor(A, t, env) {
     if (!im.tag || Math.abs(im.dv) < 0.06) continue;
     const decayOk = Math.abs(im.dv) * Math.exp(-(t - im.t) / 4) > 0.03;
     if (!decayOk) continue;
-    if ((POS_TAGS.has(im.tag) && v > A.sp.trait - 0.05) || (NEG_TAGS.has(im.tag) && v < 0.12)) { tagged = im.tag; break; }
+    if ((POS_TAGS.has(im.tag) && v > -0.05) || (NEG_TAGS.has(im.tag) && v < 0.08)) { tagged = im.tag; break; }
   }
   const held = t - A.labelT < C.labelHoldH;
   let L;
   if (env.sleeping) L = v < -0.15 ? 'flat' : 'calm';
   else if (tagged) L = tagged;
-  else if ((num(b.energy, 1) < 0.22 || num(b.sleepDebt) > 4 || num(b.illness) > 0.3) && v < 0.12) L = 'weary';
+  else if ((num(b.energy, 1) < 0.15 || num(b.sleepDebt) > 4 || num(b.illness) > 0.3) && v < 0.05) L = 'weary';
   else if (a > 0.62) L = v > 0.25 ? 'cheerful' : v < -0.12 ? (num(d.safety) > 0.45 || /typhoon|storm/i.test(env.weatherState || '') ? 'anxious' : 'irritated') : 'restless';
   else if (num(d.boredom) > 0.62 && v < 0.2) L = a > 0.4 ? 'restless' : 'bored';
   else if (num(d.social) > 0.72 && v < 0.05 && !env.inCompany) L = 'lonely';
@@ -150,7 +151,7 @@ function labelFor(A, t, env) {
   else if (env.nostalgicCue && v > -0.1 && v < 0.3) L = 'nostalgic';
   else if (v > 0.34) L = a > 0.45 ? 'cheerful' : 'content';
   else if (v > 0.15) L = 'content';
-  else L = a < 0.27 ? 'calm' : 'steady';
+  else L = a < 0.32 ? 'calm' : 'steady';
   if (L !== A.label) {
     if (held && !tagged) return A.label;
     A.labelT = t;

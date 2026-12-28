@@ -471,7 +471,8 @@ export function createHome(deps = {}) {
     const kind = shop ? (shop.kinds.find((k) => c && sells(k, sku)) || shop.kind) : null;
     // the economy prices shelf goods from the base this catalogue passes (index × season × place level)
     const item = c ? { sku, name: c.name, base: c.price, tags: c.tags || [], unit: c.packLabel, placeKind: kind } : cfg.WEAR[sku] ? { sku, name: sku, base: cfg.WEAR[sku].replace, cat: 'general', placeKind: kind } : { sku, placeKind: kind };
-    try { const v = e?.price?.(ECON_KEY[sku] || sku, shop?.id || null, t, item); if (Number.isFinite(v)) return v; if (v === null) return null; } catch { /* fallback */ }
+    // the economy prices a GOODS id ('petrol_l') or a catalogue item object ({ sku, base, tags }); a bare sku it does not know
+    try { const v = e?.price?.(ECON_KEY[sku] || (c || cfg.WEAR[sku] ? item : sku), shop?.id || null, t); if (Number.isFinite(v) && v > 0) return v; if (v === null) return null; } catch { /* fallback */ }
     if (sku === 'petrol') return cfg.SCOOTER.prices.petrolL;
     if (!c) return cfg.WEAR[sku]?.replace ?? null;
     const m = SHOP_KIND_MARKUP[kind] ?? 1;
@@ -485,7 +486,8 @@ export function createHome(deps = {}) {
     const e = econ();
     if (e?.pay) {
       let r;
-      try { r = e.pay({ amount, what, place, items, causes, t, by: 'home' }); } catch (err) { r = { ok: false, reason: String(err?.message || err) }; }
+      try { r = e.pay.length >= 2 ? e.pay(amount, { what, place, items, causes, t, by: 'home', cat: 'household' }) : e.pay({ amount, what, place, items, causes, t, by: 'home' }); } catch (err) { r = { ok: false, reason: String(err?.message || err) }; }
+      if (r === null) return { ok: true };
       if (r === undefined || r === true) return { ok: true };
       if (r === false) return { ok: false };
       return { ok: r.ok !== false, id: r.id || null, reason: r.reason };
@@ -686,7 +688,7 @@ export function createHome(deps = {}) {
     if (S.bills.length > 20) S.bills = S.bills.filter((x) => !x.paid || x.issuedDay > dayOf(t) - 400).slice(-20);
   }
   function scooterFees(day) {
-    if (!scooterOwned()) return;
+    if (!scooterOwned() || econ()) return;   // with an economy module: its own scooter tax / insurance bills (no double charge)
     const p = poss('scooter');
     const pd = dayOf(p.acquiredT);
     if (day > pd && (day - pd) % 365 === 0) addBill((day - 1) * 24 + 9, 'scooter compulsory insurance (自賠責), one year', cfg.SCOOTER.insuranceYen, 30, [{ cond: 'insuranceAnniversary', day: pd }]);
@@ -1619,6 +1621,12 @@ export function createHome(deps = {}) {
     load, serialize, tick, onEvent, perception, promptCard, options, begin, end, observe,
     // for other modules
     scooterUsable, scooterRisk,
+    // OTC medicine (body care.mjs): has(id) = he believes there is a dose in the cabinet; take(id) uses one; add(id, n) puts
+    // the rest of a pharmacy pack away (catalogue skus = the body's MEDS ids)
+    has: (id) => !!S && !!CATALOGUE[id]?.med && believe(id, S.lastT) >= 1 && truthQty(id) >= 1,
+    take: (id, ctx) => { if (!S || !CATALOGUE[id]?.med || truthQty(id) < 1) return false; take(id, 1, ctx?.t ?? S.lastT, ctx, [{ cond: 'medicine', id }]); return true; },
+    add: (id, qty = 1, o = {}) => { if (!S || !CATALOGUE[id]?.med || !(qty > 0)) return false; const t = o.t ?? S.lastT; newItem(id, qty, t, { from: 'pharmacy', ev: o.cause || null }); setBelief(id, truthQty(id), t); return true; },
+    stock: (id) => (S ? truthQty(id) : 0),
     readPages: (minutes, ctx, place, causes) => readPages(minutes, ctx?.t ?? S.lastT, ctx, place, causes),
     believedStock: () => ({ ...S.belief }), shoppingList: () => S.list.slice(),
     hasFood: () => Object.keys(S.belief).some((s) => ['fridge', 'freezer', 'pantry'].includes(storageOfSku(s)) && !CATALOGUE[s]?.tags?.includes('seasoning')),

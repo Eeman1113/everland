@@ -15,7 +15,7 @@ const T = (r, g, c, extra = {}) => ({ r, g, c, agency: 'circ', social: 0, irrev:
 
 // [pattern, (f, ctx, psy) → appraisal | null]
 const RULES = [
-  [/^(illness|illnessStart|sick|fell_?ill|symptom|caughtCold|fever)$/i, (f) => T(0.75, -0.55 * sev(f, 0.6), 0.3, { tag: 'weary', irrev: 0.15, drive: { safety: -0.3 } })],
+  [/^(illness|illnessStart|illnessOnset|onset|sick|fell_?ill|symptoms?|caughtCold|fever)$/i, (f) => T(0.75, -0.55 * sev(f, 0.6), 0.3, { tag: 'weary', irrev: 0.15, drive: { safety: -0.3 } })],
   [/^(injury|injured|accident|fall|fell)$/i, (f) => T(0.85, -0.7 * sev(f, 0.6), 0.25, { tag: 'anxious', irrev: 0.35, drive: { safety: -0.4 } })],
   [/^(ambulance|hospital|hospitalised|hospitalized|surgery|emergency)$/i, () => T(1, -0.8, 0.1, { tag: 'anxious', irrev: 0.5, drive: { safety: -0.6 } })],
   [/^(recovered|healed|recovery|discharged|feverBroke)$/i, () => T(0.6, 0.45, 0.7, { tag: 'hopeful', drive: { safety: 0.3, competence: 0.05 } })],
@@ -58,19 +58,42 @@ const RULES = [
   [/^(heatwave|coldSnap)$/i, () => T(0.35, -0.15, 0.5, { tag: 'weary', drive: { safety: -0.05 } })],
   [/^(tramLate|tramDelay|delay|missedTram)$/i, (f) => T(0.3, -0.12 - 0.15 * clamp(num(f.delayMin, num(f.lateMin, 10)) / 30), 0.25, { tag: 'irritated' })],
   [/^(priceUp|rentUp|billUp)$/i, (f) => T(0.35, -0.15, 0.3, { tag: 'irritated', drive: { safety: -0.08 } })],
-  [/^(lostItem|lost|broke|brokeDown|theft)$/i, () => T(0.5, -0.35, 0.4, { tag: 'irritated', irrev: 0.2, drive: { safety: -0.1 } })],
+  [/^(lostItem|lost|broke|brokeDown|theft|scooterBreakdown)$/i, () => T(0.5, -0.35, 0.4, { tag: 'irritated', irrev: 0.2, drive: { safety: -0.1 } })],
+  [/^(ranOut|scooterBatteryWeak|cookFailed|shopFailed)$/i, () => T(0.2, -0.12, 0.7, { tag: 'irritated' })],
+  [/^callInSick$/i, () => T(0.35, -0.12, 0.6, { agency: 'self', tag: 'weary', drive: { competence: -0.03 } })],
+  [/^(selfCare|smoked|bath|sento)$/i, () => T(0.12, 0.08, 0.9, { agency: 'self' })],
+  [/^ate$/i, (f) => (num(f.quality, 0.5) >= 0.7 ? T(0.15, 0.1, 0.9, { agency: 'self', drive: { competence: 0.02 } }) : null)],
+  [/^cooked$/i, (f) => T(0.2, 0.05 + 0.15 * clamp(num(f.quality, 0.5)), 0.9, { agency: 'self', drive: { competence: 0.04 } })],
+  [/^(memoryRecall|reminisce)$/i, (f) => (f.affect && typeof f.affect === 'object' ? T(0.25, 0.4 * clamp(num(f.affect.v), -1, 1), 0.7, { tag: 'nostalgic' }) : null)],
   [/^(found|foundItem|discovery|discovered)$/i, () => T(0.4, 0.3, 0.6, { tag: 'cheerful', drive: { competence: 0.05 } })],
-  [/^(reminisce|recall|recalled|involuntaryMemory)$/i, (f) => T(0.3, 0.08 * clamp(num(f.tone, 0.3), -1, 1), 0.7, { tag: 'nostalgic' })],
+  [/^(recall|recalled|involuntaryMemory)$/i, (f) => T(0.3, 0.08 * clamp(num(f.tone, 0.3), -1, 1), 0.7, { tag: 'nostalgic' })],
 
   // existing body events (fields at top level)
   [/^earned$/i, (f) => num(f.amount) >= 2000 ? T(0.15, 0.04, 0.9, { agency: 'self', drive: { competence: 0.02, safety: 0.02 } }) : null],
-  [/^(wage|payday|salary)$/i, () => T(0.35, 0.15, 0.9, { tag: null, drive: { safety: 0.12 } })],
+  [/^(wage|payday|salary|payslipHanded)$/i, () => T(0.35, 0.15, 0.9, { tag: null, drive: { safety: 0.12 } })],
   [/^chatEnd$/i, (f) => {
     const lines = num(f.lines, num(f.turns, 2));
     const tone = clamp(num(f.tone, num(f.warmth, 0.15)), -1, 1);
     return T(0.25 + 0.05 * Math.min(lines, 6), 0.08 + 0.25 * tone, 0.7, { agency: 'other', social: 0.15 + 0.35 * tone, tag: tone > 0.55 ? 'tender' : tone < -0.3 ? 'irritated' : null, drive: { social: 0 } });
   }],
 ];
+
+// types that describe a person's own state: about someone else they move him only through sympathy
+export const SELF_STATE = /^(illness|illnessStart|illnessOnset|onset|sick|fell_?ill|symptoms?|caughtCold|fever|injury|injured|accident|fall|fell|ambulance|hospital|hospitalised|hospitalized|surgery|emergency|recovered|healed|recovery|discharged|feverBroke|treated|clinicVisit|medicine|prescribed)$/i;
+
+/** Is the event about Takeshi himself (his body, his acts), as opposed to someone else's life? */
+export function aboutHim(ev) {
+  const f = F(ev);
+  if (f.src === 'body' || f.src === 'abstract-body') return true;
+  const a = Array.isArray(ev.actors) ? ev.actors : [];
+  if (a.some((x) => /^takeshi/i.test(String(x)))) return true;
+  return !a.length && !f.person;
+}
+
+/** Someone else's illness/recovery: sympathy scaled by closeness, no lasting weight unless he is close. */
+export function sympathize(a, closeness) {
+  return { ...a, r: a.r * 0.35 * closeness, g: a.g * 0.5, c: 0.6, social: 0, irrev: 0, tag: closeness >= 0.7 && a.g < 0 ? 'anxious' : null, drive: {}, other: true };
+}
 
 function sev(f, d) { return clamp(num(f.severity, num(f.intensity, d)), 0, 1.5); }
 function byWhom(f) {

@@ -1472,7 +1472,7 @@ export class AgentManager {
   }
 
   describe(a) {
-    let act = a.chatWith ? `Chatting with ${a.chatWith.name.split(' ')[0]}` : ACTIVITY_LABEL[a.activity] || a.activity;
+    let act = a.chatWith ? `Chatting with ${a.chatWith.name.split(' ')[0]}` : (a.resident && a.state !== 'walking' && a.labelOverride) || ACTIVITY_LABEL[a.activity] || a.activity;
     if (a.state === 'riding') act = a.sky ? 'On the Hana Line' : a.tram?.bus ? (a.tram.type === 'schoolBus' ? 'On the school bus' : `On the ${a.tram.line?.name || 'bus'}`) : ACTIVITY_LABEL.riding;
     else if (a.activity === 'bus') act = `Waiting for the ${a.waitFor?.school ? 'school bus' : this.transport?.buses?.lines.get(a.waitFor?.line)?.name || 'bus'} · ${a.waitFor?.from?.name || ''}`;
     else if (a.activity === 'hana') act = `Waiting for the Hana Line · ${a.legs[0]?.A.st.name || ''}`; else if (a.state === 'away') act = ACTIVITY_LABEL.away;
