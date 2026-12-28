@@ -1,5 +1,6 @@
 import re, json, sys, datetime as dt
-F='/Users/eemanmajumder/Downloads/takeshi-moriyama-life-log-since-genesis-20261228-1151.txt'
+import sys
+F = sys.argv[1] if len(sys.argv) > 1 else 'log.txt'  # the exported life log (/lifelog: Export full log)
 WD={'Mon':0,'Tue':1,'Wed':2,'Thu':3,'Fri':4,'Sat':5,'Sun':6}
 ME='Takeshi Moriyama'
 rx=re.compile(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) \| (\w{3}) (\d\d):(\d\d) \| (.*)$')
