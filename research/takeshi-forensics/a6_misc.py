@@ -18,7 +18,7 @@ print('stories saying 58',len(a58),'game day range',(a58[0]['abs']-g0)//1440,(a5
 wk=[(e['real'],re.search(r'[^.]*this week[^.]*',e['body'],re.I)[0][:160]) for e in ev if e['k']=='story' and re.search('this week',e['body'],re.I)]
 print('this week claims',len(wk),wk[:2])
 # hallucinated names in story/reflect: capitalized words
-t=json.load(open('/Users/eemanmajumder/code_shit/everland-resident/server/town.json'))
+t=json.load(open(__import__('os').path.join(__import__('os').path.dirname(__file__), '..', '..', 'server', 'town.json')))
 first=set(p['name'].split()[0] for p in t['npcs']); full=set(p['name'] for p in t['npcs'])
 placewords=set(w for p in t['places'] for w in re.findall(r'[A-Z][a-z\-]+',p.get('name') or ''))
 conv=set(e['person'] for e in ev if e['k']=='tstart')
