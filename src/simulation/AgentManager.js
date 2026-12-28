@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { patchMaterial } from '../renderer/shaderPatch.js';
+import { nightMaterials } from '../renderer/materials.js';
 import { Agent, SLOT_GRID, SLOT_CELL } from './Agent.js';
 import { decide, ACTIVITY, ACTIVITY_LABEL, OUTDOOR } from './Schedule.js';
 import { CHAR_SCALE } from './CharacterViews.js';
@@ -25,6 +28,16 @@ const SLOT_GAP = 1.15;       // min distance between two reserved standing spots
 const STRIDE = 2.1;          // ground speed (m/s) at which the walk clip's feet stay planted (size 1): ±60° leg swing × 0.176 hip height × 2.3 scale per 1/3 s
 const SIT_BACK = 0.62;       // bench POIs sit in front of the bench: shift sitters back onto the seat
 const SIT_Y = 0.0;           // extra root height while sitting
+// The resident's scooter (only ever theirs: travel() asks resident.rideScooter, nobody else's goals reach it)
+export const SCOOTER_MUL = 3.0; // × walking pace along the same A* route (≈ 5–6 m/s: a little scooter in town traffic)
+const SCOOTER_Y = 0.62;      // root lift in the 'drive' pose (its hips sit 0.06 m above the root) onto the 0.72 m seat
+const SCOOTER_FWD = 0.2;     // the scooter sits this far ahead of the rider's root (the seat is behind its middle)
+// Seats for the resident inside a tram / Hana Line car / bus (metres in the vehicle's frame: x across, z along, y up
+// from the body's origin; the 'sit' clip's hips are 0.06 m above the root, its head 0.44–1.05 m). A window seat on the
+// side nearer the camera, facing forward, seen in profile through the glass (tram: head and shoulders in the
+// 2.05–2.95 m band over the 1.85 m waist; from the far side the roof hides them at the camera's 30–50° pitch).
+const SEAT = { tram: { x: 0.62, y: 1.62, z: [-3.2, -1.1, 1.1, 3.2] }, sky: { x: 0.95, y: 1.45, z: [-1.8, 0, 1.8] }, bus: { x: 0.5, y: 0.55, z: [-1.6, 0.4, 1.8] } };
+const CAM_DIR = [Math.SQRT1_2, Math.SQRT1_2]; // horizontal direction to the camera (Camera.js YAW = 45°)
 const PLATFORM_EDGE_Z = STATION.platformZ - 1.8; // last walkable strip before the tracks
 const TRAIN_HALF = 13;       // half length of the train's door zone along the platform
 const SOCIAL = new Set(['square', 'park', 'bench', 'garden', 'river', 'platform', 'tram', 'bus', 'hana', 'yatai', 'shrine', 'break', 'stroll', 'recess', 'family', 'sightsee', 'schoolrun', 'sports']);
@@ -331,6 +344,7 @@ export class AgentManager {
   addResident(data, resident) {
     const a = new Agent(this.agents.reduce((m, b) => Math.max(m, b.id), -1) + 1, data);
     a.resident = true; a.day = this.day; this.resident = resident;
+    this.loadScooter();
     this.agents.push(a);
     this.placeInitial(a, this.hour);
     return a;
@@ -550,6 +564,10 @@ export class AgentManager {
     // the school bus really carries its pupils (even far from the camera: no hop for them)
     if (a.sbGo) { const go = a.sbGo; a.sbGo = null; if (this.schoolBusTrip(a, goal, go)) return; }
     if (!a.friend && this.lod.hop(a, dest.x, dest.z, 'arrive', this.offscreenTrip(a, goal, dest))) return; // far from the camera: a timed hop, no A*
+    if (a.resident) { // their own scooter: the same route on foot would take, at scooter pace (no tram / bus legs)
+      a.ride = this.resident?.rideScooter?.(a, dest) ? 'scooter' : null;
+      if (a.ride) { this.requestPath(a, dest.x, dest.z, 'arrive'); return; }
+    }
     const d = Math.hypot(dest.x - a.pos.x, dest.z - a.pos.z);
     const stops = this.world.pois.tramStop;
     let hana = null;
@@ -777,6 +795,7 @@ export class AgentManager {
 
   /** Give up on a tram / Hana wait (nothing due, or it's bedtime): walk the rest of the way instead. */
   waitTooLong(a, eta) {
+    if (a.patient) return a.waitT > 240; // a debug ride (Resident.debugRide): wait for the next one, however long
     const bed = this.hour >= 23.5 || this.hour < 5;
     return a.waitT > WAIT_MAX || (a.waitT > 3 && eta > TRANSIT_SLACK + 5) || (bed && a.waitT > 3 && eta > 6);
   }
@@ -916,7 +935,7 @@ export class AgentManager {
           // ... and keep pace when the clock is sped up (on-screen walkers always move at real walking speed)
           // (at night the unrendered ones near the camera too: the few drawn walkers are the night's life, the rest go home)
           const unseen = a.tier ? Math.min(12, 6 * TS) : !a.view ? (lateNight || Math.abs(a.pos.x - this.focus.x) + Math.abs(a.pos.z - this.focus.z) > this.focusRadius + 25 ? Math.min(12, 3 * TS) : Math.min(8, TS)) : 1;
-          if (a.step(dt, unseen * hurry * (a.goal?.run ? 1.75 : 1) * (a.throttle ?? 1) * (a.then === 'board' || a.then === 'trainboard' || a.then === 'busboard' ? 1.15 : 1), SCRIPTED.has(a.then) ? null : this.nav)) this.onArrive(a, a.then);
+          if (a.step(dt, unseen * hurry * (a.goal?.run ? 1.75 : 1) * (a.throttle ?? 1) * (a.then === 'board' || a.then === 'trainboard' || a.then === 'busboard' ? 1.15 : 1) * (a.ride === 'scooter' && a.then === 'arrive' ? this.resident?.scooterPace?.() ?? SCOOTER_MUL : 1), SCRIPTED.has(a.then) ? null : this.nav)) this.onArrive(a, a.then);
           break;
         case 'activity': case 'indoors':
           a.satisfy(a.activity, dh);
@@ -1219,8 +1238,9 @@ export class AgentManager {
     for (const a of this.agents) {
       const v = a.view; if (!v) continue;
       const size = CHAR_SCALE * (a.size || 1);
+      const seat = a.resident ? this.seatFor(a) : null;
       // pop: a springy little hop out of doorways, a squash-and-shrink back in
-      if (v.leaving || !a.visibleInWorld) { v.leaving = true; v.pop = (v.pop ?? 1) - dt * 3.6; if (v.pop <= 0) { this.views.release(v); a.view = null; continue; } }
+      if (v.leaving || (!a.visibleInWorld && !seat)) { v.leaving = true; v.pop = (v.pop ?? 1) - dt * 3.6; if (v.pop <= 0) { this.views.release(v); a.view = null; continue; } }
       else v.pop = Math.min(1, (v.pop ?? 1) + dt * 3.2);
       const k = Math.max(0, v.pop);
       let s, sy, hop;
@@ -1236,10 +1256,24 @@ export class AgentManager {
       const gy = perchY ?? (a.plat ? this.platformHeight(a.plat, v.x, v.z) : this.ground.heightAt(v.x, v.z)) + (a.sitting && a.state === 'activity' ? SIT_Y : 0);
       this.views.setUniform(v, this.dress(a));
       v.y = v.y === undefined ? gy : v.y + (gy - v.y) * Math.min(1, dt * 14); // ease up/down kerbs & steps
-      v.root.position.set(v.x, v.y + hop, v.z);
+      const scoot = a.resident && a.ride === 'scooter' && a.state === 'walking' && !v.leaving;
+      let yaw = a.yaw, turn = a.vel > 0.3 ? 7 : 5;
+      if (a.resident) { // seated in a vehicle (exact pose from its mesh this frame) · on the scooter · eased in and out of both
+        let tx = v.x, ty = v.y + hop, tz = v.z;
+        if (seat) { const p = this.seatPose(a, seat); tx = p.x; ty = p.y; tz = p.z; yaw = p.yaw; turn = 12; v.y = p.y; }
+        else if (scoot) ty += SCOOTER_Y;
+        const key = seat ? 'seat' : scoot ? 'scooter' : '';
+        if (v.rideKey !== undefined && v.rideKey !== key) { // glide the last step in / out of the seat; a longer way (a door further down the car) is a pop instead of a slide
+          v.bx = v.root.position.x - tx; v.by = v.root.position.y - ty; v.bz = v.root.position.z - tz;
+          if (Math.hypot(v.bx, v.bz) > 2.5) { v.bx = v.by = v.bz = 0; v.pop = 0; }
+        }
+        v.rideKey = key;
+        const e = Math.exp(-dt * 7); v.bx = (v.bx || 0) * e; v.by = (v.by || 0) * e; v.bz = (v.bz || 0) * e;
+        v.root.position.set(tx + v.bx, ty + v.by, tz + v.bz);
+      } else v.root.position.set(v.x, v.y + hop, v.z);
       // smooth turning, a little faster when standing still
-      let dy = wrap(a.yaw - v.root.rotation.y);
-      v.root.rotation.y += dy * Math.min(1, dt * (a.vel > 0.3 ? 7 : 5));
+      let dy = wrap(yaw - v.root.rotation.y);
+      v.root.rotation.y += dy * Math.min(1, dt * turn);
       // animation
       let anim = 'idle', ts = 1;
       const moving = a.vel > 0.3 && !v.leaving;
@@ -1248,6 +1282,7 @@ export class AgentManager {
       else if (a.chatWith) anim = a.speaking ? (Math.floor(now / 2.2 + a.id) % 3 === 2 ? 'emote-yes' : 'interact-right') : (Math.floor(now / 1.7 + a.id * 0.37) % 3 === 0 ? 'emote-yes' : (a.sitting ? 'sit' : 'idle'));
       else if (a.state === 'activity') anim = this.activityAnim(a, now);
       if (a.sitting && a.state === 'activity' && !moving) anim = 'sit';
+      if (seat) { anim = 'sit'; ts = 1; } else if (scoot) { anim = 'drive'; ts = 1; }
       // beach activities pose the view themselves (lying down, swimming, strolling the waterline, ball games)
       const bp = a.goal?.beach && a.state === 'activity' && !v.leaving && this.beachLife ? this.beachLife.pose(a, v, dt, now, this) : null;
       if (bp) { anim = bp.anim; ts = bp.ts ?? 1; } else if (v.posed) this.beachLife?.unpose(v);
@@ -1255,10 +1290,101 @@ export class AgentManager {
       v.mixer.update(dt);
       if (a.hand || a.holding) this.holdHands(a, v);
       // umbrellas out in the rain (not under a stall, not while sitting)
-      const umb = this.umbrella * (a.state !== 'indoors' && !a.sitting && !a.plat && a.activity !== 'yatai' ? 1 : 0) * (hash(a.id * 3.3) < 0.85 ? 1 : 0);
+      const umb = this.umbrella * (a.state !== 'indoors' && !a.sitting && !a.plat && a.activity !== 'yatai' && !seat && !scoot ? 1 : 0) * (hash(a.id * 3.3) < 0.85 ? 1 : 0);
       v.umb = (v.umb ?? 0) + (umb - (v.umb ?? 0)) * Math.min(1, dt * 3);
       this.views.setUmbrella(v, v.umb, a.umbrellaColor || 0);
     }
+    if (this.resident?.agent) this.updateResidentRide(dt);
+  }
+
+  // ---------------- the resident's rides (rendering side; costs nothing when there is no resident) ----------------
+  /** The vehicle the resident is seated in: { kind, obj (tram mesh / Hana car), bus } or null. */
+  seatFor(a) {
+    if (a.state !== 'riding' || a.inCab) return null;
+    if (a.sky) { const c = a.sky.cars?.[0]; return c ? { kind: 'sky', obj: c } : null; } // the lead car (where the sim keeps them)
+    const t = a.tram; if (!t?.pos) return null;
+    if (t.bus) return { kind: 'bus', bus: t };
+    return t.mesh ? { kind: 'tram', obj: t.mesh } : null;
+  }
+
+  /** World pose of the resident's seat this frame (the vehicle has already moved: TransportManager updates first). */
+  seatPose(a, seat) {
+    const S = SEAT[seat.kind], o = seat.obj, b = seat.bus;
+    const px = o ? o.position.x : b.pos.x, py = o ? o.position.y : (b.pos.y || 0), pz = o ? o.position.z : b.pos.z;
+    const h = o ? o.rotation.y : (b.heading ?? Math.atan2(b.fwd.x, b.fwd.z));
+    const who = o || b;
+    if (a.seatOf !== who) { // a seat on boarding: a window seat on the side nearer the camera (the roof hides the far one)
+      a.seatOf = who;
+      a.seatSide = Math.cos(h) * CAM_DIR[0] - Math.sin(h) * CAM_DIR[1] > 0 ? 1 : -1; // local +x points (cos h, −sin h)
+      a.seatZ = S.z[(a.id + Math.floor(Math.random() * 7)) % S.z.length];
+    }
+    const lx = a.seatSide * S.x, lz = a.seatZ, c = Math.cos(h), s = Math.sin(h);
+    return { x: px + lx * c + lz * s, y: py + S.y, z: pz - lx * s + lz * c, yaw: h }; // facing the way it goes
+  }
+
+  /** Make a tram's windows (or a Hana car's shell) see-through while the resident rides in it; restore after. */
+  seeThrough(obj, on) {
+    if (!obj) return;
+    const tram = obj.userData.length != null; // tramModel: only the window band; Kenney train cars: the whole shell
+    obj.traverse((o) => {
+      if (tram && o.name === 'belt') { o.visible = !on; return; } // the solid core behind the glass: open the cabin up
+      if (!o.isMesh || (tram && o.name !== 'windows')) return;
+      if (on && !o.userData.opaqueMat) {
+        const src = o.material, m = src.clone();
+        m.userData = { ...src.userData }; delete m.userData.lalaPatched; m.onBeforeCompile = () => {}; patchMaterial(m);
+        m.transparent = true; m.opacity = tram ? 0.4 : 0.55; m.depthWrite = !tram; // (a whole shell: its nearest faces only, not every inner face)
+        if (src.userData.nightIntensity != null) nightMaterials.add(m);
+        o.userData.opaqueMat = src; o.material = m;
+      } else if (!on && o.userData.opaqueMat) {
+        nightMaterials.delete(o.material); o.material.dispose(); o.material = o.userData.opaqueMat; o.userData.opaqueMat = null;
+      }
+    });
+  }
+
+  loadScooter() {
+    if (this.scooter) return;
+    this.scooter = { mesh: null, parked: null };
+    new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}assets/models/vehicles/scooter.glb`).then((g) => {
+      const m = g.scene;
+      m.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; patchMaterial(o.material); } });
+      m.visible = false; this.views.scene.add(m); this.scooter.mesh = m;
+    }).catch((e) => console.warn('[resident] scooter model failed to load', e));
+  }
+
+  /** Park the scooter beside someone standing at `at` facing `yaw` (right, else left, else behind: never in a wall). */
+  parkScooter(at, yaw) {
+    const S = this.scooter; if (!S) return;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    for (const [ox, oz] of [[-0.75, 0.2], [0.75, 0.2], [0, -1.1], [0, 0]]) {
+      const x = at.x + ox * c + oz * s, z = at.z - ox * s + oz * c;
+      if ((!ox && !oz) || this.nav.costAtWorld(x, z) > 0) { S.parked = { x, z, yaw }; return; }
+    }
+  }
+
+  updateResidentRide(dt) {
+    const R = this.resident, a = R.agent, v = a.view;
+    // see-through windows on the vehicle they're seated in
+    const seat = this.seatFor(a), obj = v && !v.leaving ? seat?.obj || null : null;
+    if (obj !== this._seeThru) { this.seeThrough(this._seeThru, false); this.seeThrough(obj, true); this._seeThru = obj; }
+    if (!seat) a.seatOf = null;
+    // the scooter: under them while riding, parked where they got off, home again overnight
+    const S = this.scooter; if (!S) return;
+    const riding = a.ride === 'scooter' && a.state === 'walking';
+    if (a.ride === 'scooter' && !riding) { a.ride = null; this.parkScooter(a.pos, a.yaw); } // arrived (or the trip was cut short)
+    const own = riding || !!R.hasScooter?.();
+    if (riding) S.parked = null;
+    else if (own && (!S.parked || (a.state === 'indoors' && a.goal?.kind === 'sleep' && !v && Math.hypot(S.parked.x - a.home.pos.x, S.parked.z - a.home.pos.z) > 30
+      && Math.abs(S.parked.x - this.focus.x) + Math.abs(S.parked.z - this.focus.z) > this.focusRadius + 10))) {
+      S.home ||= this.doorPoint(a, a.home); this.parkScooter(S.home, a.home.face ?? 0); // by the front door (nobody watching it move)
+    }
+    const m = S.mesh; if (!m) return;
+    if (riding && v && !v.leaving) {
+      const r = v.root, y = r.rotation.y;
+      m.position.set(r.position.x + Math.sin(y) * SCOOTER_FWD, r.position.y - SCOOTER_Y, r.position.z + Math.cos(y) * SCOOTER_FWD);
+      m.rotation.y = y; m.visible = true;
+    } else if (own && S.parked) {
+      m.position.set(S.parked.x, this.ground.heightAt(S.parked.x, S.parked.z), S.parked.z); m.rotation.y = S.parked.yaw; m.visible = true;
+    } else m.visible = false;
   }
 
   /** Per-activity body language with slow, desynchronised variation so a crowd never moves in lockstep. */
@@ -1282,7 +1408,8 @@ export class AgentManager {
     const f = this.focus, R = this.focusRadius;
     const cand = [];
     for (const a of this.agents) {
-      if (!a.visibleInWorld) { if (a.view) a.view.leaving = true; continue; }
+      const seated = a.resident && this.seatFor(a); // the resident stays drawn, seated, inside the tram / train
+      if (!a.visibleInWorld && !seated) { if (a.view) a.view.leaving = true; continue; }
       if (a.hop && !a.view) continue; // mid timed-hop: not really standing there
       const d = Math.abs(a.pos.x - f.x) + Math.abs(a.pos.z - f.z);
       if (d < R) cand.push([d, a]); else if (a.view) { this.views.release(a.view); a.view = null; }
@@ -1295,7 +1422,7 @@ export class AgentManager {
           v.x = a.pos.x; v.z = a.pos.z; v.y = undefined; v.root.position.copy(a.pos); v.root.rotation.y = a.yaw; v.umb = this.umbrella;
           // pop only when stepping out of somewhere; people simply walking into the camera's range are already there
           v.pop = a.appearT > 0 ? 0 : 1; v.leaving = false;
-        } else if (a.visibleInWorld) a.view.leaving = false;
+        } else if (a.visibleInWorld || seated) a.view.leaving = false;
       } else if (a.view) { this.views.release(a.view); a.view = null; }
     });
   }
@@ -1351,6 +1478,7 @@ export class AgentManager {
     else if (a.activity === 'hana') act = `Waiting for the Hana Line · ${a.legs[0]?.A.st.name || ''}`; else if (a.state === 'away') act = ACTIVITY_LABEL.away;
     else if (a.blocked) act = 'Waiting at the crossing';
     else if (a.state === 'walking' && (a.then === 'board' || a.then === 'trainboard' || a.then === 'busboard')) act = ACTIVITY_LABEL.boarding;
+    else if (a.state === 'walking' && a.goal && a.ride === 'scooter') act = `Riding the scooter to ${(ACTIVITY_LABEL[a.goal.kind] || a.goal.kind).toLowerCase()}`;
     else if (a.state === 'walking' && a.goal) act = `Heading to ${(ACTIVITY_LABEL[a.goal.kind] || a.goal.kind).toLowerCase()}`;
     if (this.rain && a.state === 'walking') act += ' (hurrying, rain)';
     const where = a.goal?.poi?.name ? ` · ${a.goal.poi.name}` : a.goal?.poi?.project?.name ? ` · ${a.goal.poi.project.name}` : '';

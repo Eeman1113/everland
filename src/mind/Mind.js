@@ -21,7 +21,8 @@
 import { SHOPS } from '../data/layout.js'; // pure data: the shōtengai's shops (names the resident knows by heart)
 import { MemoryStream, upsertRel, pruneRels, relKey, feelingWord } from './memory.js';
 import * as P from './prompts.js';
-import { DAY_NAMES, DAY_SHORT, clamp, num, hhmm, parseHour, stamp, yen, speech, text, parseJSON, dowOf, sleep } from './util.js';
+import { DAY_NAMES, DAY_SHORT, clamp, num, hhmm, parseHour, stamp, yen, speech, text, parseJSON, dowOf, sleep, keywords,
+  numLoose, importance, feelingNum, unit, percent, durationHours, oneOf, listOf, strList, obj, closestOption } from './util.js';
 
 const KINDS = new Set(['work', 'home', 'sleep', 'eat', 'cafe', 'shop', 'yatai', 'bench', 'square', 'park', 'shrine', 'garden', 'river', 'beach', 'visit', 'stay']);
 const OUTDOOR = new Set(['yatai', 'bench', 'square', 'park', 'shrine', 'garden', 'river', 'beach', 'visit']);
@@ -30,7 +31,23 @@ const PAID_KINDS = new Set(['eat', 'cafe', 'shop', 'yatai', 'kiosk']);
 const STAY_CAP = { eat: 2, cafe: 2, shop: 1, yatai: 0.8, visit: 1 }; // the Body caps these durations
 const RENT = 2000;
 const START_WALLET = 30000;
-const MAX_STATE_BYTES = 56000;
+const MAX_STATE_BYTES = 60000; // was 56000; +4 KB for the money ledger and possessions so no memory is shed for them
+const LEDGER_DAYS = 60;        // daily money rows kept in state (for the life-log page)
+// words that say nothing about a particular building (a plan intent naming only these is not about the place)
+const GENERIC = new Set('look around visit visiting browse browsing stop drop dropping stopping walk wander stroll quick time bit little local quiet place places spot inspiration inspire curious curiosity unwind relax clear mind head see check new something nice good people maybe say hello break after work evening afternoon morning yo workshop workshops studio studios building buildings project projects shop shops thing things'.split(' '));
+
+/**
+ * Possessions verified from the life log (log.txt), for saves made before possessions existed. Each is applied once,
+ * only to the matching resident, only when the saved state itself still mentions the thing. Nothing about the
+ * price is known, so no money moves.
+ *   scooter — log.txt 2026-12-19 09:09:57 (game Mon 00:02, the night of Day 238): reflection "Lena sent the final
+ *   receipt, so the bike's officially mine"; story "Today I finally settled the scooter payment with Lena's help, so
+ *   the bike is mine … The scooter goal is complete". The seller was Kazuo (rels: "Mechanic, potential scooter seller").
+ */
+const LOG_VERIFIED_POSSESSIONS = [
+  { who: 'Takeshi Moriyama', born: 7.25, mention: /scooter/i,
+    item: { id: 'scooter', name: 'his scooter', since: 5711.9, note: 'bought on Day 238 after weeks of saving for it (the deal with Kazuo settled, Lena passed on the receipt; the price was never written down)' } },
+];
 
 const kindOf = (o) => o?.kind || String(o?.id ?? '').split(':')[0];
 
@@ -61,6 +78,7 @@ export class Mind {
     this._backoffUntil = 0; this._failScale = 1; this._quotaScale = 1;
     this._planning = false; this._reflecting = false;
     this._lastWeather = null; this._lastSayAt = 0; this._lastSaySecs = 0;
+    this._bldg = new Map();         // building catalogue (not saved): name → { name, district, desc, topics, language }
     this.cur = null;                // the action under way { id, kind, t, endT, hours, note, intent, block, prefetched }
     this.stats = { calls: 0, byDay: {}, byPurpose: {}, failures: 0, invalid: 0, junk: 0, fallbacks: 0, exhausted: 0 };
   }
@@ -73,6 +91,13 @@ export class Mind {
     const id = this.st?.identity; if (!id) return null;
     return { name: id.name, gender: ['female', 'male', 'nonbinary'].includes(id.gender) ? id.gender : 'nonbinary', age: id.age };
   }
+
+  /** Things the resident owns: [{ id, name, since (game h), note, price? }] (copies). */
+  possessions() { return (this.st?.possessions || []).map((p) => ({ ...p })); }
+  owns(id) { return !!this.st?.possessions?.some((p) => p.id === id); }
+
+  /** The money ledger: closed days [day, start, earned, spent, rent, other, end] (oldest first) + today so far. */
+  ledger() { const st = this.st; if (!st) return null; return { days: (st.ledger || []).map((r) => [...r]), today: { ...st.money }, wallet: st.wallet }; }
 
   /** Do they have a relationship entry for this townsperson? */
   knows(npcId) { return !!this.st?.rels?.[relKey(npcId)]; }
@@ -171,17 +196,20 @@ export class Mind {
       switch (ev.type) {
         case 'earned': {
           const amt = Math.max(0, Math.round(num(ev.amount ?? ev.yen)));
-          st.wallet += amt; st.money.earned += amt; break;
+          this._settleMoney(c); // a wage tick just after midnight belongs to the new day
+          if (amt) this._money(amt, 'earned', ev.text, c); break;
         }
         case 'paid': {
           const amt = Math.max(0, Math.round(num(ev.amount ?? ev.cost)));
-          st.wallet -= amt; st.money.spent += amt;
+          this._settleMoney(c);
+          if (amt) this._money(-amt, 'spent', ev.place, c);
           if (this.cur) this.cur.charged = true;
           break;
         }
         case 'boarded': {
           const fare = Math.max(0, Math.round(num(ev.cost, /hana/i.test(ev.line || '') ? 200 : 0)));
-          if (fare) { st.wallet -= fare; st.money.spent += fare; }
+          this._settleMoney(c);
+          if (fare) this._money(-fare, 'spent', `${ev.line || 'tram'} fare`, c);
           this.mem.add({ t: now, k: 'act', text: `Took the ${ev.line || 'tram'} from ${ev.from || 'the stop'} to ${ev.to || 'town'}.`, imp: 1 });
           break;
         }
@@ -210,6 +238,7 @@ export class Mind {
           const desc = p.description ? ` — ${text(p.description, 130)}` : '';
           this.mem.add({ t: now, k: 'obs', text: `Looked around "${p.name}" in ${p.district || 'town'}${desc}.`, imp: 3, where: p.name });
           st.visited = [...(st.visited || []).filter((n) => n !== p.name), p.name].slice(-12);
+          this._noteBuilding(p.name, p);
           break;
         }
         case 'chatStart': {
@@ -288,7 +317,7 @@ export class Mind {
   _fresh(c) {
     this.st = {
       v: 1, born: c.gameTime, identity: null, beliefs: [], goals: [], story: '', rels: {},
-      wallet: START_WALLET, money: { day: c.day, start: START_WALLET, earned: 0, spent: 0 },
+      wallet: START_WALLET, money: { day: c.day, start: START_WALLET, earned: 0, spent: 0, rent: 0, other: 0 }, ledger: [], possessions: [], journals: [],
       plan: null, places: {}, visited: [], budget: { day: c.day, calls: 0, chats: 0, decisions: 0 },
       lastT: c.gameTime, lastRentDay: c.day, lastReflectDay: null, lastReflectT: c.gameTime, lastChatT: -99, lastDecideT: -99, lunchDay: null,
     };
@@ -307,17 +336,96 @@ export class Mind {
       budget: s.budget?.day ? { chats: 0, decisions: 0, ...s.budget } : { day: c.day, calls: 0, chats: 0, decisions: 0 },
       lastT: s.lastT, lastRentDay: num(s.lastRentDay, c.day), lastReflectDay: s.lastReflectDay ?? null, lastReflectT: num(s.lastReflectT, c.gameTime),
       lastChatT: num(s.lastChatT, -99), lastDecideT: num(s.lastDecideT, -99), lunchDay: s.lunchDay ?? null,
+      // optional fields added later (older saves have none of them): safe defaults, nothing else is touched
+      ledger: Array.isArray(s.ledger) ? s.ledger.filter((r) => Array.isArray(r) && r.length >= 7).slice(-LEDGER_DAYS) : [],
+      journals: Array.isArray(s.journals) ? s.journals.filter((x) => typeof x === 'string').slice(-4) : [],
     });
+    // the day in progress: older saves track only start/earned/spent
+    if (this.st.money && typeof this.st.money === 'object') { this.st.money.rent = num(this.st.money.rent, 0); this.st.money.other = num(this.st.money.other, 0); }
+    this.st.possessions = Array.isArray(s.possessions) ? s.possessions.filter((p) => p && p.id && p.name).map((p) => ({ ...p })) : this._seedPossessions(s, c);
     if (!this.st.identity.provisional) delete this.st.identity.provisional;
     this.mem = new MemoryStream(s.mem);
     if (s.cur) this.cur = null; // the Body restarts whatever it was doing
+  }
+
+  /** Once, for a save that predates possessions: what the resident's own record says they own. Never moves money. */
+  _seedPossessions(s, c) {
+    const found = [];
+    try {
+      const id = s.identity || {};
+      const blob = JSON.stringify([s.story, s.goals, s.beliefs, s.rels, s.mem]);
+      // generic evidence in the state itself ("bought my scooter", "the bike is officially mine")
+      const THINGS = 'scooter|bike|bicycle|motorbike|moped|guitar|camera|record player|turntable|surfboard|kayak|car';
+      const re = new RegExp(`\\b(?:bought|purchased|paid off)\\s+(?:my|a|the|a new|my new)\\s+(${THINGS})\\b|\\b(${THINGS})\\b[^.\"]{0,40}\\b(?:is|'s) (?:officially |finally |now )?mine\\b`, 'i');
+      const m = blob.match(re);
+      if (m) {
+        const thing = (m[1] || m[2]).toLowerCase(), pid = thing.replace(/\s+/g, '-');
+        found.push({ id: pid === 'bike' || pid === 'moped' ? 'scooter' : pid, name: `${id.gender === 'female' ? 'her' : id.gender === 'male' ? 'his' : 'their'} ${thing}`, since: num(s.lastT, c.gameTime), note: 'the saved record says it is theirs' });
+      }
+      for (const v of LOG_VERIFIED_POSSESSIONS) {
+        if (id.name !== v.who || Math.abs(num(s.born, -1) - v.born) > 0.01 || !v.mention.test(blob)) continue;
+        const i = found.findIndex((p) => p.id === v.item.id);
+        if (i >= 0) found[i] = { ...v.item }; else found.push({ ...v.item });
+      }
+      for (const p of found) this._log(c, `· ${id.name || 'The resident'} has ${p.name}: ${p.note}`);
+    } catch (e) { this._warn('possessions', e); }
+    return found;
+  }
+
+  /** Add a possession (a new thing they own). */
+  _addPossession(p, c) {
+    const st = this.st; st.possessions ||= [];
+    if (st.possessions.some((x) => x.id === p.id)) return null;
+    const item = { id: text(p.id, 30), name: text(p.name, 50), since: +num(p.since, c.gameTime).toFixed(2), note: text(p.note, 160) };
+    if (p.price) item.price = Math.round(p.price);
+    st.possessions.push(item); st.possessions = st.possessions.slice(-12);
+    return item;
+  }
+
+  // ================================================================== buildings (each one is a real project: facts only from the data)
+  _noteBuilding(name, info = null) {
+    if (!name) return null;
+    let b = this._bldg.get(name);
+    if (b && !info) return b;
+    let p = info; if (!p) { try { p = this.body.readBuilding?.(name); } catch { p = null; } }
+    if (!p && b) return b;
+    b = { name, district: text(p?.district, 40) || null, desc: text(p?.description, 120) || null, topics: Array.isArray(p?.topics) ? p.topics.slice(0, 5).map((t) => text(t, 24)) : [], language: text(p?.language, 20) || null, known: !!p };
+    this._bldg.set(name, b);
+    if (this._bldg.size > 500) this._bldg.delete(this._bldg.keys().next().value);
+    return b;
+  }
+  _building(name) { return name ? this._bldg.get(name) || this._noteBuilding(name) : null; }
+  _bldgWords(b) { const w = keywords(`${b.name.replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2')} ${b.desc || ''} ${(b.topics || []).join(' ')} ${b.language || ''}`); for (const g of GENERIC) w.delete(g); return w; }
+  /** How well a free-text intent matches a building's real description/topics/name (0 = not at all). */
+  _bldgScore(b, intent) {
+    const q = keywords(intent); for (const g of GENERIC) q.delete(g);
+    if (!q.size) return 0;
+    const w = this._bldgWords(b); let hit = 0;
+    for (const t of q) if (w.has(t) || [...w].some((x) => x.length >= 5 && t.length >= 5 && (x.startsWith(t) || t.startsWith(x)))) hit++;
+    return hit;
+  }
+  /** Buildings worth naming in a prompt: those in the option list first, then known ones not visited lately. */
+  _buildingCard(opts, n = 6) {
+    const seen = new Set(this.st.visited || []), out = [], names = new Set();
+    for (const o of opts) if (kindOf(o) === 'visit') { const nm = String(o.id).slice(6); if (!names.has(nm)) { names.add(nm); out.push({ b: this._building(nm), minutes: o.minutes }); } }
+    const rest = [...this._bldg.values()].filter((b) => !names.has(b.name) && b.desc && !seen.has(b.name));
+    for (let i = 0; i < rest.length && out.length < n; i++) { const b = rest[(Math.floor(this._clock().day * 7) + i * 13) % rest.length]; if (!names.has(b.name)) { names.add(b.name); out.push({ b }); } }
+    return out.filter((x) => x.b).slice(0, n);
+  }
+  /** A visit's intent must be about the real building: keep the model's words only when they match it. */
+  _visitIntent(name, intent) {
+    const b = this._building(name);
+    if (!b) return text(intent, 80) || 'a look around';
+    if (intent && this._bldgScore(b, intent) > 0) return text(intent, 80);
+    return b.desc ? 'curious what it is' : 'a look around';
   }
 
   // ================================================================== identity
   async _birth(c, retry) {
     const self = this._self();
     const seed = P.identitySeed(this.rnd);
-    const j = await this._ask('identity', 'big', P.identityMessages(self, seed), { maxTokens: 1800, temperature: 1.0 });
+    const j0 = await this._ask('identity', 'big', P.identityMessages(self, seed), { maxTokens: 1800, temperature: 1.0 });
+    const j = j0 ? obj(j0, ['name', 'personality']) : null;
     const id = this._validIdentity(j, seed);
     if (!id) {
       if (!this.st.identity) { this.st.identity = { ...DEFAULT_IDENTITY }; this._seedLife(c, DEFAULT_IDENTITY, null); }
@@ -334,14 +442,14 @@ export class Mind {
   }
 
   _validIdentity(j, seed) {
-    if (!j || typeof j !== 'object') return null;
+    j = obj(j, ['name', 'personality']);
     const name = text(j.name, 40);
     if (!name || name.length < 3 || /null|undefined|given|family/i.test(name)) return null;
-    const list = (a, n, m = 60) => (Array.isArray(a) ? a.map((x) => text(x, m)).filter(Boolean).slice(0, n) : []);
+    const list = (a, n, m = 60) => strList(a, n, m);
     const wakeW = parseHour(j.wake_workday), wakeO = parseHour(j.wake_dayoff), bed = parseHour(j.bedtime);
     const gender = ['female', 'male', 'nonbinary'].includes(String(j.gender).toLowerCase()) ? String(j.gender).toLowerCase() : seed.gender;
     return {
-      name, gender, age: clamp(Math.round(num(j.age, seed.age)), 18, 75),
+      name, gender, age: clamp(Math.round(numLoose(j.age, seed.age)), 18, 75),
       pronouns: text(j.pronouns, 20) || (gender === 'female' ? 'she/her' : gender === 'male' ? 'he/him' : 'they/them'),
       origin: text(j.origin, 60) || seed.origin,
       personality: text(j.personality, 280) || 'Kind, a little private.',
@@ -356,12 +464,14 @@ export class Mind {
 
   _seedLife(c, id, j) {
     const st = this.st, now = c.gameTime;
-    st.beliefs = Array.isArray(j?.beliefs) ? j.beliefs.map((b) => text(b, 140)).filter(Boolean).slice(0, 5) : ['I like a quiet, steady life.', 'Good coffee fixes most mornings.'];
-    st.goals = (Array.isArray(j?.goals) ? j.goals : [{ text: 'Save ¥100,000 by the end of the season', why: 'a cushion' }])
-      .map((g) => ({ text: text(g?.text ?? g, 140), why: text(g?.why, 120), status: 'active', progress: 0, since: c.day })).filter((g) => g.text).slice(0, 3);
-    for (const p of (Array.isArray(j?.people) ? j.people : []).slice(0, 3)) {
-      if (!p?.name) continue;
-      upsertRel(st.rels, { name: p.name, how: p.how, feeling: num(p.feeling, 2), notes: p.notes }, now);
+    const bl = strList(j?.beliefs, 5, 140);
+    st.beliefs = bl.length ? bl : ['I like a quiet, steady life.', 'Good coffee fixes most mornings.'];
+    const gl = listOf(j?.goals, 3);
+    st.goals = (gl.length ? gl : [{ text: 'Save ¥100,000 by the end of the season', why: 'a cushion' }])
+      .map((g) => ({ text: text(typeof g === 'string' ? g : g?.text, 140), why: text(g?.why, 120), status: 'active', progress: 0, since: c.day })).filter((g) => g.text).slice(0, 3);
+    for (const p of listOf(j?.people, 3)) {
+      const nm = text(p?.name, 40); if (!nm) continue;
+      upsertRel(st.rels, { name: nm, how: text(p.how, 80), feeling: feelingNum(p.feeling, 2), notes: text(p.notes, 160) }, now);
     }
     if (id.background) this.mem.add({ t: now, k: 'refl', text: `About me: ${id.background}`, imp: 7 });
     for (const g of st.goals) this.mem.add({ t: now, k: 'refl', text: `I want to: ${g.text}${g.why ? ` (${g.why})` : ''}.`, imp: 6 });
@@ -414,7 +524,9 @@ export class Mind {
   _learn(opts) {
     const places = this.st.places;
     for (const o of opts) {
-      const k = kindOf(o); if (!KINDS.has(k) || k === 'visit' || k === 'stay') continue;
+      const k = kindOf(o);
+      if (k === 'visit') { this._noteBuilding(String(o.id).slice(6)); continue; }
+      if (!KINDS.has(k) || k === 'stay') continue;
       if (!places[o.id]) places[o.id] = { id: o.id, kind: k, cost: num(o.cost), label: text(o.label, 60) };
       else if (o.cost) places[o.id].cost = num(o.cost);
     }
@@ -422,17 +534,51 @@ export class Mind {
   }
 
   // ================================================================== money
+  // Every change to the wallet goes through _money(): it moves st.wallet and the day's bucket together, so each
+  // night the ledger closes with start + earned − spent − rent + other === wallet (a mismatch is logged, never fixed
+  // up). Buckets: earned (wages), spent (meals, shops, fares, purchases), rent, other (signed: catch-up estimates).
+  _money(delta, kind, what = '', c = this._clock(), { log = null } = {}) {
+    const st = this.st, d = Math.round(num(delta));
+    if (!d) return 0;
+    const m = st.money;
+    st.wallet = Math.round(num(st.wallet) + d);
+    if (kind === 'earned') m.earned = num(m.earned) + d;
+    else if (kind === 'spent' || kind === 'purchase') m.spent = num(m.spent) - d;
+    else if (kind === 'rent') m.rent = num(m.rent) - d;
+    else m.other = num(m.other) + d;
+    if (log) this._log(c, log);
+    try { this.opts.onMoney?.({ type: 'money', delta: d, kind, what: text(what, 80), wallet: st.wallet, day: m.day }); } catch { /* ignore */ }
+    return d;
+  }
+
+  /** Close the day's books: one ledger row and one log line, with the reconciliation check. */
+  _closeDay(c, extra = '') {
+    const st = this.st, m = st.money;
+    if (!m || !Number.isFinite(+m.day)) return;
+    const start = Math.round(num(m.start)), earned = Math.round(num(m.earned)), spent = Math.round(num(m.spent)), rent = Math.round(num(m.rent)), other = Math.round(num(m.other));
+    const expect = start + earned - spent - rent + other, end = Math.round(st.wallet);
+    st.ledger = [...(st.ledger || []), [m.day, start, earned, spent, rent, other, end]].slice(-LEDGER_DAYS);
+    const sign = (x) => (x < 0 ? `−${yen(-x)}` : `+${yen(x)}`);
+    this._log(c, `[ledger] Day ${m.day}: start ${yen(start)} · earned +${yen(earned)} · spent −${yen(spent)} · rent −${yen(rent)}${other ? ` · other ${sign(other)}` : ''} → ${yen(end)}${extra}${expect === end ? ' ✓' : ''}`);
+    if (expect !== end) this._log(c, `[ledger] Day ${m.day}: DISCREPANCY ${sign(end - expect)} — the books say ${yen(expect)}, the wallet holds ${yen(end)} (left as it is)`);
+  }
+
+  _newDay(day) { const st = this.st; st.money = { day, start: Math.round(st.wallet), earned: 0, spent: 0, rent: 0, other: 0 }; }
+
   _settleMoney(c) {
     const st = this.st;
     if (c.day > st.lastRentDay) {
-      const nights = Math.min(60, c.day - st.lastRentDay);
-      st.wallet -= RENT * nights; st.lastRentDay = c.day;
+      const nights = Math.min(60, c.day - st.lastRentDay), from = st.lastRentDay;
+      const who = this.name || 'The resident';
+      this._money(-RENT * nights, 'rent', 'rent', c, { log: `· ${who} pays rent ${yen(RENT * nights)} (${nights === 1 ? `night of Day ${from}` : `${nights} nights, Days ${from}–${c.day - 1}`})` });
+      st.lastRentDay = c.day;
+      this._closeDay(c);
       if (st.wallet < 0) this.mem.add({ t: c.gameTime, k: 'obs', text: `Rent went out and I'm in the red (${yen(st.wallet)}). I need to be careful.`, imp: 7 });
-      st.money = { day: c.day, start: st.wallet, earned: 0, spent: 0 };
+      this._newDay(c.day);
     }
-    if (st.money?.day !== c.day) st.money = { day: c.day, start: st.wallet, earned: 0, spent: 0 };
+    if (st.money?.day !== c.day) { if (st.money?.day < c.day) this._closeDay(c); this._newDay(c.day); }
   }
-  _tight() { return this.st.wallet < 8000; }
+    _tight() { return this.st.wallet < 8000; }
 
   // ================================================================== budget
   _budgetDay(c = this._clock()) {
@@ -546,12 +692,14 @@ export class Mind {
     const wake = this._wakeHour(c.dow);
     const wakeNote = c.hour <= wake + 0.6 ? `I'm waking up at ${hhmm(Math.max(c.hour, wake))} on ${c.dayName}.` : `It's already ${c.timeStr} on ${c.dayName}.`;
     const mems = this._memsFor(c, `${st.plan?.focus || ''} ${(st.goals || []).map((g) => g.text).join(' ')}`, [], 7, 3);
-    const ctx = { st, self, clock: c, per, rels: st.rels, workday, todayMoney: st.money, catalog: P.catalogCard(st.places, this._townShops()), mems, wakeNote };
+    const opts = this._options();
+    const ctx = { st, self, clock: c, per, rels: st.rels, workday, todayMoney: st.money, catalog: P.catalogCard(st.places, this._townShops()), buildings: P.buildingsCard(this._buildingCard(opts, 6)), mems, wakeNote };
     const prev = st.plan?.day === c.day ? st.plan : null;
     this._ask('plan', 'big', P.planMessages(ctx), { maxTokens: 1600, temperature: 0.9 }).then((j) => {
       this._planning = false;
       const c2 = this._clock();
-      const plan = this._validPlan(j, c2);
+      let plan = null;
+      try { plan = this._validPlan(j, c2); } catch (e) { this._warn('validPlan', e); plan = null; }
       if (plan) {
         // keep 'started' marks on blocks already under way
         st.plan = plan;
@@ -576,34 +724,66 @@ export class Mind {
   }
 
   _normSpec(raw) {
-    let s = String(raw ?? '').trim();
+    if (raw && typeof raw === 'object') raw = raw.id ?? raw.do ?? raw.choice ?? null;
+    let s = String(raw ?? '').trim().replace(/^["“'`]+|["”'`]+$/g, '').split(/\s+[—–]\s+|\s+-\s+/)[0].trim();
     if (!s) return null;
     s = s.replace(/\s*:\s*/, ':');
-    const [k0, ...rest] = s.split(':');
-    const k = k0.toLowerCase().replace(/[^a-z]/g, '');
-    const alias = { eating: 'eat', restaurant: 'eat', lunch: 'eat', dinner: 'eat', coffee: 'cafe', café: 'cafe', kissa: 'cafe', shopping: 'shop', errand: 'shop', errands: 'shop', rest: 'home', relax: 'home', bed: 'sleep', walk: 'park', stroll: 'park', stall: 'yatai', streetfood: 'yatai', look: 'visit', explore: 'visit' }[k] || k;
+    let [k0, ...rest] = s.split(':');
+    const ALIAS = { eating: 'eat', restaurant: 'eat', lunch: 'eat', dinner: 'eat', breakfast: 'eat', coffee: 'cafe', café: 'cafe', kissa: 'cafe', shopping: 'shop', errand: 'shop', errands: 'shop', browse: 'shop', rest: 'home', relax: 'home', bed: 'sleep', nap: 'home', walk: 'park', stroll: 'park', stall: 'yatai', streetfood: 'yatai', look: 'visit', explore: 'visit', lookaround: 'visit', shift: 'work', job: 'work' };
+    let k = k0.toLowerCase().replace(/[^a-zé]/g, '');
+    if (!rest.length && !KINDS.has(ALIAS[k] || k)) {
+      // "Eat at Ramen Hoshi" / "look around Dhvani" / a bare known place name
+      const m = s.match(/^(\S+)(?:\s+(?:around|at|in|by))?\s+(.+)$/i);
+      const k1 = m && m[1].toLowerCase().replace(/[^a-zé]/g, '');
+      if (m && KINDS.has(ALIAS[k1] || k1)) { k = k1; rest = [m[2]]; }
+      else {
+        const lc = s.toLowerCase();
+        const place = Object.values(this.st.places).find((p) => p.id.split(':').slice(1).join(':').toLowerCase() === lc);
+        if (place) return place.id;
+        if (this._bldg.has(s)) return `visit:${s}`;
+        return null;
+      }
+    }
+    const alias = ALIAS[k] || k;
     if (!KINDS.has(alias)) return null;
-    const name = rest.join(':').trim();
-    if (!name || alias === 'visit') return alias;
+    const name = rest.join(':').trim().replace(/^["“]|["”]$/g, '');
+    if (!name) return alias;
+    if (alias === 'visit') {
+      // only a building that really exists keeps its name; anything else is a generic visit (picked by intent later)
+      if (this._bldg.has(name)) return `visit:${name}`;
+      const lc = name.toLowerCase();
+      const hit = [...this._bldg.keys()].find((n) => n.toLowerCase() === lc) || (this._noteBuilding(name)?.known ? name : null);
+      return hit ? `visit:${hit}` : 'visit';
+    }
     // canonicalise the place name against what they know
     const known = Object.values(this.st.places).find((p) => p.kind === alias && p.id.toLowerCase() === `${alias}:${name}`.toLowerCase());
     return known ? known.id : `${alias}:${name}`;
   }
 
   _validPlan(j, c) {
-    if (!j || !Array.isArray(j.blocks)) return null;
+    j = obj(j, ['blocks', 'plan', 'schedule']);
+    const raw = listOf(j.blocks ?? j.plan ?? j.schedule, 20);
+    if (!raw.length) return null;
     const h = c.hour, bed = this._bed(), self = this._self(), [s0, s1] = self.job.shift;
     let blocks = [];
-    for (const b of j.blocks.slice(0, 16)) {
-      let from = parseHour(b?.from), to = parseHour(b?.to);
-      const spec = this._normSpec(b?.do ?? b?.id ?? b?.activity);
-      if (!spec || !Number.isFinite(from)) continue;
-      if (!Number.isFinite(to)) to = from + 1;
+    for (const b of raw.slice(0, 16)) {
+      if (!b || typeof b !== 'object') continue;
+      let from = parseHour(b.from ?? b.start ?? b.time), to = parseHour(b.to ?? b.end ?? b.until);
+      let spec = this._normSpec(b.do ?? b.id ?? b.activity ?? b.action);
+      if (!spec || !Number.isFinite(from) || from < 0 || from > 30) continue;
+      if (!Number.isFinite(to) || to < 0 || to > 30) to = from + durationHours(b.hours ?? b.duration, { def: 1, min: 0.25, max: 10 });
       if (from < 4 && h > 6) from += 24;
       if (to <= from) to += 24;
       if (to - from > 12) continue;
-      blocks.push({ from, to, do: spec, intent: text(b.intent, 80), say: speech(b.say, 60) });
+      let intent = text(b.intent ?? b.why ?? b.note, 80);
+      if (spec === 'visit') { // pick the real building the intent is about (if any is)
+        const pick = this._pickBuilding(intent, this._options());
+        if (pick) spec = `visit:${pick.name}`;
+      }
+      if (spec.startsWith('visit:')) intent = this._visitIntent(spec.slice(6), intent);
+      blocks.push({ from, to, do: spec, intent, say: speech(b.say, 60) });
     }
+    if (!blocks.length) return null; // nothing usable came: the habit plan stays
     blocks.sort((a, b) => a.from - b.from);
     // resolve overlaps; drop what's already over
     const out = [];
@@ -626,7 +806,7 @@ export class Mind {
     }
     if (!blocks.some((b) => b.do === 'sleep')) blocks.push({ from: Math.max(bed, (blocks[blocks.length - 1]?.to ?? bed)), to: 24 + this._wakeHour((c.dow + 1) % 7), do: 'sleep', intent: 'bed' });
     if (blocks.length < 2) return null;
-    return { day: c.day, src: 'llm', blocks, focus: text(j.focus, 120), mood: text(j.mood, 20), thought: text(j.thought, 240) };
+    return { day: c.day, src: 'llm', blocks, focus: text(j.focus, 120), mood: text(j.mood, 20).split(/[\s,;/]+/)[0] || '', thought: text(j.thought, 240) };
   }
 
   _shiftBlocks(c) {
@@ -684,7 +864,7 @@ export class Mind {
 
   // ================================================================== deciding
   /** Resolve a plan spec ('eat', 'eat:Ramen Hoshi', 'visit', 'park') to an option available now. */
-  _resolve(spec, opts) {
+  _resolve(spec, opts, intent = '') {
     if (!spec) return null;
     const w = this.st.wallet, afford = (o) => !o.cost || o.cost <= w;
     let o = opts.find((x) => x.id === spec);
@@ -694,13 +874,18 @@ export class Mind {
     if (!same.length) return null;
     if (name) {
       const lc = name.toLowerCase();
-      o = same.find((x) => x.id.toLowerCase().includes(lc) || String(x.label || '').toLowerCase().includes(lc));
+      o = kind === 'visit' ? same.find((x) => x.id.toLowerCase() === `visit:${lc}`) : same.find((x) => x.id.toLowerCase().includes(lc) || String(x.label || '').toLowerCase().includes(lc));
       if (o) return o;
+      // a building elsewhere in town (each one stands somewhere: the body walks there)
+      if (kind === 'visit') { const b = this._building(name); if (b?.known) return { id: `visit:${b.name}`, kind: 'visit', cost: 0, label: `Look around "${b.name}"`, minutes: 20 }; }
       // a known place a little further away (still open: other places of its kind are)
       const known = this.st.places[`${kind}:${name}`];
       if (known && (!known.cost || known.cost <= w)) return { id: known.id, kind, cost: known.cost, label: known.label, minutes: 20 };
     }
     if (kind === 'visit') {
+      // the building the intent is about, when one of them matches it; otherwise one not seen lately
+      const pick = intent ? this._pickBuilding(intent, opts, false) : null;
+      if (pick) return same.find((x) => x.id === `visit:${pick.name}`) || { id: `visit:${pick.name}`, kind: 'visit', cost: 0, label: `Look around "${pick.name}"`, minutes: 20 };
       const seen = new Set(this.st.visited || []);
       const fresh = same.filter((x) => !seen.has(x.id.slice(6)));
       return (fresh.length ? fresh : same)[Math.floor(this.rnd() * Math.min(2, (fresh.length ? fresh : same).length))];
@@ -712,9 +897,25 @@ export class Mind {
     return same.find((x) => likes && x.id.includes(':') && likes.includes(x.id.split(':')[1].toLowerCase().split(' ')[0])) || [...same].sort((a, b) => num(a.minutes) - num(b.minutes))[0];
   }
 
+  /** The building whose real description/topics best match a free-text intent (options first, then the catalogue). */
+  _pickBuilding(intent, opts, wide = true) {
+    if (!intent) return null;
+    const inOpts = (opts || []).filter((o) => kindOf(o) === 'visit').map((o) => this._building(String(o.id).slice(6))).filter(Boolean);
+    const pool = wide ? [...new Set([...inOpts, ...this._bldg.values()])] : inOpts;
+    const recent = new Set((this.st.visited || []).slice(-4));
+    let best = null, bestS = 0;
+    for (const b of pool) {
+      if (!b.known) continue;
+      const sc = this._bldgScore(b, intent) + (inOpts.includes(b) ? 0.3 : 0) - (recent.has(b.name) ? 0.2 : 0);
+      if (this._bldgScore(b, intent) > 0 && sc > bestS) { bestS = sc; best = b; }
+    }
+    return best;
+  }
+
   _action(o, hours, intent, extra = {}) {
     if (!o) return null;
     const k = kindOf(o);
+    if (k === 'visit') intent = this._visitIntent(String(o.id).slice(6), intent);
     if (extra.block && k !== 'sleep' && k !== 'work') hours = Math.max(0.25, num(hours, 1) - num(o.minutes) / 60); // be done by the block's end, travel included
     return { id: o.id, kind: k, hours: +clamp(num(hours, 1), 0.25, k === 'sleep' ? 12 : k === 'work' ? 10 : 4).toFixed(2), intent: text(intent, 80), minutes: num(o.minutes), cost: num(o.cost), ...extra };
   }
@@ -771,16 +972,16 @@ export class Mind {
     if (block) {
       const left = block.to - h;
       if (block.started && left > 0.6 && block.do !== 'home' && block.do !== 'sleep') {
-        const again = ['visit', 'park', 'river', 'shrine', 'garden', 'square', 'beach', 'bench'].includes(block.do.split(':')[0]) && !(rain && OUTDOOR.has(block.do.split(':')[0])) ? this._resolve(block.do, opts) : null;
+        const again = ['visit', 'park', 'river', 'shrine', 'garden', 'square', 'beach', 'bench'].includes(block.do.split(':')[0]) && !(rain && OUTDOOR.has(block.do.split(':')[0])) ? this._resolve(block.do, opts, block.intent) : null;
         action = again ? this._action(again, left, block.intent) : this._habit(c, opts, per, left);
         if (!again || this.rnd() < 0.4) reason = `I finished ${block.intent || block.do} earlier than I'd planned; next up at ${hhmm(block.to)}: ${next ? `${next.do} (${next.intent || ''})` : 'bed'}.`;
       } else if (block.started && left <= 0.6 && next) {
-        const o = this._resolve(next.do, opts);
+        const o = this._resolve(next.do, opts, next.intent);
         if (o) action = this._action(o, next.to - h, next.intent, { block: next });
       } else if (block.do === 'sleep') {
         action = this._sleepAction(opts, c);
       } else {
-        const o = this._resolve(block.do, opts);
+        const o = this._resolve(block.do, opts, block.intent);
         const kind = block.do.split(':')[0];
         if (!o) {
           action = this._habit(c, opts, per, left);
@@ -796,7 +997,7 @@ export class Mind {
     }
     if (!action && !block && next && next.from - h < 0.75) {
       // a few minutes before the next thing: start on it (travel takes time anyway)
-      const o = this._resolve(next.do, opts);
+      const o = this._resolve(next.do, opts, next.intent);
       if (o && !(rain && OUTDOOR.has(kindOf(o)))) { next.started = true; action = this._action(o, next.to - h, next.intent, { block: next }); }
     }
     if (!action) {
@@ -847,7 +1048,12 @@ export class Mind {
 
   _requestDecision(reason, fallback, c, opts, immediate = false) {
     const st = this.st, per = this._perceive(), self = this._self();
-    const list = opts.slice(0, 24);
+    // visit options carry the building's real one-line description, so the choice and the place agree
+    const list = opts.slice(0, 24).map((o) => {
+      if (kindOf(o) !== 'visit') return o;
+      const b = this._building(String(o.id).slice(6));
+      return b?.desc ? { ...o, label: `${o.label}: ${text(b.desc, 90)}` } : o;
+    });
     const terms = `${reason} ${per.where} ${per.nearby.map((p) => p.name).join(' ')} ${fallback?.id || ''}`;
     const ctx = { st, self, clock: c, per, rels: st.rels, workday: this._workday(c.dow), todayMoney: st.money, plan: st.plan, opts: list, reason,
       mems: this._memsFor(c, terms, per.nearby.map((p) => p.id), 5, 4) };
@@ -869,21 +1075,18 @@ export class Mind {
   }
 
   _accept(j, opts, c, fallback, reason) {
-    if (!j || typeof j !== 'object') { this.stats.fallbacks++; return fallback; }
-    let id = j.choice ?? j.id ?? j.option ?? j.action;
-    let o = null;
-    if (typeof id === 'number' || /^\d+$/.test(String(id ?? ''))) o = opts[+id - 1];
-    if (!o && id != null) {
-      const s = String(id).trim(), lc = s.toLowerCase();
-      o = opts.find((x) => x.id === s) || opts.find((x) => x.id.toLowerCase() === lc) || opts.find((x) => x.id.toLowerCase() === lc.replace(/\s*:\s*/, ':'))
-        || opts.find((x) => String(x.label || '').toLowerCase() === lc);
-      if (!o) { const spec = this._normSpec(s); if (spec) o = this._resolve(spec, opts); }
-    }
+    j = obj(j, ['choice', 'id', 'option', 'action']);
+    if (!Object.keys(j).length) { this.stats.fallbacks++; return fallback; }
+    const id = j.choice ?? j.id ?? j.option ?? j.action;
+    let o = closestOption(id, opts);
+    if (!o && id != null && typeof id !== 'object') { const spec = this._normSpec(id); if (spec) o = this._resolve(spec, opts, text(j.thought, 120)); }
     if (!o) { this.stats.invalid++; this._log(c, `(invalid choice "${text(id, 40)}" → habit)`); return fallback; }
     if (o.cost && o.cost > this.st.wallet) { this.stats.invalid++; return fallback; }
     const thought = text(j.thought, 240);
     if (thought) this.mem.add({ t: c.gameTime, k: 'thought', text: thought, imp: 3 });
-    const a = kindOf(o) === 'sleep' ? (this._isSleepTime(c.hour + 0.75, c.dow) ? this._sleepAction(opts, c) : this._nap(opts, j.hours)) : this._action(o, num(j.hours, 1), thought ? text(thought, 70) : 'my choice');
+    const hours = durationHours(j.hours ?? j.duration, { now: c.hour, def: num(fallback?.hours, 1), min: 0.25, max: 4 });
+    const a = kindOf(o) === 'sleep' ? (this._isSleepTime(c.hour + 0.75, c.dow) ? this._sleepAction(opts, c) : this._nap(opts, hours)) : this._action(o, hours, thought ? text(thought, 70) : 'my choice');
+    if (!a) { this.stats.invalid++; return fallback; }
     a.thought = thought; a.say = speech(j.say, 70); a.llm = true; a.reason = reason;
     // the plan now has a detour: mark the current block as handled
     const b = this._block(c.hour); if (b && b.do !== a.id) b.started = true;
@@ -984,7 +1187,7 @@ export class Mind {
       if (chat.ended) return;
       const opener = speech(o?.say) || this._cannedOpener(c, rel, npc);
       await this._sayMe(opener); transcript.push({ me: true, text: opener });
-      if (o?.thought) this._log(this._clock(), `${this.name} → ${npc.name}: “${opener}” (thinking: ${text(o.thought, 120)})`);
+      if (text(o?.thought, 120)) this._log(this._clock(), `${this.name} → ${npc.name}: “${opener}” (thinking: ${text(o.thought, 120)})`);
       else this._log(this._clock(), `${this.name} → ${npc.name}: “${opener}”`);
       // 2. their reply
       const nctx = { npc, resident, rel, transcript, clock: this._clock(), place, last: false };
@@ -1000,9 +1203,10 @@ export class Mind {
         if (chat.ended) return;
         const line2 = speech(f?.say);
         if (line2) {
-          change = clamp(num(f.feeling_change, 0.3), -1, 1); learned = f.learned && String(f.learned) !== 'null' ? text(f.learned, 120) : null;
+          change = clamp(numLoose(f.feeling_change, 0.3), -1, 1);
+          learned = text(f.learned, 120); if (!learned || /^(null|none|nothing|n\/a|no|-)\.?$/i.test(learned)) learned = null;
           await this._sayMe(line2); transcript.push({ me: true, text: line2 });
-          this._log(this._clock(), `${this.name}: “${line2}”${f.thought ? ` (thinking: ${text(f.thought, 100)})` : ''}`);
+          this._log(this._clock(), `${this.name}: “${line2}”${text(f.thought, 100) ? ` (thinking: ${text(f.thought, 100)})` : ''}`);
           const r2 = await this._ask('chat', 'small', P.npcMessages({ ...nctx, transcript, clock: this._clock(), last: true }), { maxTokens: 400, temperature: 0.9 });
           if (chat.ended) return;
           const reply2 = speech(r2?.say) || this._cannedBye();
@@ -1057,39 +1261,56 @@ export class Mind {
       const since = Math.max(st.lastReflectT ?? now - 24, now - 26);
       let today = this.mem.between(since, now + 0.01).filter((m) => m.k !== 'day');
       if (today.length > 28) { const keep = new Set([...today].sort((a, b) => b.imp - a.imp).slice(0, 28)); today = today.filter((m) => keep.has(m)); }
-      const money = { start: st.money.start, earned: st.money.earned, spent: st.money.spent, end: st.wallet - RENT };
+      let money = { start: st.money.start, earned: st.money.earned, spent: st.money.spent, end: st.wallet - RENT };
+      const row = (st.ledger || []).at(-1);
+      if (st.money.day > evDay && row && row[0] === evDay) money = { start: row[1], earned: row[2], spent: row[3], end: st.wallet, rentPaid: true }; // past midnight: the books are already closed
       const people = Object.values(st.rels).sort((a, b) => (b.lastTalk ?? b.met ?? 0) - (a.lastTalk ?? a.met ?? 0)).slice(0, 8)
         .map((r) => `${r.key} · ${r.name}${r.occupation ? ` (${r.occupation})` : ''} — ${r.how || '?'}; feeling ${r.feeling}; ${r.notes || ''}`).join('\n');
       const canAsk = this._canCall('reflect');
       if (!canAsk && this._now() < this._backoffUntil && this._backoffUntil - this._now() < 120000 && !(c.hour >= 3 && c.hour < 5)) return; // try again in a moment (update retries while asleep)
-      const j = canAsk ? await this._ask('reflect', 'big', P.reflectMessages({ st, self, clock: c, today: today.map((m) => ({ ...m, text: text(m.text, 160) })), money, people }), { maxTokens: 2200, temperature: 0.8 }) : null;
+      const recentJournals = (st.journals?.length ? st.journals : this.mem.list.filter((m) => m.k === 'thought' && m.imp === 5).map((m) => text(m.text, 200))).slice(-3);
+      const overused = this._overusedWords(recentJournals);
+      let j = canAsk ? await this._ask('reflect', 'big', P.reflectMessages({ st, self, clock: c, today: today.map((m) => ({ ...m, text: text(m.text, 160) })), money, people, recentJournals, overused }), { maxTokens: 2200, temperature: 0.8 }) : null;
+      j = j ? obj(j, ['journal', 'day_summary', 'beliefs', 'goals', 'story']) : null;
+      if (j && !['journal', 'day_summary', 'beliefs', 'goals', 'story', 'insights', 'people'].some((k) => k in j)) j = null; // nothing usable: like no call
       const t = this._clock().gameTime;
-      if (j && typeof j === 'object') {
-        if (Array.isArray(j.beliefs) && j.beliefs.length) st.beliefs = j.beliefs.map((b) => text(b, 140)).filter(Boolean).slice(0, 6);
-        if (Array.isArray(j.goals) && j.goals.length) {
+      if (j) {
+        const beliefs = strList(j.beliefs, 6, 140).filter((b) => b.length >= 6);
+        if (beliefs.length) st.beliefs = beliefs;
+        const rawGoals = listOf(j.goals, 5).filter((g) => g && (typeof g === 'object' || typeof g === 'string'));
+        if (rawGoals.length) {
           const goals = [];
-          for (const g of j.goals.slice(0, 5)) {
-            const gt = text(g?.text, 140); if (!gt) continue;
-            const status = ['active', 'done', 'abandoned'].includes(g.status) ? g.status : 'active';
+          for (const g0 of rawGoals) {
+            const g = typeof g0 === 'string' ? { text: g0 } : g0;
+            const gt = text(g.text ?? g.goal ?? g.name, 140); if (!gt || gt.length < 4) continue;
             const old = st.goals.find((x) => x.text === gt);
-            goals.push({ text: gt, why: old?.why || '', status, progress: clamp(Math.round(num(g.progress, old?.progress ?? 0)), 0, 100), next: text(g.next, 100), since: old?.since ?? evDay });
+            let status = oneOf(g.status, ['active', 'done', 'abandoned'], 'active', { completed: 'done', complete: 'done', achieved: 'done', finished: 'done', reached: 'done', dropped: 'abandoned', 'given up': 'abandoned', 'gave up': 'abandoned', cancelled: 'abandoned', paused: 'active', 'in progress': 'active', ongoing: 'active' });
+            const progress = percent(g.progress, old?.progress ?? 0);
+            goals.push({ text: gt, why: old?.why || '', status, progress, next: text(g.next, 100), since: old?.since ?? evDay });
             if (status !== 'active' && old?.status === 'active') this.mem.add({ t, k: 'refl', text: `${status === 'done' ? 'Done' : 'Let go of'}: ${gt}.`, imp: 7 });
+            if ((status === 'done' || progress >= 100) && !(old && (old.progress >= 100 || old.status === 'done'))) this._goalPurchase(gt, this._clock());
           }
           if (goals.some((g) => g.status === 'active')) st.goals = goals.filter((g) => g.status === 'active' || st.goals.some((o) => o.text === g.text && o.status === 'active')).slice(0, 5);
         }
-        for (const p of (Array.isArray(j.people) ? j.people : []).slice(0, 10)) {
-          if (!p || (!p.key && !p.name)) continue;
-          let key = p.key && st.rels[p.key] ? p.key : null;
-          if (!key && p.name) key = Object.values(st.rels).find((r) => r.name.toLowerCase() === String(p.name).toLowerCase())?.key || null;
+        for (const p of listOf(j.people, 10)) {
+          if (!p || typeof p !== 'object' || (!p.key && !p.name)) continue;
+          const pk = text(p.key, 60), pn = text(p.name, 40);
+          let key = pk && st.rels[pk] ? pk : null;
+          if (!key && pn) key = Object.values(st.rels).find((r) => r.name.toLowerCase() === pn.toLowerCase())?.key || null;
           const r = st.rels[key];
-          upsertRel(st.rels, { key: key || undefined, name: p.name || r?.name, how: p.how, feeling: Number.isFinite(+p.feeling) ? p.feeling : r?.feeling, notes: p.notes }, t);
+          if (!r && !pn) continue;
+          upsertRel(st.rels, { key: key || undefined, name: pn || r?.name, how: text(p.how, 80), feeling: Number.isFinite(numLoose(p.feeling, NaN)) ? feelingNum(p.feeling) : r?.feeling, notes: text(p.notes, 160) }, t);
         }
-        for (const ins of (Array.isArray(j.insights) ? j.insights : []).slice(0, 3)) { const tx = text(ins?.text ?? ins, 200); if (tx) this.mem.add({ t, k: 'refl', text: tx, imp: clamp(num(ins?.importance, 6), 4, 10) }); }
-        if (j.journal) this.mem.add({ t, k: 'thought', text: text(j.journal, 240), imp: 5 });
-        if (j.day_summary) this.mem.add({ t, k: 'day', text: `${DAY_SHORT[c.hour < 5 ? (c.dow + 6) % 7 : c.dow]}: ${text(j.day_summary, 200)}`, imp: 6 });
-        if (typeof j.story === 'string' && j.story.length > 40) st.story = text(j.story, 900);
-        if (j.tomorrow) this.mem.add({ t, k: 'thought', text: `Tomorrow: ${text(j.tomorrow, 160)}`, imp: 3 });
-        this._log(this._clock(), `${this.name} reflects: “${text(j.journal || j.day_summary || '', 300)}”`);
+        for (const ins of listOf(j.insights, 3)) { const tx = text(typeof ins === 'string' ? ins : ins?.text, 200); if (tx) this.mem.add({ t, k: 'refl', text: tx, imp: importance(ins?.importance, 6, 4, 10) }); }
+        const journal = text(j.journal, 240);
+        if (journal) { this.mem.add({ t, k: 'thought', text: journal, imp: 5 }); st.journals = [...(st.journals || []), text(journal, 200)].slice(-4); }
+        const summary = text(j.day_summary, 200);
+        if (summary) this.mem.add({ t, k: 'day', text: `${DAY_SHORT[c.hour < 5 ? (c.dow + 6) % 7 : c.dow]}: ${summary}`, imp: 6 });
+        const story = text(j.story, 900);
+        if (story.length > 40) st.story = story;
+        const tomorrow = text(j.tomorrow, 160);
+        if (tomorrow) this.mem.add({ t, k: 'thought', text: `Tomorrow: ${tomorrow}`, imp: 3 });
+        this._log(this._clock(), `${this.name} reflects: “${text(journal || summary || '', 300)}”`);
         if (st.story) this._log(this._clock(), `story so far: ${st.story}`);
       } else {
         // no budget: a plain day summary from what mattered most
@@ -1102,6 +1323,41 @@ export class Mind {
       pruneRels(st.rels, t);
     } catch (e) { this._warn('reflect', e); }
     finally { this._reflecting = false; }
+  }
+
+  /** Words leaned on night after night (in ≥ 2 of the last journals), for a light nudge towards something new. */
+  _overusedWords(journals) {
+    if (!journals || journals.length < 2) return [];
+    const names = new Set(Object.values(this.st.rels || {}).flatMap((r) => keywords(r.name)));
+    const cnt = new Map();
+    for (const jn of journals) for (const w of keywords(jn)) if (!names.has(w)) cnt.set(w, (cnt.get(w) || 0) + 1);
+    return [...cnt].filter(([w, n]) => n >= Math.max(2, journals.length - 1) && w.length >= 4).sort((a, b) => b[1] - a[1]).map(([w]) => w).slice(0, 8);
+  }
+
+  /**
+   * A goal that is a purchase reached its end ("Buy a ¥45,000 bicycle", done): pay for it from the wallet and own it.
+   * Only when the goal names the price itself (nothing invented), it is affordable, and they don't already own one.
+   */
+  _goalPurchase(goalText, c) {
+    try {
+      const g = String(goalText || '');
+      const PRICE = /¥\s?(\d[\d,]*)|(\d[\d,]*)\s?yen/i;
+      const pm = g.match(PRICE); if (!pm) return null;
+      const g2 = g.replace(new RegExp(PRICE.source, 'gi'), ' ').replace(/\s+/g, ' ');
+      const m = g2.match(/\b(?:buy|purchase|get myself)\s+(?:a |an |the |my |some )?(?:new |second-hand |used |little |small )?(.+?)(?:\s+(?:for|at|costing|by|before|this|next|with)\b|[,.(]|$)/i);
+      if (!m) return null;
+      const price = Math.round(numLoose(pm[1] || pm[2], 0));
+      let item = text(m[1].replace(/^(?:a |an |the |my |new )+/i, '').trim(), 40);
+      if (!item || item.length < 3 || /^(it|that|this|one|something)$/i.test(item) || price < 1000 || price > 2000000) return null;
+      const id = item.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
+      if (this.owns(id)) return null;
+      if (this.st.wallet - price < RENT * 7) { this._log(c, `· ${this.name} can't pay for the ${item} yet (${yen(price)}; wallet ${yen(this.st.wallet)})`); return null; }
+      const who = this.name || 'The resident', pr = this.st.identity?.gender === 'female' ? 'her' : this.st.identity?.gender === 'male' ? 'his' : 'their';
+      this._money(-price, 'purchase', item, c, { log: `· ${who} buys ${pr} ${item} for ${yen(price)} (goal reached: “${text(g, 80)}”) → ${yen(this.st.wallet)}` });
+      this._addPossession({ id, name: `${pr} ${item}`, since: c.gameTime, note: `bought on Day ${c.day} for ${yen(price)} (goal: ${text(g, 80)})`, price }, c);
+      this.mem.add({ t: c.gameTime, k: 'act', text: `Bought my ${item} for ${yen(price)}. It's mine now.`, imp: 7 });
+      return id;
+    } catch (e) { this._warn('purchase', e); return null; }
   }
 
   // ================================================================== catch-up
@@ -1140,30 +1396,37 @@ export class Mind {
     const last = this.mem.recent(1)[0];
     const gap = { hours: gapH, fromStamp: stamp(t0, c.day, c.dow), lastDoing: last ? text(last.text, 90) : '' };
 
-    // ---- apply the accounting
-    st.wallet = walletEst; st.lastRentDay = c.day;
-    st.money = { day: c.day, start: walletEst, earned: 0, spent: 0 };
     if (st.plan && st.plan.day !== c.day) st.plan = null;
 
     let j = null;
     if (gapH >= 4 && this._canCall('catchup')) { // a quick reload isn't worth a story; a real absence is
-      j = await this._ask('catchup', 'big', P.catchupMessages({ st, self, clock: c, gap, facts, coarse, optIds, forced }), { maxTokens: 1700, temperature: 0.85 });
+      j = obj(await this._ask('catchup', 'big', P.catchupMessages({ st, self, clock: c, gap, facts, coarse, optIds, forced }), { maxTokens: 1700, temperature: 0.85 }), ['summary', 'moments', 'needs']);
+      if (!Object.keys(j).length) j = null;
     }
     const tNow = this._clock().gameTime;
-    if (j && typeof j === 'object') {
-      const extra = clamp(Math.round(num(j.extra_spent, 0)), 0, Math.max(0, Math.min(15000, walletEst * 0.4)));
-      st.wallet -= extra;
+    // ---- apply the accounting (estimates, all through the ledger: the day in progress closes with the gap in 'other')
+    {
+      const extra = j ? clamp(Math.round(numLoose(j.extra_spent, 0)), 0, Math.max(0, Math.min(15000, walletEst * 0.4))) : 0;
+      const who = this.name || 'The resident';
+      this._money(wages, 'earned', 'wages while away', c);
+      this._money(-rent, 'rent', 'rent while away', c);
+      this._money(-(ordinary + extra), 'spent', 'meals and small things while away', c);
+      this._log(c, `· ${who} catch-up while away (${Math.round(gapH)} h${nights ? `, ${nights} night${nights > 1 ? 's' : ''}` : ''}, estimated): wages +${yen(wages)}, rent −${yen(rent)}, meals and small things −${yen(ordinary + extra)}${extra ? ` (incl. ${yen(extra)} extra remembered)` : ''} → ${yen(st.wallet)}`);
+      st.lastRentDay = c.day;
+      if (st.money.day !== c.day) { this._closeDay(c, ` (incl. ${Math.round(gapH)} h away)`); this._newDay(c.day); }
+    }
+    if (j) {
       if (j.summary) this.mem.add({ t: t1 - 0.02, k: 'gap', text: `(${Math.round(gapH)} h) ${text(j.summary, 230)}`, imp: 6 });
-      const moments = Array.isArray(j.moments) ? j.moments.slice(0, 5) : [];
+      const moments = listOf(j.moments, 5);
       moments.forEach((m, i) => {
         const tm = this._momentTime(m?.when, t0, t1, c) ?? t0 + ((i + 1) / (moments.length + 1)) * (t1 - t0);
-        const tx = text(m?.text, 200); if (tx) this.mem.add({ t: tm, k: 'act', text: tx, imp: clamp(num(m.importance, 4), 1, 9) });
+        const tx = text(typeof m === 'string' ? m : m?.text, 200); if (tx) this.mem.add({ t: tm, k: 'act', text: tx, imp: importance(m?.importance, 4, 1, 9) });
       });
       this.mem.list.sort((a, b) => a.t - b.t);
-      for (const p of (Array.isArray(j.people) ? j.people : []).slice(0, 4)) {
-        if (!p?.name) continue;
-        const ex = Object.values(st.rels).find((r) => r.name.toLowerCase() === String(p.name).toLowerCase());
-        upsertRel(st.rels, { key: ex?.key, name: p.name, how: p.how, feeling: num(p.feeling, ex?.feeling ?? 1), notes: p.notes }, tNow);
+      for (const p of listOf(j.people, 4)) {
+        const nm = text(p?.name, 40); if (!nm || typeof p !== 'object') continue;
+        const ex = Object.values(st.rels).find((r) => r.name.toLowerCase() === nm.toLowerCase());
+        upsertRel(st.rels, { key: ex?.key, name: nm, how: text(p.how, 80), feeling: feelingNum(p.feeling, ex?.feeling ?? 1), notes: text(p.notes, 160) }, tNow);
       }
       if (j.thought) this.mem.add({ t: tNow, k: 'thought', text: text(j.thought, 200), imp: 3 });
       this._log(c, `${this.name} — while away (${Math.round(gapH)} h): ${text(j.summary, 300)} [wallet ${yen(st.wallet)}]`);
@@ -1173,11 +1436,15 @@ export class Mind {
     }
     // ---- where they are now
     let where = asleep ? 'sleep' : atWork ? 'work' : null;
-    if (!where) { const w = String(j?.where_now || '').trim(); where = optIds.includes(w) ? w : (this._resolve(this._normSpec(w), opts)?.id || 'home'); }
-    const needs = j?.needs && typeof j.needs === 'object' ? j.needs : {};
+    if (!where) {
+      const w = text(j?.where_now, 60), cand = opts.filter((o) => optIds.includes(o.id));
+      where = closestOption(w, cand)?.id || this._resolve(this._normSpec(w), opts)?.id || 'home';
+      if (!optIds.includes(where) && where !== 'home') where = 'home';
+    }
+    const needs = obj(j?.needs);
     const n = {
-      hunger: clamp(num(needs.hunger, asleep ? 0.35 : 0.45), 0, 0.9), energy: clamp(num(needs.energy, asleep ? 0.35 : 0.65), 0.1, 1),
-      social: clamp(num(needs.social, 0.4), 0, 0.9), fun: clamp(num(needs.fun, 0.4), 0, 0.9),
+      hunger: clamp(unit(needs.hunger, asleep ? 0.35 : 0.45), 0, 0.9), energy: clamp(unit(needs.energy, asleep ? 0.35 : 0.65), 0.1, 1),
+      social: clamp(unit(needs.social, 0.4), 0, 0.9), fun: clamp(unit(needs.fun, 0.4), 0, 0.9),
     };
     try { this.body.teleport(where); } catch (e) { this._warn('teleport', e); }
     try { this.body.setNeeds(n); } catch (e) { this._warn('setNeeds', e); }
@@ -1212,8 +1479,15 @@ export class Mind {
     const job = this._self().job;
     const v = { work: `heads to work at ${job.place}`, home: 'goes home', sleep: 'goes to bed', eat: `goes to eat at ${name}`, cafe: name === job.place ? `sits down as a customer at ${name}` : `gets a coffee at ${name}`,
       shop: `browses ${name}`, yatai: 'grabs street food at a yatai', bench: 'sits on a bench', square: 'heads to the central square', park: 'walks in Sakura Linear Park', shrine: 'climbs to the shrine',
-      garden: 'goes to watch the koi', river: 'sits by the river', beach: 'goes to the beach', visit: `looks around "${name}"`, stay: 'stays put' }[k];
+      garden: 'goes to watch the koi', river: 'sits by the river', beach: 'goes to the beach', visit: `looks around "${name}"${this._bldgFacts(name)}`, stay: 'stays put' }[k];
     return v ? `${v} for ${num(a.hours, 1).toFixed(1)} h` : String(a.id);
+  }
+
+  /** ' (Shōtengai: Pixel-art Naruto watch list…)' — only what the town data says about the building. */
+  _bldgFacts(name) {
+    const b = name ? this._building(name) : null;
+    if (!b?.known) return '';
+    return ` (${[b.district, b.desc ? text(b.desc, 90) : null].filter(Boolean).join(': ')})`.replace(' ()', '');
   }
 
   _log(c, line) {

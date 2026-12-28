@@ -272,7 +272,7 @@ const KINDS = {
   pay: { label: 'Spending', color: '#c8432b' }, earn: { label: 'Wages', color: '#d9a521' }, talk: { label: 'Conversations', color: '#7d4e8c' },
   speech: { label: 'Spoken words', color: '#9a5fb0' }, reflect: { label: 'Reflections', color: '#b88a4a' }, thought: { label: 'Thoughts', color: '#a0743a' },
   plan: { label: 'Day plans', color: '#4b7fb8' }, story: { label: 'Story so far', color: '#8c6d3f' }, project: { label: 'Projects', color: '#3f8a7a' },
-  away: { label: 'While away', color: '#6b6b8a' }, system: { label: 'Server', color: '#7a7066' }, error: { label: 'Errors / quota', color: '#9a3a2a' }, other: { label: 'Other', color: '#8a7b6a' },
+  away: { label: 'While away', color: '#6b6b8a' }, scooter: { label: 'Scooter rides', color: '#e07a2e' }, rent: { label: 'Rent', color: '#a8452f' }, ledger: { label: 'Ledger', color: '#5a7a4a' }, system: { label: 'Server', color: '#7a7066' }, error: { label: 'Errors / quota', color: '#9a3a2a' }, other: { label: 'Other', color: '#8a7b6a' },
 };
 const L = { entries: [], bytes: 0, size: 0, me: 'Takeshi Moriyama', dec: new TextDecoder('utf-8'), rest: '' };
 
@@ -281,6 +281,10 @@ function classify(e) {
   let m;
   if (t.startsWith('[server]')) return (e.kind = 'system');
   if (t.startsWith('[groq]') || t.startsWith('[error]')) return (e.kind = 'error');
+  if (t.startsWith('[llm]')) return (e.kind = 'system');
+  if (t.startsWith('[ledger]')) { const w = t.match(/→ ¥([\d,]+)/); if (w) e.wallet = +w[1].replace(/,/g, ''); return (e.kind = 'ledger'); }
+  if ((m = t.match(/^· .+? pays rent ¥([\d,]+)/))) { e.amount = +m[1].replace(/,/g, ''); return (e.kind = 'rent'); }
+  if ((m = t.match(/^· .+? rides the scooter from (.+?) to (.+?) \((\d+) min\)/))) { e.from = m[1]; e.to = m[2]; e.mins = +m[3]; return (e.kind = 'scooter'); }
   if (t.startsWith('[genesis]')) return (e.kind = 'system');
   if (t.startsWith('[body]')) return (e.kind = 'system');
   if (t.startsWith('story so far:')) return (e.kind = 'story');
@@ -380,6 +384,8 @@ function aggregate() {
   for (const e of E) {
     if (e.kind === 'earn') { A.earned += e.amount; bump(A.hours, hourKey(e.ts), 'earn', e.amount); }
     else if (e.kind === 'pay') { A.spent += e.amount; addMap(A.spend, e.place, e.amount); bump(A.hours, hourKey(e.ts), 'spend', e.amount); const p = place(A, e.place); p.spent += e.amount; }
+    else if (e.kind === 'rent') { A.spent += e.amount; addMap(A.spend, 'Rent', e.amount); bump(A.hours, hourKey(e.ts), 'spend', e.amount); }
+    else if (e.kind === 'scooter') A.scooter = (A.scooter || 0) + 1;
     else if (e.kind === 'tram') { A.tram++; A.spent += e.amount; addMap(A.spend, 'Tram fares', e.amount); bump(A.hours, hourKey(e.ts), 'spend', e.amount); }
     else if (e.kind === 'arrive') { const p = place(A, e.place); p.n++; if (e.mins != null) { p.mins += e.mins; p.mn++; } p.last = e.ts; }
     else if (e.kind === 'talk' && e.start) { A.talks++; addMap(A.talk, e.person, 1); }
@@ -411,7 +417,7 @@ function renderStats(A) {
     [E.length.toLocaleString(), 'moments in the log'],
     [A.decisions.toLocaleString(), 'decisions made'],
     [yen(A.earned), 'earned at work (logged)'],
-    [yen(A.spent), `spent at shops & on trams (logged) · plus rent ≈ ${yen(2000 * Math.max(0, gdays))} (¥2,000 a night, charged at midnight, not logged)`],
+    [yen(A.spent), `spent (logged: shops, trams${A.spend.has('Rent') ? ', rent' : ''}) · rent is ¥2,000 a night (≈ ${yen(2000 * Math.max(0, gdays))} over his life; logged since 28 Dec)`],
     [Object.keys(m?.rels || {}).length.toString(), `people he knows · ${A.talks.toLocaleString()} conversations`],
     [(m?.mem?.length ?? 0).toString(), `memories kept · ${A.projects.size} projects explored`],
   ];
@@ -506,11 +512,12 @@ const T = { ppl: {}, pl: {}, pr: {}, mem: {} };
 function feelBar(f) { f = Math.max(-5, Math.min(5, f || 0)); const w = Math.abs(f) * 5, l = f >= 0 ? 50 : 50 - w; return `<span class="feel"><i style="left:${l}%;width:${w}%;background:${feelColor(f)}"></i></span><span class="mono">${f > 0 ? '+' : ''}${f}</span>`; }
 const gstamp = (t) => (t == null ? '' : `Day ${Math.floor(t / 24) + 1} · ${hhmm(t - Math.floor(t / 24) * 24)}`);
 function renderPeople() {
-  const q = $('pplQ').value.toLowerCase(), rels = Object.values(S.mind?.rels || {});
-  $('pplCount').textContent = rels.length + ' people';
+  const live = Object.values(S.mind?.rels || {}), arch = (S.archive || []).filter((a) => a.kind === 'person' && !live.some((r) => r.key === a.item.key)).map((a) => ({ ...a.item, archived: a.wall }));
+  const q = $('pplQ').value.toLowerCase(), rels = [...live, ...arch];
+  $('pplCount').textContent = live.length + ' people' + (arch.length ? ` · ${arch.length} archived` : '');
   const rows = rels.filter((r) => !q || JSON.stringify(r).toLowerCase().includes(q));
   table('pplT', [
-    { k: 'name', label: 'Name', sort: true, html: (r) => `<b>${esc(r.name)}</b>${r.coworker ? ' <span class="tag">coworker</span>' : ''}${r.occupation ? `<br><span class="muted">${esc(r.occupation)}</span>` : ''}` },
+    { k: 'name', label: 'Name', sort: true, html: (r) => `<b>${esc(r.name)}</b>${r.coworker ? ' <span class="tag">coworker</span>' : ''}${r.archived ? ' <span class="tag">archived</span>' : ''}${r.occupation ? `<br><span class="muted">${esc(r.occupation)}</span>` : ''}` },
     { k: 'how', label: 'How he knows them', html: (r) => esc(r.how || '') },
     { k: 'feeling', label: 'Feeling', html: (r) => feelBar(r.feeling) },
     { k: 'talks', label: 'Talks', num: true, html: (r) => (r.talks || 0).toLocaleString() },
@@ -546,12 +553,13 @@ function renderMind() {
   renderMem();
 }
 function renderMem() {
-  const mem = S.mind?.mem || [], q = $('memQ').value.toLowerCase(), k = $('memK').value;
-  $('memCount').textContent = `· ${mem.length}`;
+  const arch = (S.archive || []).filter((a) => a.kind === 'memory').map((a) => ({ ...a.item, archived: a.wall }));
+  const mem = [...(S.mind?.mem || []), ...arch], q = $('memQ').value.toLowerCase(), k = $('memK').value;
+  $('memCount').textContent = `· ${(S.mind?.mem || []).length} in mind${arch.length ? ` · ${arch.length} archived (let go of, kept here)` : ''}`;
   const KL = { refl: 'reflection', day: 'day', thought: 'thought' };
   table('memT', [
     { k: 't', label: 'When (game)', sort: true, html: (r) => `<span class="mono">${gstamp(r.t)}</span>` },
-    { k: 'k', label: 'Kind', html: (r) => `<span class="tag">${esc(KL[r.k] || r.k)}</span>` },
+    { k: 'k', label: 'Kind', html: (r) => `<span class="tag">${esc(KL[r.k] || r.k)}</span>${r.archived ? ' <span class="tag" title="no longer in his working memory; archived ' + esc(r.archived) + '">archived</span>' : ''}` },
     { k: 'imp', label: 'Weight', num: true, html: (r) => '●'.repeat(Math.round((r.imp || 0) / 2)) + `<span class="muted"> ${r.imp ?? ''}</span>` },
     { k: 'text', label: 'Memory', html: (r) => esc(r.text) },
   ], mem.filter((r) => (!k || r.k === k) && (!q || r.text.toLowerCase().includes(q))), T.mem, renderMem);
@@ -710,7 +718,7 @@ function setLive(ok, text) { $('live').classList.toggle('on', ok); $('liveText')
 async function boot() {
   try {
     $('lt').textContent = 'the mind';
-    const mm = await getJSON('/api/brain/mind'); S.mind = mm.mind; S.body = mm.body; S.presence = mm.presence; L.me = mm.presence?.resident?.name || L.me;
+    const mm = await getJSON('/api/brain/mind'); S.mind = mm.mind; S.body = mm.body; S.presence = mm.presence; L.me = mm.presence?.resident?.name || L.me; await getArchive();
     $('lt').textContent = 'the life log';
     await fetchLog((f) => { $('lp').style.width = (f * 100).toFixed(0) + '%'; $('lt').textContent = `the life log · ${(L.bytes / 1048576).toFixed(1)} of ${(L.size / 1048576).toFixed(1)} MB`; });
     L.entries.forEach((e) => (e.fresh = false));
@@ -734,7 +742,8 @@ async function pollLog() {
     }
   } catch { /* next time */ } finally { logBusy = false; }
 }
-async function pollMind() { try { const mm = await getJSON('/api/brain/mind'); S.mind = mm.mind; S.body = mm.body; S.presence = mm.presence; renderMind(); renderPeople(); buildGraph(); chartsDue = true; } catch {} }
+async function getArchive() { try { S.archive = (await getJSON('/api/brain/archive')).items || []; } catch { S.archive ||= []; } }
+async function pollMind() { try { const mm = await getJSON('/api/brain/mind'); S.mind = mm.mind; S.body = mm.body; S.presence = mm.presence; await getArchive(); renderMind(); renderPeople(); buildGraph(); chartsDue = true; } catch {} }
 
 // export: the raw log.txt straight from the server (every line since genesis, up to the moment you click)
 for (const id of ['expTop', 'expLog']) { const a = $(id); a.href = `${API}/api/brain/log.txt`; a.addEventListener('click', () => setTimeout(updateExport, 100)); }

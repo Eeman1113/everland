@@ -28,6 +28,9 @@ const SAVE_EVERY = 20;             // real seconds
 const TALK_EVERY = 25;             // real seconds between attempts to start a conversation
 const CHAT_MAX_H = 1.2;            // safety: a conversation never holds people longer than this (game h)
 const WALK_MS = 1.9;               // walking speed (m/s, real time)
+const SCOOTER_MIN_M = 80;          // local brain: trips shorter than this are walked even with a scooter at home
+const DEBUG_HOLD_MS = 4 * 60e3;    // debugTravel / debugRide: the watched feed may not redirect them for this long
+const debugOk = () => { try { return !!import.meta.env?.DEV || /[?&]debug\b/.test(location.search); } catch { return false; } };
 const PRICE = { eat: [600, 1400], cafe: [450, 650], shop: [500, 3000], yatai: [350, 600], kiosk: [300, 300] };
 const PAID = new Set(['eat', 'cafe', 'shop', 'yatai', 'kiosk']);
 const OPTION_KINDS = { work: 'work', home: 'home', sleep: 'sleep', yatai: 'yatai', bench: 'bench', square: 'square', park: 'park', shrine: 'shrine', garden: 'garden', river: 'river', beach: 'beach', stay: 'stay' };
@@ -173,6 +176,7 @@ export class Resident {
       }
     }
     if (this.ready) { try { this.mind.update(dt); } catch (e) { console.warn('[resident] mind.update', e); } }
+    this.followTravelMode(a);
     if ((this.saveT -= dt) <= 0) { this.saveT = SAVE_EVERY; this.flush(); }
     // midnight: a new day (the Mind charges rent / reflects on its own clock)
     if (this.lastDay !== this.mgr.day) { this.lastDay = this.mgr.day; }
@@ -255,7 +259,7 @@ export class Resident {
     if (this.chat) doing = `talking with ${this.chat.b.name}`;
     else if (a.state === 'riding') doing = a.sky ? 'riding the Hana Line' : `riding the tram (line ${a.tram?.line || 1}) to ${a.rideTo?.name || 'the next stop'}`;
     else if (a.state === 'waiting') doing = a.activity === 'tram' ? `waiting for the tram at ${a.waitFor?.from?.name || 'the stop'}` : a.activity === 'hana' ? 'waiting on a Hana Line platform' : 'waiting';
-    else if (a.state === 'walking') doing = a.blocked ? 'waiting at a level crossing' : `walking to ${this.placeName(a.goal)}`;
+    else if (a.state === 'walking') doing = a.blocked ? 'waiting at a level crossing' : `${a.ride === 'scooter' ? 'riding the scooter' : 'walking'} to ${this.placeName(a.goal)}`;
     else if (a.goal?.kind === 'think') doing = 'standing still for a moment';
     else doing = `${(ACTIVITY_LABEL[a.activity] || a.activity || 'idle').toLowerCase()} — ${this.placeName(a.goal)}`;
     const where = a.state === 'indoors' || (a.state === 'activity' && a.goal?.kind !== 'think') ? `${this.placeName(a.goal)}, ${districtName(a.pos.x, a.pos.z)}` : districtName(a.pos.x, a.pos.z);
@@ -377,6 +381,7 @@ export class Resident {
   /** Start doing something now (interrupting what's under way where that's possible). */
   act(action) {
     const a = this.agent;
+    if (this.debugUntil && Date.now() < this.debugUntil) return false; // a debug trip under way (debugTravel / debugRide)
     // mid-journey (riding, boarding, on a raised Hana platform, a scripted step) the trip has to finish first
     if (a.state === 'riding' || a.plat || a.scripted || (a.state === 'walking' && a.then !== 'arrive') || (a.state === 'waiting' && a.activity !== 'tram')) return false;
     if (!this.goalFor(action, a)) return false; // validate (cheap; rebuilt in goal())
@@ -452,6 +457,90 @@ export class Resident {
     if (a.view) { m.views.release(a.view); a.view = null; }
     g.paid = true; m.beginActivity(a, g);
     return true;
+  }
+
+  // ------------------------------------------------------------------ the scooter (AgentManager draws it)
+  /** Do they own a scooter? Local: the Mind's possessions. Watched: the feed's travel legs / possessions. Latches. */
+  hasScooter() {
+    if (this._ownsScooter) return true;
+    const pr = this.mind?.p?.resident || this.presence?.resident; // (watched: the latest presence feed)
+    const own = this.debugMode === 'scooter' || this.travelMode === 'scooter' || !!this.mind?.owns?.('scooter')
+      || !!pr?.possessions?.some?.((x) => (x?.id ?? x) === 'scooter');
+    return (this._ownsScooter = own);
+  }
+
+  /** Does the trip to `dest` go by scooter? (AgentManager.travel asks; true → the A* route at scooter pace.)
+   *  Watched: whatever the server's current leg says (`this.travelMode`, set by Watcher.js from the presence legs).
+   *  Local: they own one and it's further than SCOOTER_MIN_M. A debug override (debugTravel) wins over both. */
+  rideScooter(a, dest) {
+    const d = Math.hypot(dest.x - a.pos.x, dest.z - a.pos.z); if (d < 20) return false;
+    if (this.debugMode) return this.debugMode === 'scooter';
+    if (this.url) return this.travelMode === 'scooter'; // watching a hosted resident: the server decides
+    return d >= SCOOTER_MIN_M && !!this.mind?.owns?.('scooter');
+  }
+
+  /** Step multiplier while on the scooter. Watched: 1 — Watcher.js already sets a.speed to scooter pace from the
+   *  server's leg (so it isn't applied twice); local / debug trips: AgentManager's SCOOTER_MUL (null → default). */
+  scooterPace() { return this.url && !this.debugMode ? 1 : null; }
+
+  /** Watched: the feed may say "scooter" after the walk was already planned (or while waiting at a stop): get on. */
+  followTravelMode(a) {
+    if (a.patient && (a.state === 'activity' || a.state === 'indoors')) { a.patient = false; if (this.debugMode === 'ride') this.debugMode = null; } // a debug ride is over
+    if (!this.url || this.travelMode !== 'scooter' || this.debugMode || a.ride === 'scooter') return;
+    if (a.state === 'walking' && a.then === 'arrive' && !a.scripted && !a.hop && !a.legs?.length) a.ride = 'scooter';
+    else if (a.state === 'waiting' && (a.activity === 'tram' || a.activity === 'bus')) this.mgr.abandonWait(a); // walks on → the line above
+  }
+
+  // ------------------------------------------------------------------ dev-only hooks (vite dev, or ?debug)
+  /** __lala.resident.debugTravel('scooter' | 'walk' | null, optionId?) — force the travel mode (null = back to normal)
+   *  and, with a mode, send them on a trip now (default: the furthest place on their options list). */
+  debugTravel(mode = 'scooter', optionId = null) {
+    if (!debugOk()) return 'dev only';
+    const a = this.agent, m = this.mgr; if (!a) return 'no resident';
+    this.debugMode = mode || null; if (!mode) { this.debugUntil = 0; return 'travel mode back to normal'; }
+    if (a.state === 'riding' || a.plat) return 'on a train / tram: try again when they are off';
+    const opts = this.options().filter((o) => o.id !== 'stay' && o.id !== 'sleep');
+    const pick = optionId ? opts.find((o) => o.id === optionId) : opts.sort((p, q) => q.minutes - p.minutes)[0];
+    const g = pick && this.goalFor({ id: pick.id, hours: 0.5 }, a); if (!g) return `no such option: ${optionId}`;
+    if (this.chat) this.endChat('left');
+    a.legs = []; a.waitFor = null; a.scripted = false; a.hop = null; a.slot = null; a.state = 'idle';
+    this.debugUntil = Date.now() + DEBUG_HOLD_MS;
+    m.travel(a, g);
+    return `${mode} → ${pick.label} (${Math.round(Math.hypot(a.pos.x - (g.spot || g.poi.pos).x, a.pos.z - (g.spot || g.poi.pos).z))} m)`;
+  }
+
+  /** __lala.resident.debugRide('tram' | 'hana', { teleport }) — ride the nearest tram line (or the Hana Line) a few
+   *  stops, seated inside; with teleport (default) they start at the stop. Waits as long as it takes. */
+  debugRide(kind = 'tram', { teleport = true } = {}) {
+    if (!debugOk()) return 'dev only';
+    const a = this.agent, m = this.mgr, V = THREE.Vector3; if (!a) return 'no resident';
+    if (a.state === 'riding') return 'already riding';
+    if (this.chat) this.endChat('left');
+    a.legs = []; a.waitFor = null; a.scripted = false; a.hop = null; a.slot = null; a.plat = null; a.ride = null; this.debugMode = 'ride'; // (not by scooter)
+    this.debugUntil = Date.now() + DEBUG_HOLD_MS;
+    const place = (x, z) => { if (!teleport) return; a.pos.set(x, 0, z); a.prev.copy(a.pos); a.state = 'idle'; };
+    if (kind === 'hana') {
+      const H = m.hanaInfo(); if (!H) return 'no Hana Line';
+      const A = H.reduce((b, h) => (Math.hypot(h.st.x - a.pos.x, h.st.z - a.pos.z) < Math.hypot(b.st.x - a.pos.x, b.st.z - a.pos.z) ? h : b), H[0]);
+      const L = this.world.sky.path.length, fwd = (h) => (((h.st.s - A.st.s) % L) + L) % L;
+      const B = H.filter((h) => h !== A).sort((p, q) => fwd(p) - fwd(q))[0], dir = 1;
+      const endOf = (h, p) => h.sides[dir].ends.reduce((b, e) => (Math.hypot(e.foot[0] - p.x, e.foot[1] - p.z) < Math.hypot(b.foot[0] - p.x, b.foot[1] - p.z) ? e : b));
+      const eA = endOf(A, a.pos), eB = endOf(B, new V(B.st.x, 0, B.st.z));
+      place(eA.foot[0], eA.foot[1]); a.patient = true;
+      a.goal = { kind: 'think', poi: { pos: new V(eB.foot[0], 0, eB.foot[1]) }, duration: 0.3, optionId: 'debug' };
+      a.legs = [{ type: 'hana', A, B, dir, eA, eB }, { type: 'walk' }];
+      m.requestPath(a, eA.foot[0], eA.foot[1], 'hanaEnter');
+      return `Hana Line ${A.st.name} → ${B.st.name}`;
+    }
+    const stops = this.world.pois.tramStop.filter((s) => (s.line ?? 1) === 1); if (!stops.length) return 'no tram stops';
+    const A = stops.reduce((b, s) => (s.pos.distanceTo(a.pos) < b.pos.distanceTo(a.pos) ? s : b), stops[0]);
+    const B = stops.filter((s) => s !== A && s.pos.distanceTo(A.pos) > 60).sort((p, q) => p.pos.distanceTo(A.pos) - q.pos.distanceTo(A.pos))[0] || stops.find((s) => s !== A);
+    place(A.pos.x, A.pos.z); a.patient = true;
+    a.goal = { kind: 'think', poi: { pos: B.pos.clone() }, duration: 0.3, optionId: 'debug' };
+    a.legs = [{ type: 'tram', from: A, to: B }, { type: 'walk', dest: B.pos.clone() }];
+    const w = m.claim(a, A.pos.x, A.pos.z, 'tram') || A.pos;
+    m.requestPath(a, w.x, w.z, 'tramwait');
+    return `tram ${A.name} → ${B.name}`;
   }
 
   setNeeds(n) { for (const k of ['hunger', 'energy', 'social', 'fun']) if (Number.isFinite(n?.[k])) this.agent.needs[k] = Math.max(0, Math.min(1, n[k])); }

@@ -57,8 +57,9 @@ export function tramModel(livery = 0, L = 12.5) {
   const W = 2.4, nWin = Math.floor((L - 1.6) / 2 / 1.08);
   box(g, W, 0.5, L, dark, 0, 0.25, 0);                // under-frame
   box(g, W, 1.1, L, bandM, 0, 0.75, 0);               // lower band
-  box(g, W, 1.25, L - 0.4, body, 0, 1.85, 0);         // window belt
-  box(g, W - 0.1, 0.9, L - 0.6, glowMat('#ffe7b8', 1.4, { base: '#334048', day: 0.0 }), 0, 2.05, 0).scale.x = W + 0.02;
+  box(g, W, 1.25, L - 0.4, body, 0, 1.85, 0).name = 'belt'; // window belt (hidden while the resident rides: see-through)
+  const glass = box(g, W - 0.1, 0.9, L - 0.6, glowMat('#ffe7b8', 1.4, { base: '#334048', day: 0.0 }), 0, 2.05, 0);
+  glass.scale.x = W + 0.02; glass.name = 'windows'; // (AgentManager.seeThrough: clear while the resident rides inside)
   for (let i = -nWin; i <= nWin; i++) box(g, W + 0.04, 0.95, 0.12, body, 0, 2.0, i * 1.08);
   box(g, W, 0.35, L - 0.2, bandM, 0, 3.1, 0);
   box(g, W - 0.3, 0.25, L - 1.2, mat('#d9d4c4'), 0, 3.45, 0);  // roof

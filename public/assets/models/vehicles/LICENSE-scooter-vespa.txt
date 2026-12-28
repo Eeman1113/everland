@@ -1,0 +1,12 @@
+"Vespa" — by Jasmine Roberts, via Poly Pizza
+
+	Model page : https://poly.pizza/m/blGLclvvdEM (posted Jan 24, 2019)
+	Download   : https://static.poly.pizza/b771a0df-3c43-42a9-b0dd-6e3d10a83b31.glb (the page's own download link)
+
+	License: Creative Commons Attribution 3.0 (CC BY 3.0)
+	https://creativecommons.org/licenses/by/3.0/
+	Attribution required: "Vespa" by Jasmine Roberts (https://poly.pizza/m/blGLclvvdEM), CC BY 3.0.
+
+File in this folder derived from it (scripts/convert-scooter.mjs) — changes were made:
+	scooter.glb  ← "Vespa" (GLB)  re-centred on the ground (+z forward), scaled to 1.6 m long, materials renamed and
+	             re-coloured (pale sage body, dark seat & tyres, cream lamp, steel bars); geometry otherwise unchanged

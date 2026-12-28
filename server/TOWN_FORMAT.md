@@ -49,12 +49,32 @@ world is deterministic, so it doesn't drift. All positions are metres (x east, z
     "to":   { "x": -80.8, "z": -3.9 },        // where they are going / are
     "departT": 38.9, "arriveT": 39.4,         // game hours: trip start / arrival (state walking/riding between them)
     "untilT": 41.6,                           // activity end (game h)
-    "indoors": true
+    "indoors": true,
+    "legs": null | [                          // the trip under way, leg by leg (game h); unknown modes → treat as walking
+      { "mode": "walk",    "from": {…}, "to": {…}, "t0": 38.9,  "t1": 38.91 },
+      { "mode": "scooter", "from": {…}, "to": {…}, "t0": 38.91, "t1": 38.935, "vehicle": "scooter" },
+      { "mode": "walk",    "from": {…}, "to": {…}, "t0": 38.935, "t1": 38.945 }
+      // a tram trip: walk → { "mode": "wait", "at": "Kōen" } → { "mode": "ride", "line": "tram 3", "fromStop", "toStop", "cost": 180 } → walk
+    ],
+    "travelMode": null | "walk" | "tram" | "scooter",   // the whole trip's mode (null when not travelling)
+    "legMode": null | "walk" | "wait" | "ride" | "scooter"  // the leg under way (state "riding" on a ride or scooter leg)
   },
   "chat": null | { "with": 6, "name": "Lena Watanabe" },
   "bubbles": [ { "who": "me" | 6, "name": "Takeshi Moriyama", "text": "…", "t": 39.50, "untilMs": 1797500740000 } ]  // last few lines
 }
 ```
+## Travel (how long trips take; `abstract-body.mjs` header has the full model)
+Trips are timed in **game** time (1 game hour = 30 real s), for the town the miniature depicts: map metres × 3 = lived
+metres, × 1.3 for streets. Walking 4.5 km/h + 1 min at the doors; trams on a timetable (line 1 a one-way loop every
+6 min, line 3 both ways every 8 min, ~25 km/h + 0.5 min per stop, ¥180), taken only when that saves ≥ 2 min and ≥ 10 %;
+his own scooter (when the mind's `possessions()` has one; not in the rain; trips ≥ 60 map m) ~24 km/h + 2 min of
+parking/helmet. Door to door 1–25 game min (home ⇄ Ramen Hoshi: 5 min on foot, 3 by scooter). The `minutes` in the
+mind's options come from the same planner. Events: `boarded` / `alighted` (tram), `rode`
+(`{ type: 'rode', vehicle: 'scooter', from, to, minutes, text }`, once per scooter trip), `arrived` (`minutes`, `mode`).
+
+The browser acts the trip out with real A* walking, much slower than game time: `src/mind/Watcher.js` keeps up
+(out of sight: it finishes the trip once the server has arrived; followed / in view: a brisk pace, then a quick fade).
+
 `GET /api/brain/world` → `{ clock }` only (cheap, for clock sync). `GET /api/brain/health` → `{ ok, mode: "hosted" }`.
 Everything else (`/chat`, `/state`, `/log`, `/budget`) is **not** exposed by the hosted server: the Groq
 proxy is called in-process by the mind.

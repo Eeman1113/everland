@@ -127,6 +127,9 @@ everland stands on the generous work of many people. Thank you.
 - **Poly by Google** — CC-BY 3.0, via Poly Pizza: "Factory" ([fCiJW5Qdgbf](https://poly.pizza/m/fCiJW5Qdgbf)),
   "Factory" ([fYFSfCNjt4X](https://poly.pizza/m/fYFSfCNjt4X)), "Factory" ([3mmIBtmmkkW](https://poly.pizza/m/3mmIBtmmkkW)).
 - **Robert Schlyter** — CC-BY 3.0, via Poly Pizza: "Factory" ([5nv98CqGjqR](https://poly.pizza/m/5nv98CqGjqR)).
+- **Jasmine Roberts** — CC-BY 3.0 ([licence](https://creativecommons.org/licenses/by/3.0/)), via Poly Pizza: "Vespa"
+  ([blGLclvvdEM](https://poly.pizza/m/blGLclvvdEM)) is the resident's scooter, re-centred, scaled and re-coloured by
+  `scripts/convert-scooter.mjs`.
 
 ### Ocean & beach models (via [Poly Pizza](https://poly.pizza) and Kenney)
 - **Kenney** — Watercraft Kit & Pirate Kit (ships, boats, buoys, piers, palms, rocks) — CC0 1.0.

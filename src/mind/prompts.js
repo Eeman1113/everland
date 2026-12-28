@@ -1,6 +1,6 @@
 // Prompt builders for the Mind. Everything the model reads is written from inside the resident's life:
 // no meta framing reaches their thoughts, and every spoken line is checked again by util.speech().
-import { DAY_NAMES, hhmm, yen, stamp, clamp } from './util.js';
+import { DAY_NAMES, hhmm, yen, stamp, clamp, text } from './util.js';
 import { feelingWord } from './memory.js';
 
 // ------------------------------------------------------------------ shared cards
@@ -28,6 +28,7 @@ export function selfCard(st, self) {
   ];
   if (id.likes?.length) lines.push(`Likes: ${id.likes.join(', ')}. Dislikes: ${(id.dislikes || []).join(', ') || '—'}.`);
   if (id.quirks?.length) lines.push(`Habits: ${id.quirks.join('; ')}.`);
+  if (st.possessions?.length) lines.push(`Things I own: ${st.possessions.map((p) => `${String(p.name || p.id).replace(/^(his|her|their) /i, 'my ')}${Number.isFinite(+p.since) ? ` (since day ${Math.floor(+p.since / 24) + 1})` : ''}`).join(', ')}.`);
   if (st.beliefs?.length) lines.push(`What I believe about myself and my life:\n${st.beliefs.map((b) => `- ${b}`).join('\n')}`);
   const goals = (st.goals || []).filter((g) => g.status === 'active');
   if (goals.length) lines.push(`What I'm working towards:\n${goals.map((g) => `- ${g.text} (${Math.round(g.progress || 0)}%${g.next ? `; next: ${g.next}` : ''})`).join('\n')}`);
@@ -86,8 +87,14 @@ export function catalogCard(places, extra = []) {
   const ids = Object.values(places).filter((p) => p.kind !== 'visit' && p.kind !== 'stay').slice(0, 30).map((p) => `${p.id}${p.cost ? ` (${yen(p.cost)})` : ''}`);
   const lines = [ids.join(', ')];
   if (extra.length) lines.push(`also on the shōtengai: ${extra.join(', ')}`);
-  lines.push('generic: eat (any eatery, ¥600–1,400), cafe (¥450–650), shop (¥500–3,000), yatai (street-food stall, ~¥450), beach (fine weather), visit (look around one of the town\'s workshops/studios, free)');
+  lines.push('generic: eat (any eatery, ¥600–1,400), cafe (¥450–650), shop (¥500–3,000), yatai (street-food stall, ~¥450), beach (fine weather), visit:<building> (look around one of the buildings listed below, free)');
   return lines.join('\n');
+}
+
+/** Real buildings to look around, each with what it really is (from the town's data; nothing made up). */
+export function buildingsCard(list = []) {
+  if (!list.length) return '';
+  return list.map(({ b, minutes }) => `- visit:${b.name} — ${b.district || 'in town'}${minutes ? `, ${minutes} min away` : ''}: ${b.desc ? text(b.desc, 100) : `a ${b.language ? `${b.language} ` : ''}place I don't know much about`}${b.topics?.length ? ` (${b.topics.slice(0, 3).join(', ')})` : ''}`).join('\n');
 }
 
 // ------------------------------------------------------------------ identity (first boot)
@@ -139,9 +146,11 @@ ${memoriesCard(mems, c)}
 ## Task: plan the rest of today
 ${wakeNote} ${workday ? `It's a work day: shift ${hhmm(self.job.shift[0])}–${hhmm(self.job.shift[1])} at ${self.job.place} (you're expected on time; a 30–45 min lunch break around noon, cheap food nearby). ` : 'It\'s my day off. '}I usually go to bed around ${hhmm(st.identity.bedtime ?? 23)}.
 Places I know (ids):
-${catalog}
-Plan from now until bedtime in 5–10 blocks, like a real person would: errands, meals, rest, people, the things I love, my goals, my money. Not every hour needs to be filled with something new; staying home is fine. Use the ids above ("work", "eat:<place>", "visit", "home", "sleep"...). End with "sleep".
-JSON: {"thought":"waking-up thoughts, 1-2 sentences","mood":"one word","focus":"the one thing that matters today","blocks":[{"from":"HH:MM","to":"HH:MM","do":"<id>","intent":"why, ≤ 10 words","say":null or "something I might mutter when starting it, in English, ≤ 50 chars"}]}` },
+${catalog}${ctx.buildings ? `
+Buildings I could look around (what each one really is):
+${ctx.buildings}` : ''}
+Plan from now until bedtime in 5–10 blocks, like a real person would: errands, meals, rest, people, the things I love, my goals, my money. Not every hour needs to be filled with something new; staying home is fine. Use the ids above ("work", "eat:<place>", "visit:<building>", "home", "sleep"...). A visit names one building from the list and its intent is about what that building really is. End with "sleep".
+JSON (types matter): {"thought": string (1-2 sentences, waking-up thoughts), "mood": string (one word), "focus": string (the one thing that matters today), "blocks": [{"from": "HH:MM" (24-hour clock), "to": "HH:MM" (24-hour clock), "do": string (an id from above), "intent": string (why, ≤ 10 words), "say": null or string (something I might mutter when starting it, English, ≤ 50 chars)}]}` },
   ];
 }
 
@@ -163,13 +172,13 @@ ${reason}
 What I could do now:
 ${optionsCard(opts)}
 Choose as myself. Keep to the plan unless there's a real reason; mind my body and my money.
-JSON: {"thought":"1-2 private sentences","choice":"<an id from the list, exactly>","hours":<how long to stay there, 0.25-4>,"say":null or "a short line I'd say out loud in English, ≤ 60 chars (only if natural)"}` },
+JSON (types matter): {"thought": string (1-2 private sentences), "choice": string (one id from the list, copied exactly, e.g. "home"), "hours": number (how long to stay, 0.25 to 4 — a duration like 1.5, NOT a clock time), "say": null or string (a short line I'd say out loud in English, ≤ 60 chars, only if natural)}` },
   ];
 }
 
 // ------------------------------------------------------------------ reflection (going to bed)
 export function reflectMessages(ctx) {
-  const { st, self, clock: c, today, money, people } = ctx;
+  const { st, self, clock: c, today, money, people, recentJournals = [], overused = [] } = ctx;
   const goals = (st.goals || []).filter((g) => g.status === 'active').map((g, i) => `g${i + 1}. ${g.text} (${Math.round(g.progress || 0)}%)`).join('\n') || '(none)';
   return [
     { role: 'system', content: systemSelf(st.identity) },
@@ -177,20 +186,22 @@ export function reflectMessages(ctx) {
 
 ## Today, ${c.dayName} (day ${c.day})
 ${today.map((m) => `${hhmm(m.t % 24)} · ${m.text}`).join('\n') || '(a quiet day, nothing much)'}
-Money: ${yen(money.start)} this morning, earned ${yen(money.earned)}, spent ${yen(money.spent)}, rent ${yen(2000)} tonight → about ${yen(money.end)}.
+Money: ${yen(money.start)} this morning, earned ${yen(money.earned)}, spent ${yen(money.spent)}, rent ${yen(2000)} ${money.rentPaid ? 'paid at midnight' : 'tonight'} → about ${yen(money.end)}.
 My goals:
 ${goals}
 People I know:
 ${people || '(nobody in particular yet)'}
 
+${recentJournals.length ? `What I wrote in bed the last few nights:\n${recentJournals.map((x) => `- ${x}`).join('\n')}\n` : ''}
 ## Task: lying in bed, thinking back over the day
 Write a few honest journal lines, then update what I know about myself, my goals and the people in my life. Keep what's still true, change what today changed, be specific.
-JSON: {"journal":"3-5 sentences, first person","day_summary":"one line: the day in a nutshell","insights":[{"text":"a realisation about myself, someone, or my life","importance":1-10}],
-"beliefs":["≤ 6 short first-person beliefs (revise old ones)"],
-"goals":[{"text":"…","status":"active|done|abandoned","progress":0-100,"next":"next small step"}],
-"people":[{"key":"key from the list, or a new name","name":"…","how":"how I know them","feeling":-5..5,"notes":"what I know/feel, ≤ 20 words"}],
-"story":"my story so far, one paragraph ≤ 120 words, first person, updated with today",
-"tomorrow":"one line about tomorrow"}` },
+Write about what was particular to today (a person, a word someone said, a small change, a number) rather than repeating the last nights' entries; an ordinary day is fine, just say what made this one this one.${overused.length ? ` Words I've leaned on a lot lately (use them only if they really matter today): ${overused.join(', ')}.` : ''}
+JSON (types matter): {"journal": string (3-5 sentences, first person), "day_summary": string (one line: the day in a nutshell), "insights": [{"text": string (a realisation about myself, someone, or my life), "importance": integer 1-10}],
+"beliefs": [string] (≤ 6 short first-person beliefs; revise old ones),
+"goals": [{"text": string, "status": "active" | "done" | "abandoned", "progress": integer 0-100, "next": string (next small step)}],
+"people": [{"key": string (key from the list, or a new name), "name": string, "how": string (how I know them), "feeling": number -5 to 5, "notes": string (what I know/feel, ≤ 20 words)}],
+"story": string (my story so far, one paragraph ≤ 120 words, first person, updated with today),
+"tomorrow": string (one line about tomorrow)}` },
   ];
 }
 
@@ -209,7 +220,7 @@ ${facts.join('\n')}
 ## Task: remember what I did in between${coarse ? ' (it was a while — summarise broadly, a few highlights only)' : ''}
 Plausible, ordinary, consistent with my job, days off, money and goals. Small moments are best.
 ${forced ? `Right now I'm ${forced}.` : `Where am I now? one of: ${optIds.join(', ')}`}
-JSON: {"summary":"2-4 sentences, first person","moments":[{"when":"Day HH:MM","text":"first person, one sentence","importance":1-10}],"extra_spent":<yen spent beyond the ordinary, 0 if none>,"people":[{"name":"…","how":"…","feeling":-5..5,"notes":"…"}],${forced ? '' : '"where_now":"<id>",'}"needs":{"hunger":0-1,"energy":0-1,"social":0-1,"fun":0-1},"thought":"what's on my mind right now"}` },
+JSON (types matter): {"summary": string (2-4 sentences, first person), "moments": [{"when": string ("Mon 14:30"), "text": string (first person, one sentence), "importance": integer 1-10}], "extra_spent": integer (yen spent beyond the ordinary, 0 if none), "people": [{"name": string, "how": string, "feeling": number -5 to 5, "notes": string}], ${forced ? '' : '"where_now": string (one id from the list), '}"needs": {"hunger": number 0-1, "energy": number 0-1, "social": number 0-1, "fun": number 0-1}, "thought": string (what's on my mind right now)}` },
   ];
 }
 
@@ -229,7 +240,7 @@ ${memoriesCard(mems, c)}
 ## Task: say something
 I'm about to talk to ${who}. ${why}
 Say the first thing — natural small talk for the moment and place, or something I actually want to say to them. One or two short sentences.
-JSON: {"thought":"why I'm talking to them, private","say":"my line, ≤ 90 characters"}` },
+JSON (types matter): {"thought": string (why I'm talking to them, private), "say": string (my line, ≤ 90 characters)}` },
   ];
 }
 
@@ -246,7 +257,7 @@ ${transcript.map((l) => `${l.me ? 'Me' : npc.name}: ${l.text}`).join('\n')}
 
 ## Task: reply
 Reply naturally (one or two short sentences, ≤ 90 characters). Wrap up if it's a natural end.
-JSON: {"thought":"private","say":"my reply","feeling_change":-1..1,"learned":"anything new I learned about ${npc.name}, or null"}` },
+JSON (types matter): {"thought": string (private), "say": string (my reply), "feeling_change": number -1 to 1, "learned": null or string (anything new I learned about ${npc.name})}` },
   ];
 }
 
@@ -260,6 +271,6 @@ export function npcMessages(ctx) {
 ${knows ? `${resident.name} (${resident.job}) is someone you know${rel.coworker ? ' — you work together' : ''}${rel.npcMemo ? `. Last time: ${rel.npcMemo}` : ''}.` : `Someone you don't really know (${resident.job}) starts talking to you. If it fits, mention your name.`}
 ${transcript.map((l) => `${l.me ? resident.name : 'You'}: ${l.text}`).join('\n')}
 Reply as yourself to what was just said, in one or two short English sentences (≤ 90 characters); don't greet again${last ? ', and let the conversation end naturally' : ''}.
-JSON: {"say":"your reply"}` },
+JSON: {"say": string (your reply)}` },
   ];
 }

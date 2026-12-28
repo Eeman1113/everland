@@ -230,6 +230,22 @@
    "files": 2,
    "bytes": 248364,
    "purpose": "Ever Bus city buses (Hamabe & Minato lines) and the school / kindergarten buses"
+  },
+  {
+   "name": "Jasmine Roberts — Vespa (Poly Pizza)",
+   "source": "https://poly.pizza/m/blGLclvvdEM",
+   "download": "https://static.poly.pizza/b771a0df-3c43-42a9-b0dd-6e3d10a83b31.glb (the model page's own download link)",
+   "category": "vehicle",
+   "format": "glTF binary (.glb) → re-centred / scaled / re-coloured .glb via scripts/convert-scooter.mjs (flat materials)",
+   "license": "CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/)",
+   "attribution": "Required: \"Vespa\" by Jasmine Roberts (https://poly.pizza/m/blGLclvvdEM), CC BY 3.0 — modified",
+   "commercialUse": true,
+   "modification": true,
+   "redistribution": true,
+   "compatibility": "Baked in metres, +z forward, origin on the ground (no runtime scale); loaded on demand by AgentManager.loadScooter",
+   "files": 1,
+   "bytes": 88820,
+   "purpose": "The resident's own scooter (ridden on scooter legs, parked where he gets off)"
   }
  ],
  "files": [
@@ -3525,6 +3541,22 @@
    "path": "models/vehicles/LICENSE-quaternius-public-transport.txt",
    "pack": "quaternius-public-transport",
    "bytes": 943
+  },
+  {
+   "path": "models/vehicles/scooter.glb",
+   "pack": "polypizza-vespa-jasmine-roberts",
+   "bytes": 88820,
+   "bounds": [
+    0.6,
+    1.17,
+    1.6
+   ],
+   "animations": 0
+  },
+  {
+   "path": "models/vehicles/LICENSE-scooter-vespa.txt",
+   "pack": "polypizza-vespa-jasmine-roberts",
+   "bytes": 750
   }
  ]
 }

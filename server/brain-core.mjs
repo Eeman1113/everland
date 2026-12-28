@@ -14,6 +14,10 @@
 // "time until full"), and 8 000 tokens/min. We keep a per-pair estimate that refills linearly with time, so
 // picks stay sensible between calls. At most 2 upstream calls in flight; the rest queue FIFO.
 // Model chains — small: gpt-oss-20b → qwen3.8-27b → gpt-oss-120b; big: gpt-oss-120b → qwen3.8-27b → gpt-oss-20b.
+// 429s cool the pair with exponential backoff + jitter (at least retry-after); requests that can't fit the per-minute
+// token limit are shrunk or never sent; json_validate_failed is salvaged from failed_generation or retried on the next
+// model; identical failure lines are collapsed (one per 5 min). In the resident server this is only the fallback
+// behind the local model (server/local-llm.mjs).
 // =====================================================================================================
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,6 +33,9 @@ const REQ_WINDOW_MS = 24 * 3600e3;                     // 100 req refill over ~a
 const TOK_WINDOW_MS = 60e3;
 const MAX_INFLIGHT = 2, UPSTREAM_TIMEOUT_MS = 30e3, MAX_ATTEMPTS = 5;
 const MAX_TOKEN_WAIT_MS = 12e3;                        // wait this long at most for a token bucket to refill
+const RATE_BASE_MS = 2e3, RATE_MAX_MS = 15 * 60e3;     // 429 backoff per pair: base·2^(hits-1) + jitter, capped
+const MIN_COMPLETION = 256;                            // below this much completion room a request isn't worth sending
+const LOG_REPEAT_MS = 5 * 60e3;                        // identical failure lines (status+model) at most once per 5 min
 
 const short = (m) => m.replace(/^.*\//, '');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -78,6 +85,7 @@ class Pair {
     this.req = LIMIT_REQ; this.tok = LIMIT_TOK; this.seenAt = 0;   // last header snapshot (0 = never)
     this.reqResetMs = 0; this.tokResetMs = 0;
     this.coolUntil = 0; this.lastStatus = null; this.calls = 0; this.disabled = false;
+    this.rateHits = 0;                                            // consecutive 429s (exponential backoff)
   }
   /** Estimated remaining requests now (linear refill toward the limit). */
   reqNow(t = Date.now()) {
@@ -125,7 +133,7 @@ class Pair {
       remainingRequests: this.reqNow(t), limitRequests: this.limitReq,
       remainingTokens: this.tokNow(t), limitTokens: this.limitTok,
       coolingMs: Math.max(0, this.coolUntil - t), disabled: this.disabled,
-      lastStatus: this.lastStatus, calls: this.calls, seen: !!this.seenAt,
+      lastStatus: this.lastStatus, calls: this.calls, seen: !!this.seenAt, rateHits: this.rateHits,
     };
   }
 }
@@ -139,6 +147,7 @@ class Brain {
     this.pairs = [];
     keys.forEach((_, i) => MODELS.forEach((m) => this.pairs.push(new Pair(i, m))));
     this.inflight = 0; this.queue = [];
+    this._seen = new Map();                                       // failure-line key → { at, suppressed }
   }
 
   /** FIFO gate: at most MAX_INFLIGHT upstream jobs at once. */
@@ -208,14 +217,18 @@ class Brain {
           if (sel.waitMs <= 5000 && tokenWaited + sel.waitMs <= MAX_TOKEN_WAIT_MS) {
             tokenWaited += sel.waitMs + 50; await sleep(sel.waitMs + 50); continue;
           }
+          // pairs we skipped for this request (too large, bad JSON, errors) aren't out of quota: not exhaustion
+          if (skip.size && this.pick(tier, needTok, new Set()).pair) return { status: 502, body: { ok: false, error: lastErr } };
           const retryAfterMs = Number.isFinite(sel.waitMs) ? Math.ceil(sel.waitMs) : 15 * 60e3;
           return { status: 429, body: { ok: false, error: 'all keys/models exhausted', exhausted: true, retryAfterMs } };
         }
         attempt++;
-        const r = await this._call(sel.pair, tier, messages, json, maxTokens, temperature);
+        const r = await this._call(sel.pair, tier, messages, json, maxTokens, temperature, promptTok);
         if (r.ok) return { status: 200, body: r.body };
         lastErr = r.error;
         if (r.skipPair) skip.add(sel.pair);
+        if (r.skipModel) for (const p of this.pairs) if (p.model === sel.pair.model) skip.add(p);
+        if (r.noCall) attempt--;                                 // nothing was sent: doesn't use up an attempt
         if (r.fatal) return { status: 502, body: { ok: false, error: r.error } };
         lastRate = !!r.rate;
       }
@@ -231,8 +244,12 @@ class Brain {
   }
 
   /** One upstream request on one pair → { ok, body } | { ok:false, error, skipPair, fatal }. */
-  async _call(pair, tier, messages, json, maxTokens, temperature) {
-    const body = { model: pair.model, messages, max_completion_tokens: maxTokens, temperature };
+  async _call(pair, tier, messages, json, maxTokens, temperature, promptTok = 0) {
+    // Groq counts prompt + max_completion_tokens against the per-minute token limit: never send a request that
+    // can't fit (that is a 413/429 "request too large" every time); shrink the completion budget to fit instead.
+    const room = Math.floor(pair.limitTok - promptTok - 150);
+    if (room < MIN_COMPLETION) return { ok: false, error: `request too large for ${short(pair.model)} (~${promptTok} prompt tok, limit ${pair.limitTok}/min)`, skipModel: true, noCall: true };
+    const body = { model: pair.model, messages, max_completion_tokens: Math.min(maxTokens, room), temperature };
     if (pair.model.startsWith('openai/gpt-oss')) body.reasoning_effort = 'low';
     // qwen3.8 on Groq: no reasoning unless asked; 'hidden' guarantees none leaks into content
     else if (pair.model.startsWith('qwen/')) body.reasoning_format = 'hidden';
@@ -264,33 +281,51 @@ class Brain {
       const msg = data?.choices?.[0]?.message || {};
       const content = stripThink(msg.content);
       const parsed = json ? parseJsonLoose(content) : parseJsonLoose(content.includes('{') ? content : '');
+      pair.rateHits = 0;
       this._log(tier, pair, st, data?.usage?.total_tokens, ms);
       if (json && !parsed) return { ok: false, error: 'model returned non-JSON', skipPair: true };
       return { ok: true, body: { ok: true, content, json: parsed, model: pair.model, key: pair.label, usage: data?.usage || null } };
     }
+    const tooBig = st === 413 || /request too large|reduce your message size/i.test(errMsg);
+    if (st === 400 && data?.error?.code === 'json_validate_failed') {
+      // the model produced almost-JSON; salvage it if we can (not an error worth logging), else try another model
+      const salvage = parseJsonLoose(stripThink(data.error.failed_generation));
+      this._log(tier, pair, salvage ? 'JSONFIX' : st, null, ms, salvage ? 'salvaged failed_generation' : 'json_validate_failed');
+      if (salvage) return { ok: true, body: { ok: true, content: JSON.stringify(salvage), json: salvage, model: pair.model, key: pair.label, usage: null } };
+      return { ok: false, error: 'json_validate_failed', skipModel: true };
+    }
     this._log(tier, pair, st, null, ms, errMsg.slice(0, 120));
+    if (tooBig) return { ok: false, error: 'request too large', skipModel: true };   // not a rate problem: don't cool
     if (st === 429) {
+      // exponential backoff with jitter, never shorter than what Groq asks for (retry-after or "try again in 7.5s")
+      pair.rateHits++;
       const ra = parseDuration(res.headers.get('retry-after'));
-      const reset = pair.reqNow() <= 0 ? pair.reqWaitMs() : pair.tokWaitMs(LIMIT_TOK / 2);
-      pair.coolUntil = Date.now() + Math.max(1000, Number.isFinite(ra) ? ra : reset || 60e3);
+      const hint = parseDuration((errMsg.match(/try again in ([\d.hms]+)/i) || [])[1]);
+      const reset = pair.reqNow() <= 0 ? pair.reqWaitMs() : 0;
+      const expo = Math.min(RATE_MAX_MS, RATE_BASE_MS * 2 ** (pair.rateHits - 1));
+      const wait = Math.max(Number.isFinite(ra) ? ra : 0, Number.isFinite(hint) ? hint : 0, reset, expo);
+      pair.coolUntil = Date.now() + Math.min(RATE_MAX_MS, Math.round(wait * (1 + Math.random() * 0.3)));
       return { ok: false, error: 'rate limited', skipPair: true, rate: true };
     }
     if (st >= 500) { pair.coolUntil = Date.now() + 15e3; return { ok: false, error: errMsg, skipPair: true }; }
     if (st === 401 || st === 403) { pair.disabled = true; return { ok: false, error: errMsg, skipPair: true }; }
     if (st === 404) { pair.disabled = true; return { ok: false, error: errMsg, skipPair: true }; }   // model gone
-    if (st === 400 && data?.error?.code === 'json_validate_failed') {
-      // the model produced almost-JSON; salvage it if we can, else let another model try
-      const salvage = parseJsonLoose(stripThink(data.error.failed_generation));
-      if (salvage) return { ok: true, body: { ok: true, content: JSON.stringify(salvage), json: salvage, model: pair.model, key: pair.label, usage: null } };
-      return { ok: false, error: errMsg, skipPair: true };
-    }
     return { ok: false, error: errMsg, fatal: true };   // other 4xx: our request is wrong; retrying won't help
   }
 
   _log(tier, pair, st, tokens, ms, note = '') {
+    // repeated failures of the same kind on the same model collapse into one line per LOG_REPEAT_MS
+    let extra = '';
+    if (st !== 200 && st !== 'JSONFIX') {
+      const k = `${st}|${pair.model}`, t = Date.now(), seen = this._seen.get(k);
+      if (seen && t - seen.at < LOG_REPEAT_MS) { seen.suppressed++; return; }
+      if (seen?.suppressed) extra = ` (+${seen.suppressed} similar)`;
+      this._seen.set(k, { at: t, suppressed: 0 });
+      if (this._seen.size > 64) this._seen.delete(this._seen.keys().next().value);
+    }
     const rem = pair.seenAt ? `${pair.reqNow()}req/${pair.tokNow()}tok` : '?';
     this.logger(`[brain] ${tier.padEnd(5)} ${short(pair.model).padEnd(13)} ${pair.label} ${st} ` +
-      `${tokens ?? '-'}tok ${ms}ms rem ${rem}${note ? ' · ' + note : ''}`);
+      `${tokens ?? '-'}tok ${ms}ms rem ${rem}${note ? ' · ' + note : ''}${extra}`);
   }
 
   budget() {

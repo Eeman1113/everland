@@ -1,7 +1,7 @@
 # Attributions
 
-everland uses only CC0 assets and original work. None of the following require attribution;
-credit is given because the creators deserve it.
+everland uses CC0 assets, original work and a few CC-BY 3.0 models (marked below: those require attribution).
+For the CC0 ones credit is given because the creators deserve it.
 
 ## 3D models — Kenney (www.kenney.nl) — CC0 1.0
 City Kit (Commercial), City Kit (Suburban), City Kit (Industrial), City Kit (Roads), Factory Kit,
@@ -21,6 +21,10 @@ CC0 / Public Domain (no attribution required):
 - Bush Large, Hedge Straight Long — Isa Lousberg — https://poly.pizza/m/VKKkva9Whj, /m/So5EAOMoNy
 
 CC-BY 3.0 (attribution required):
+- "Vespa" by **Jasmine Roberts** — https://poly.pizza/m/blGLclvvdEM — CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/)
+  → `models/vehicles/scooter.glb` (the resident's scooter). Downloaded from that page's own link
+  (https://static.poly.pizza/b771a0df-3c43-42a9-b0dd-6e3d10a83b31.glb); modified by `scripts/convert-scooter.mjs`:
+  re-centred, scaled to 1.6 m, re-coloured (pale sage body). Licence note: `models/vehicles/LICENSE-scooter-vespa.txt`.
 - "Factory" by Poly by Google — https://poly.pizza/m/fCiJW5Qdgbf (factory_a.glb)
 - "Factory" by Robert Schlyter — https://poly.pizza/m/5nv98CqGjqR (factory_b.glb)
 - "Factory" by Poly by Google — https://poly.pizza/m/fYFSfCNjt4X (factory_c.glb)

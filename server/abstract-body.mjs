@@ -2,14 +2,32 @@
 // abstract-body.mjs — the resident's body for the always-on server: the whole Body API of
 // src/mind/CONTRACT.md §3 (clock, self, perceive, options, act, busy, readBuilding, startChat, say, endChat,
 // npc, teleport, setNeeds, townPlaces) as a coarse simulation driven by server/town.json (TOWN_FORMAT.md).
-// No three.js, no A*: trips are straight lines timed like Body.minutesTo, the town crowd is a deterministic
-// schedule per citizen. The rules mirror the browser (src/mind/Body.js + AgentManager + Agent + Weather):
-//   travel      walking 1.9 m/s real; trips > 60 m take the tram (≈ ×0.6 + 25 s waiting, ¥180 'boarded')
+// No three.js, no A*: trips are straight lines with timed legs, the town crowd is a deterministic schedule per
+// citizen. The rules mirror the browser (src/mind/Body.js + AgentManager + Agent + Weather):
+//   travel      timed in GAME time (see "Travel" below): walk / tram / his own scooter, door to door 1–25 game min
 //   needs       Agent.decay / Agent.satisfy, the same numbers (the resident is 'Sociable')
 //   loop        activity over → mind.nextAction(); null → a 0.08 h 'think' beat; after 3 beats → habit
 //   money       'earned' on workdays inside the shift (every 0.5 h worked), 'paid' once per visit
 //   talk        every ~25 real s when stationary with free people within 4 m → mind.maybeTalk()
 //   clock       authoritative and real-time based: gameTime = epoch.game + (now - epoch.ms) / 30 000
+//
+// Travel (game minutes; 1 game hour = 30 real s, so 1 game minute = 0.5 real s)
+//   The 3D town is a miniature: figures are life-size but the streets are compressed (a station, a factory
+//   quarter, the civic centre, a ferry port and the beach fit in ~0.6 × 0.8 km). Trips are timed for the town it
+//   depicts: map metres × TOWN_SCALE (3) = lived metres, × ROUTE (1.3) for streets that aren't straight lines.
+//   walk        4.5 km/h (75 lived m per game min) + 1 min at the doors (stepping out, crossings)
+//               → home ⇄ Ramen Hoshi (77 m on the map) ≈ 5 min; a median trip (225 m) ≈ 13 min
+//   tram        a timetable: line 1 (one-way loop) every 6 min, line 3 (both ways) every 8 min, each stop's
+//               departures fixed in the day; ~25 km/h between stops + 0.5 min per stop on the way; ¥180.
+//               Walk to the nearest stop of a line, wait for the next departure, ride, walk on. Taken only when it
+//               saves ≥ 2 min and ≥ 10 % door to door over walking (and never between two stops of the same name).
+//   scooter     when the mind says he owns one (mind.possessions() has id 'scooter'), not in the rain, trips over
+//               SCOOTER_MIN_M map metres: 0.6 min to the parking spot, ~24 km/h in town traffic + 0.8 min helmet /
+//               start / lock, 0.6 min from the spot to the door → home ⇄ work ≈ 3 min. In the rain: tram or walk.
+//   caps        door to door never under 1 min (a step away: instant) nor over 25 min (long legs shrink pro rata)
+//   minutesTo() uses the same planner at the current time, so the minutes in the mind's options are the real ones.
+//   The browser watcher acts the trip out at real walking speed; Watcher.js catches up gracefully.
+//   Before (≤ 2026-12-28) trips were timed from real walking speed (1.9 m/s real): median 81 game min, max 386.
 // =====================================================================================================
 import { DISTRICTS } from '../src/data/layout.js';
 import { PERSONALITIES, CHARACTER_MODELS } from '../src/data/citizens.js';
@@ -22,7 +40,15 @@ const PAUSE_H = 0.08;               // one "thinking" beat (≈ 2.4 real seconds
 const PAUSES_BEFORE_HABIT = 3;
 const TALK_EVERY = 25;              // real seconds between attempts to start a conversation
 const CHAT_MAX_H = 1.2;             // a conversation never holds people longer than this (game h)
-const WALK_MS = 1.9;                // walking speed (m/s, real time)
+const MIND_WAIT_MS = 30e3;          // after a hosted restore, hold the current activity up to this long for the mind to wake
+// ---- travel (see the header): all durations in game minutes, distances in map metres unless "lived"
+export const TRAVEL = {
+  TOWN_SCALE: 3, ROUTE: 1.3,
+  WALK_MPM: 75, DOOR_MIN: 1,
+  TRAM_MPM: 420, TRAM_DWELL: 0.5, HEADWAY: { 1: 6, 3: 8 }, HEADWAY_DEFAULT: 8, LOOP_LINES: [1], TRAM_SAVE_MIN: 2, TRAM_SAVE_FRAC: 0.1,
+  SCOOTER_MPM: 400, SCOOTER_PARK: 0.6, SCOOTER_PREP: 0.8, SCOOTER_MIN_M: 60, SCOOTER_PARK_M: 4,
+  MIN_TRIP: 1, MAX_TRIP: 25, NEAR_M: 1.5,
+};
 const TRAM_FARE = 180;
 const NEAR_M = 8;                   // "nearby" radius
 const MAX_NEARBY = 6;
@@ -55,10 +81,14 @@ export function districtName(x, z) {
   return 'the edge of town';
 }
 
-/** Real seconds for a trip of d metres (Body.minutesTo, unrounded). */
-export const tripSeconds = (d) => (d > 60 ? (d * 0.6) / WALK_MS + 25 : d / WALK_MS);
-/** Game hours for a trip of d metres. */
-export const tripHours = (d) => tripSeconds(d) / SECONDS_PER_HOUR;
+/** Game minutes on foot for d map metres (no door time). */
+export const walkMinutes = (d) => (d * TRAVEL.TOWN_SCALE * TRAVEL.ROUTE) / TRAVEL.WALK_MPM;
+/** Game minutes door to door on foot for d map metres (the crowd's trips; the resident's walking option). */
+export const walkTripMinutes = (d) => (d < TRAVEL.NEAR_M ? 0 : clamp(TRAVEL.DOOR_MIN + walkMinutes(d), TRAVEL.MIN_TRIP, TRAVEL.MAX_TRIP));
+/** Game hours door to door on foot (kept for callers of the old export). */
+export const tripHours = (d) => walkTripMinutes(d) / 60;
+/** Real seconds door to door on foot (kept for callers of the old export). */
+export const tripSeconds = (d) => tripHours(d) * SECONDS_PER_HOUR;
 
 /** clear → cloudy → rain, like src/systems/Weather.js, with a seeded rng so restarts stay coherent. */
 function weatherStep(state, seed) {
@@ -98,7 +128,10 @@ export class AbstractBody {
     this.bubbles = []; this.chat = null; this.forced = null; this.pauses = 0; this.talkT = 8; this.workAcc = 0; this.shiftEarned = 0;
     this.holds = new Map(); // npc id → game time until which they stay put (after a conversation)
     this._sig = ''; this.seq = 0; this._crowd = { key: null, list: [] }; this._free = [];
+    this._queue = []; // events while no mind is attached yet (delivered by attachMind: the wallet misses nothing)
     const nowMs = this.now();
+    this.bootMs = nowMs;
+    let restoredLastT = null;
     if (h && h.epoch && Number.isFinite(h.epoch.ms) && Number.isFinite(h.epoch.game)) {
       // hosted save: the clock simply kept running while the server was down
       this.epoch = { ms: h.epoch.ms, game: h.epoch.game };
@@ -110,6 +143,16 @@ export class AbstractBody {
       this.activity = h.activity || this.goal?.kind || 'home'; this.until = Number.isFinite(h.until) ? h.until : t;
       this.workAcc = h.workAcc || 0; this.shiftEarned = h.shiftEarned || 0; this.lastTrip = h.lastTrip || null;
       if (this.state === 'walking' || this.state === 'riding') { if (!this.trip) { this.state = 'idle'; } }
+      // the small things that make the next seconds identical to the last ones before the restart
+      this.pauses = h.pauses || 0;
+      if (Number.isFinite(h.talkT)) this.talkT = h.talkT;
+      if (Array.isArray(h.holds)) for (const [id, until] of h.holds) if (Number.isFinite(until) && until > t) this.holds.set(id, until);
+      if (h.pin && h.pin.id != null) this._pin = h.pin;
+      if (h.chat && h.chat.id != null && Number.isFinite(h.chat.until) && this.npcById.has(h.chat.id)) this.chat = { ...h.chat };
+      if (Array.isArray(h.bubbles)) this.bubbles = h.bubbles.filter((b) => b && Number.isFinite(b.untilMs) && b.untilMs > nowMs).slice(-MAX_BUBBLES);
+      if (h.lastTrip !== undefined) this.lastTrip = h.lastTrip;
+      restoredLastT = Number.isFinite(h.lastT) ? h.lastT : Number.isFinite(sb.gameTime) ? sb.gameTime : null;
+      if (h.sig) this._sig = h.sig;
       this.restored = 'hosted';
     } else {
       // browser save (or none): continue its clock, fast-forwarded by the real time since it was saved (capped)
@@ -121,7 +164,8 @@ export class AbstractBody {
       this.restored = saved ? 'browser' : 'fresh';
       this.migratedGapH = gapH;
     }
-    this.lastT = this.gameTime(nowMs);
+    // needs keep decaying over the restart's second or two (tick() clamps a step to 1 game h)
+    this.lastT = restoredLastT != null && restoredLastT <= this.gameTime(nowMs) ? restoredLastT : this.gameTime(nowMs);
     if (!this.weather) this.weather = { state: 'clear', nextT: this.lastT + 3 + hash01('w0', Math.floor(this.lastT)) * 4 };
     if (this.state === 'idle' || !this.goal) this._placeByHabit();
   }
@@ -163,15 +207,30 @@ export class AbstractBody {
       const set = CHARACTER_MODELS.filter((m) => m !== 'character-worker' && (p?.gender === 'male' ? m.includes('-male-') : p?.gender === 'female' ? m.includes('-female-') : true));
       this.model = set[hashStr(this.name || 'r') % set.length] || 'character-female-c';
     }
-    // hand over from habit: whatever routine they were placed in ends now, so their own choices take over
-    if ((this.state === 'activity' || this.state === 'indoors') && !this.chat) this.until = Math.min(this.until, this.gameTime() + 0.02);
+    // hand over from habit: whatever routine they were placed in ends now, so their own choices take over.
+    // Not after a hosted restore: that activity was already his own mind's choice, and the life simply goes on.
+    if (this.restored !== 'hosted' && (this.state === 'activity' || this.state === 'indoors') && !this.chat) this.until = Math.min(this.until, this.gameTime() + 0.02);
+    // what happened while the mind was waking (a wage, a fare, an arrival) reaches it now, in order
+    const q = this._queue; this._queue = [];
+    if (this.ready) for (const ev of q) { try { this.mind.onEvent(ev); } catch (e) { this._warn('onEvent', e); } }
+    // a conversation cut by a restart (saved mid-chat: a crash, or a server without shutdown()): the mind lost its
+    // half of it, so it ends here, naturally, and is logged; the partner stays put a moment as after any chat
+    if (this.chat) this.endChat('done');
   }
   get ready() { return !!this.mind?.ready; }
   emit(ev) {
     try { this.onEventHook?.(ev); } catch { /* ignore */ }
-    if (!this.ready) return;
+    if (!this.ready) { if (this._queue && this._queue.length < 200) this._queue.push(ev); return; }
     try { this.mind.onEvent(ev); } catch (e) { this._warn('onEvent', e); }
   }
+
+  /** Before a planned stop (SIGTERM): close what can't survive a restart, so the log reads naturally. Idempotent. */
+  shutdown() {
+    if (this.chat) this.endChat('done');
+  }
+
+  /** A hosted save waking up: keep doing exactly what he was doing until his mind is back (≤ MIND_WAIT_MS). */
+  _awaitingMind() { return this.restored === 'hosted' && !this.mind && this.now() - this.bootMs < MIND_WAIT_MS; }
 
   // ------------------------------------------------------------------ per tick (10 Hz from the server)
   tick(dt) {
@@ -183,8 +242,8 @@ export class AbstractBody {
     if (this.state === 'activity' || this.state === 'indoors') {
       this._satisfy(this.activity, dh);
       if (this.chat) this._satisfy('chat', dh);
-      if (t >= this.until && !this.chat) this.nextActivity();
-    } else if (this.state === 'idle') this.nextActivity();
+      if (t >= this.until && !this.chat && !this._awaitingMind()) this.nextActivity();
+    } else if (this.state === 'idle' && !this._awaitingMind()) this.nextActivity();
     this._residentTick(dt, dh, t);
   }
 
@@ -292,9 +351,10 @@ export class AbstractBody {
 
   _isIndoors(g) { return !!g && (INDOOR_KINDS.has(g.kind) || (!!g.indoors && g.kind !== 'work')); }
 
-  beginActivity(g) { this._begin(g, true); }
-  _begin(g, events) {
-    const t = this.gameTime(), sh = this.job.shift, h = this._parts(t).hour;
+  /** Begin `g`; `at` (game h, ≤ now) is when it really began: an arrival noticed late (a restart) loses no time. */
+  beginActivity(g, at = null) { this._begin(g, true, at); }
+  _begin(g, events, at = null) {
+    const now = this.gameTime(), t = Number.isFinite(at) ? Math.min(now, at) : now, sh = this.job.shift, h = this._parts(t).hour;
     this.goal = g; this.trip = null;
     this.activity = g.kind === 'beach' ? (g.beachKind || 'sunbathe') : g.kind;
     this.until = t + (g.duration ?? 0.5);
@@ -311,45 +371,109 @@ export class AbstractBody {
   }
 
   // ------------------------------------------------------------------ travel
+  /** Does he own a scooter? (mind.possessions(): [{ id: 'scooter', since, note }]; older minds have none) */
+  hasScooter() {
+    try { const p = this.mind?.possessions?.(); return Array.isArray(p) && p.some((x) => x && (x.id === 'scooter' || /scooter/i.test(String(x.id || '')))); }
+    catch { return false; }
+  }
+
+  /** The tram lines from town.json: stops in line order, cumulative ride minutes, loop or shuttle. */
+  _lines() {
+    if (this._lineCache) return this._lineCache;
+    const T = TRAVEL, out = new Map();
+    for (const line of new Set(this.stops.map((s) => s.line))) {
+      const ss = this.stops.filter((s) => s.line === line);
+      const loop = T.LOOP_LINES.includes(line) && ss.length > 2;
+      // segment lengths: tram tracks follow the streets (Manhattan between consecutive stops)
+      const seg = ss.map((s, i) => { const n = ss[(i + 1) % ss.length]; return Math.abs(n.x - s.x) + Math.abs(n.z - s.z); });
+      const segMin = seg.map((m) => (m * T.TOWN_SCALE) / T.TRAM_MPM + T.TRAM_DWELL);
+      const cum = [0]; for (let i = 1; i < ss.length; i++) cum.push(cum[i - 1] + segMin[i - 1]);
+      out.set(line, { line, stops: ss, loop, segMin, cum, total: cum[ss.length - 1] + (loop ? segMin[ss.length - 1] : 0), headway: T.HEADWAY[line] ?? T.HEADWAY_DEFAULT });
+    }
+    return (this._lineCache = out);
+  }
+
+  /** Ride minutes from stop index i to j on line L (one way round a loop; either way on a shuttle) + direction. */
+  _ride(L, i, j) {
+    if (L.loop) { let m = 0, n = 0; for (let k = i; k !== j; k = (k + 1) % L.stops.length) { m += L.segMin[k]; n++; } return { min: m - TRAVEL.TRAM_DWELL, dir: 1, stops: n }; }
+    const dir = j > i ? 1 : -1;
+    return { min: Math.abs(L.cum[j] - L.cum[i]) - TRAVEL.TRAM_DWELL, dir, stops: Math.abs(j - i) };
+  }
+
+  /** Game minutes from `atMin` (absolute game minutes) to the next departure from stop i of line L going `dir`. */
+  _waitAt(L, i, dir, atMin) {
+    const H = L.headway, phase0 = hash01('tram', L.line, dir) * H;
+    // a tram leaving the line's first stop at phase0 + kH is at stop i that many ride minutes later
+    const off = dir > 0 || L.loop ? L.cum[i] : L.cum[L.stops.length - 1] - L.cum[i];
+    const phase = (((phase0 + off) % H) + H) % H;
+    const k = Math.ceil((atMin - phase) / H - 1e-9);
+    return Math.max(0, phase + k * H - atMin);
+  }
+
+  /**
+   * Plan a trip from `from` to `to` leaving at game time t (hours). Pure: no state changes.
+   * → { mode: 'walk'|'tram'|'scooter', minutes, legs: [{ mode, from, to, min, ...extra }] }
+   */
+  planTrip(from, to, t = this.gameTime(), opt = {}) {
+    const T = TRAVEL, d = dist(from, to);
+    if (d < T.NEAR_M) return { mode: 'walk', minutes: 0, legs: [] };
+    const walk = { mode: 'walk', minutes: T.DOOR_MIN + walkMinutes(d), legs: [{ mode: 'walk', from, to, min: T.DOOR_MIN + walkMinutes(d) }] };
+    const cands = [walk];
+    // the tram: the nearest stop of each line at both ends, the real wait for the next departure
+    let tram = null;
+    if (this.stops.length) {
+      for (const L of this._lines().values()) {
+        const idx = (p) => L.stops.reduce((b, s, i) => (dist(s, p) < dist(L.stops[b], p) ? i : b), 0);
+        const i = idx(from), j = idx(to), a = L.stops[i], b = L.stops[j];
+        if (i === j || a.name === b.name) continue; // the same stop at both ends: no tram
+        const wA = T.DOOR_MIN / 2 + walkMinutes(dist(from, a)), wB = walkMinutes(dist(b, to)) + T.DOOR_MIN / 2;
+        const r = this._ride(L, i, j);
+        const wait = opt.expectedWait ? L.headway / 2 : this._waitAt(L, i, r.dir, t * 60 + wA);
+        const total = wA + wait + r.min + wB;
+        if (!tram || total < tram.minutes) {
+          tram = { mode: 'tram', minutes: total, legs: [
+            { mode: 'walk', from, to: xz(a), min: wA },
+            { mode: 'wait', from: xz(a), to: xz(a), min: wait, at: a.name },
+            { mode: 'ride', from: xz(a), to: xz(b), min: r.min, line: `tram ${L.line}`, fromStop: a.name, toStop: b.name, cost: TRAM_FARE },
+            { mode: 'walk', from: xz(b), to, min: wB },
+          ] };
+        }
+      }
+    }
+    if (tram && tram.minutes <= walk.minutes - T.TRAM_SAVE_MIN && tram.minutes <= walk.minutes * (1 - T.TRAM_SAVE_FRAC)) cands.push(tram);
+    // his scooter: parked a few steps from the door, not in the rain
+    const scooter = opt.scooter ?? this.hasScooter(), rain = (opt.weather ?? this.weather?.state) === 'rain';
+    if (scooter && !rain && d >= T.SCOOTER_MIN_M) {
+      const k = Math.min(0.45, T.SCOOTER_PARK_M / d), p1 = xz(lerp(from, to, k)), p2 = xz(lerp(from, to, 1 - k));
+      const ride = T.SCOOTER_PREP + (dist(p1, p2) * T.TOWN_SCALE * T.ROUTE) / T.SCOOTER_MPM;
+      cands.push({ mode: 'scooter', minutes: T.SCOOTER_PARK * 2 + ride, legs: [
+        { mode: 'walk', from, to: p1, min: T.SCOOTER_PARK },
+        { mode: 'scooter', from: p1, to: p2, min: ride, vehicle: 'scooter' },
+        { mode: 'walk', from: p2, to, min: T.SCOOTER_PARK },
+      ] });
+    }
+    const best = cands.reduce((p, q) => (q.minutes < p.minutes ? q : p));
+    // door-to-door caps: never under a minute, never over MAX_TRIP (every leg shrinks pro rata)
+    const total = clamp(best.minutes, T.MIN_TRIP, T.MAX_TRIP), f = best.minutes > 0 ? total / best.minutes : 1;
+    return { mode: best.mode, minutes: total, legs: best.legs.map((l) => ({ ...l, min: l.min * f })) };
+  }
+
   /** Start a trip from where they stand to the goal (or begin at once when it's right here). */
   travel(g) {
     const t = this.gameTime(), from = xz(this.pos), to = xz(g.pos || this.pos), d = dist(from, to);
-    if (d < 1.5) { this.pos = to; if (g.kind !== 'think') this.lastTrip = { from: to, departT: r3(t), arriveT: r3(t) }; this.beginActivity(g); return; }
-    const T = tripHours(d);
+    if (d < TRAVEL.NEAR_M) { this.pos = to; if (g.kind !== 'think') this.lastTrip = { from: to, departT: r3(t), arriveT: r3(t) }; this.beginActivity(g); return; }
+    const plan = this.planTrip(from, to, t);
     const legs = [];
-    if (d > 60) {
-      // walk to a stop, wait, ride, walk on — through real stops when they help, else along the straight line
-      let best = null;
-      for (const line of new Set(this.stops.map((s) => s.line))) {
-        const ss = this.stops.filter((s) => s.line === line);
-        const a = [...ss].sort((p, q) => dist(p, from) - dist(q, from))[0], b = [...ss].sort((p, q) => dist(p, to) - dist(q, to))[0];
-        if (!a || !b || a === b) continue;
-        const w = dist(from, a) + dist(b, to);
-        if (!best || w < best.w) best = { a, b, w, line };
-      }
-      let A, B, wA, wB, names;
-      if (best && best.w < d * 0.7 && (best.w / WALK_MS) / SECONDS_PER_HOUR < T * 0.7) {
-        A = { x: best.a.x, z: best.a.z }; B = { x: best.b.x, z: best.b.z };
-        wA = dist(from, A) / WALK_MS / SECONDS_PER_HOUR; wB = dist(B, to) / WALK_MS / SECONDS_PER_HOUR;
-        names = { line: `tram ${best.line}`, from: best.a.name, to: best.b.name };
-      } else {
-        A = lerp(from, to, 0.2); B = lerp(from, to, 0.88); wA = T * 0.2; wB = T * 0.12;
-        const sa = [...this.stops].sort((p, q) => dist(p, from) - dist(q, from))[0], sb = [...this.stops].sort((p, q) => dist(p, to) - dist(q, to))[0];
-        names = sa && sb && sa !== sb && sa.name !== sb.name ? { line: `tram ${sa.line || 1}`, from: sa.name, to: sb.name } : null; // the same stop at both ends: no tram
-      }
-      if (!names) { legs.push({ mode: 'walk', from, to, t0: r3(t), t1: r3(t + d / WALK_MS / SECONDS_PER_HOUR) }); this.goal = g; this.trip = { from, to, departT: r3(t), arriveT: legs[0].t1, legs, leg: 0 }; this.state = 'walking'; this._travelTick(t); return; }
-      const rest = Math.max(20 / SECONDS_PER_HOUR, T - wA - wB), wait = Math.min(rest * 0.35, 20 / SECONDS_PER_HOUR);
-      let t0 = t;
-      const push = (mode, p, q, h, extra = {}) => { legs.push({ mode, from: xz(p), to: xz(q), t0: r3(t0), t1: r3(t0 + h), ...extra }); t0 += h; };
-      push('walk', from, A, wA);
-      push('wait', A, A, wait, { at: names.from });
-      push('ride', A, B, rest - wait, { line: names.line, fromStop: names.from, toStop: names.to, cost: TRAM_FARE });
-      push('walk', B, to, wB);
-    } else {
-      legs.push({ mode: 'walk', from, to, t0: r3(t), t1: r3(t + T) });
+    let t0 = t;
+    for (const { min, ...l } of plan.legs) {
+      const h = min / 60;
+      legs.push({ ...l, from: xz(l.from), to: xz(l.to), t0: r3(t0), t1: r3(t0 + h) });
+      t0 += h;
     }
+    const prev = this.goal;
     this.goal = g;
-    this.trip = { from, to, departT: r3(t), arriveT: legs[legs.length - 1].t1, legs, leg: 0 };
+    this.trip = { from, to, departT: r3(t), arriveT: legs[legs.length - 1].t1, legs, leg: 0, mode: plan.mode,
+      fromName: prev && prev.kind !== 'think' ? this.placeName(prev) : districtName(from.x, from.z) };
     this.state = 'walking';
     this._travelTick(t);
   }
@@ -366,6 +490,11 @@ export class AbstractBody {
         leg.started = true;
         this.emit({ type: 'boarded', line: leg.line, from: leg.fromStop, to: leg.toStop, cost: leg.cost, text: `took the tram from ${leg.fromStop} to ${leg.toStop} (¥${leg.cost})` });
       }
+      if (leg.mode === 'scooter' && !leg.started) {
+        leg.started = true;
+        const to = this.placeName(this.goal), minutes = Math.max(1, Math.round((tr.arriveT - tr.departT) * 60));
+        this.emit({ type: 'rode', vehicle: 'scooter', from: tr.fromName || districtName(tr.from.x, tr.from.z), to, minutes, text: `rode the scooter to ${to} (${minutes} min door to door)` });
+      }
       if (t < leg.t1) break;
       if (leg.mode === 'ride') this.emit({ type: 'alighted', at: leg.toStop, text: `got off the tram at ${leg.toStop}` });
       tr.leg++;
@@ -375,13 +504,13 @@ export class AbstractBody {
       this.pos = { ...tr.to };
       this.lastTrip = { from: tr.from, departT: tr.departT, arriveT: tr.arriveT };
       const g = this.goal;
-      if (g && g.kind !== 'think') this.emit({ type: 'arrived', place: this.placeName(g), minutes: Math.round((tr.arriveT - tr.departT) * 60), text: `arrived at ${this.placeName(g)}` });
-      this.beginActivity(g);
+      if (g && g.kind !== 'think') this.emit({ type: 'arrived', place: this.placeName(g), minutes: Math.round((tr.arriveT - tr.departT) * 60), mode: tr.mode || null, text: `arrived at ${this.placeName(g)}` });
+      this.beginActivity(g, tr.arriveT);
       return;
     }
     const k = leg.t1 > leg.t0 ? clamp((t - leg.t0) / (leg.t1 - leg.t0), 0, 1) : 1;
     this.pos = lerp(leg.from, leg.to, k);
-    this.state = leg.mode === 'ride' ? 'riding' : 'walking';
+    this.state = leg.mode === 'ride' || leg.mode === 'scooter' ? 'riding' : 'walking';
   }
 
   // ------------------------------------------------------------------ Body API (for the Mind)
@@ -408,6 +537,7 @@ export class AbstractBody {
   _doing() {
     const leg = this._leg();
     if (this.chat) return `talking with ${this.chat.name}`;
+    if (this.state === 'riding' && leg?.mode === 'scooter') return `riding his scooter to ${this.placeName(this.goal)}`;
     if (this.state === 'riding') return `riding the ${leg?.line || 'tram'} to ${leg?.toStop || 'the next stop'}`;
     if (this.state === 'walking' && leg?.mode === 'wait') return `waiting for the tram at ${leg.at || 'the stop'}`;
     if (this.state === 'walking') return `walking to ${this.placeName(this.goal)}`;
@@ -435,8 +565,8 @@ export class AbstractBody {
 
   busy() { return this.state === 'walking' || this.state === 'riding' || !!this.chat || this.gameTime() < this.until - 1e-3; }
 
-  /** Travel estimate in game minutes (as Body.minutesTo). */
-  minutesTo(pos) { return Math.max(1, Math.round((tripSeconds(dist(pos, this.pos)) / SECONDS_PER_HOUR) * 60)); }
+  /** Travel estimate in game minutes: the very plan travel() would make if he left now (walk, tram or scooter). */
+  minutesTo(pos) { return Math.max(1, Math.round(this.planTrip(xz(this.pos), xz(pos), this.gameTime()).minutes)); }
 
   options() {
     const c = this.clock(), out = [];
@@ -518,13 +648,13 @@ export class AbstractBody {
   act(action) {
     const leg = this._leg();
     // mid-journey (riding, or walking to a tram stop) the trip has to finish first
-    if (this.state === 'riding') return false;
+    if (this.state === 'riding' && leg?.mode !== 'scooter') return false; // (on the scooter he can just turn off)
     if (this.state === 'walking' && leg && leg.mode === 'walk' && this.trip.leg < this.trip.legs.length - 1) return false;
     if (!this.goalFor(action)) return false; // validate (rebuilt in _goal())
     this.forced = action;
     if (this.chat) this.endChat('left');
     if (this.state === 'activity' || this.state === 'indoors') this.until = this.gameTime();
-    else if (this.state === 'walking') { this.trip = null; this.travel(this._goal() || this.goal); }
+    else if (this.state === 'walking' || this.state === 'riding') { this.trip = null; this.travel(this._goal() || this.goal); }
     else this.state = 'idle';
     return true;
   }
@@ -631,7 +761,7 @@ export class AbstractBody {
     for (let k = 1; k <= 40; k++) { const s = this._slot(n, t - k * 0.05); if (s.key !== cur.key) { start = t - (k - 0.5) * 0.05; prev = s; break; } }
     let travelling = false, pos = cur.pos;
     if (prev) {
-      const th = Math.min(1, tripHours(dist(prev.pos, cur.pos)));
+      const th = tripHours(dist(prev.pos, cur.pos)); // on foot, door to door (1–25 game min)
       if (t < start + th) { travelling = true; pos = lerp(prev.pos, cur.pos, clamp((t - start) / th, 0, 1)); }
     }
     const label = ACTIVITY_LABEL[cur.kind === 'sleep' ? 'sleep' : cur.kind] || cur.kind;
@@ -688,8 +818,11 @@ export class AbstractBody {
       untilT: r3(tr ? tr.arriveT + (g.duration ?? 0.5) : this.until),
       indoors: this.state === 'indoors',
       legs: tr ? tr.legs.map(({ started, ...l }) => l) : null,
+      travelMode: tr ? tr.mode || 'walk' : null,                              // 'walk' | 'tram' | 'scooter' (whole trip)
+      legMode: tr ? this._leg()?.mode || null : null,                         // the leg under way: walk | wait | ride | scooter
       pos: here, doing: this._doing(),
-      work: { name: this.cafeName, title: this.job.title },
+      work: { name: this.cafeName, title: this.job.title }, age: (() => { try { return this.mind?.profile?.()?.age ?? null; } catch { return null; } })(),
+      possessions: (() => { try { return (this.mind?.possessions?.() || []).map(({ id, name, since }) => ({ id, name, since })); } catch { return []; } })(), // his scooter parked at home, for watchers
     };
     const cn = this.chat && this.npcById.get(this.chat.id), chat = this.chat ? { with: this.chat.id, name: this.chat.name, job: cn ? [cn.occupation?.label, cn.work?.name].filter(Boolean).join(' · ') || null : null } : null;
     const bubbles = this.bubbles.slice(-MAX_BUBBLES);
@@ -716,6 +849,10 @@ export class AbstractBody {
         v: 1, epoch: { ...this.epoch }, weather: { ...this.weather }, seq: this.seq,
         pos: xz(this.pos), state: this.state, goal: strip(this.goal), trip: strip(this.trip), lastTrip: strip(this.lastTrip), activity: this.activity, until: this.until,
         workAcc: this.workAcc, shiftEarned: this.shiftEarned,
+        // continuity across a restart: the loop's small state, the conversation (ended naturally on restore), the
+        // people held in place after a chat, the speech bubbles still showing, and the last tick's game time
+        lastT: this.lastT, pauses: this.pauses, talkT: this.talkT, sig: this._sig,
+        chat: strip(this.chat), pin: strip(this._pin || null), holds: [...this.holds], bubbles: strip(this.bubbles.filter((b) => b.untilMs > this.now())),
       },
     };
   }
