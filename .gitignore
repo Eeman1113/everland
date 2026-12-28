@@ -6,3 +6,6 @@ dist/
 .env
 .env.*
 .everland-brain/
+
+# derived from the life log (regenerate with research/takeshi-forensics/parse.py)
+research/takeshi-forensics/*.json
