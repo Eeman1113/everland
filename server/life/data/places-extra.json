@@ -1,0 +1,652 @@
+{
+ "version": 1,
+ "generatedFrom": [
+  "src/data/infrastructure.js",
+  "src/data/layout.js",
+  "src/world/World.js#marketBlocks"
+ ],
+ "notCreated": {
+  "laundromat": "the town has none; laundry stays at home"
+ },
+ "places": [
+  {
+   "id": "hospital",
+   "kind": "hospital",
+   "name": "Everland General Hospital",
+   "x": 60,
+   "z": 238.2,
+   "district": "Medical & Safety Quarter",
+   "indoors": true,
+   "hours": {
+    "default": [
+     [
+      8.5,
+      11.5
+     ]
+    ]
+   },
+   "closedDays": [
+    0
+   ],
+   "closedDates": [
+    "12-31",
+    "01-01",
+    "01-02",
+    "01-03"
+   ],
+   "emergency24h": true,
+   "services": {
+    "outpatient": true,
+    "emergency": true,
+    "pharmacyOutside": true,
+    "card": true
+   },
+   "derivedFrom": {
+    "source": "src/data/infrastructure.js",
+    "facility": "hospital",
+    "facilityName": "Everland General Hospital",
+    "plot": {
+     "x": 60,
+     "z": 255,
+     "w": 46,
+     "d": 32,
+     "rot": 3.141592653589793
+    },
+    "point": "door",
+    "roadClearanceM": 16.2
+   },
+   "note": "outpatient reception mornings (Japanese hospital norm); emergency 24 h"
+  },
+  {
+   "id": "clinic",
+   "kind": "clinic",
+   "name": "Minami Family Clinic",
+   "x": 13.2,
+   "z": 246,
+   "district": "Medical & Safety Quarter",
+   "indoors": true,
+   "hours": {
+    "default": [
+     [
+      8.5,
+      18
+     ]
+    ],
+    "sat": [
+     [
+      8.5,
+      12.5
+     ]
+    ]
+   },
+   "closedDays": [
+    0
+   ],
+   "closedDates": [
+    "12-31",
+    "01-01",
+    "01-02",
+    "01-03"
+   ],
+   "closedOnHolidays": true,
+   "services": {
+    "outpatient": true,
+    "cash": true
+   },
+   "derivedFrom": {
+    "source": "src/data/infrastructure.js",
+    "facility": "clinic",
+    "facilityName": "Minami Family Clinic",
+    "plot": {
+     "x": 21,
+     "z": 246,
+     "w": 16,
+     "d": 14,
+     "rot": -1.5707963267948966
+    },
+    "point": "door",
+    "roadClearanceM": 13.2
+   }
+  },
+  {
+   "id": "pharmacy",
+   "kind": "pharmacy",
+   "name": "Aoba Pharmacy",
+   "x": -11.2,
+   "z": 304,
+   "district": "Civic Quarter",
+   "indoors": true,
+   "hours": {
+    "default": [
+     [
+      9,
+      19
+     ]
+    ],
+    "sat": [
+     [
+      9,
+      13
+     ]
+    ]
+   },
+   "closedDays": [
+    0
+   ],
+   "closedDates": [
+    "12-31",
+    "01-01",
+    "01-02",
+    "01-03"
+   ],
+   "closedOnHolidays": true,
+   "services": {
+    "prescriptions": true,
+    "otc": true,
+    "card": true
+   },
+   "sells": [
+    "pharmacy",
+    "drugstore"
+   ],
+   "derivedFrom": {
+    "source": "src/data/infrastructure.js",
+    "facility": "pharmacy",
+    "facilityName": "Aoba Pharmacy",
+    "plot": {
+     "x": -17,
+     "z": 304,
+     "w": 12,
+     "d": 10,
+     "rot": 1.5707963267948966
+    },
+    "point": "door",
+    "roadClearanceM": 11.2
+   }
+  },
+  {
+   "id": "supermarket",
+   "kind": "supermarket",
+   "name": "Marukō Supermarket",
+   "x": 62,
+   "z": 332.2,
+   "district": "Minato Harbour",
+   "indoors": true,
+   "hours": {
+    "default": [
+     [
+      9,
+      21
+     ]
+    ]
+   },
+   "closedDays": [],
+   "closedDates": [
+    "01-01"
+   ],
+   "services": {
+    "atm": {
+     "fee": "partner",
+     "hours": {
+      "default": [
+       [
+        9,
+        21
+       ]
+      ]
+     }
+    },
+    "card": true,
+    "qr": true
+   },
+   "sells": [
+    "supermarket"
+   ],
+   "derivedFrom": {
+    "source": "src/data/infrastructure.js",
+    "facility": "supermarket",
+    "facilityName": "Marukō Supermarket",
+    "plot": {
+     "x": 62,
+     "z": 345,
+     "w": 32,
+     "d": 24,
+     "rot": 3.141592653589793
+    },
+    "point": "door",
+    "roadClearanceM": 10.2
+   },
+   "note": "ATM corner by the entrance (Japanese supermarket norm)"
+  },
+  {
+   "id": "konbini",
+   "kind": "konbini",
+   "name": "Machi Mart",
+   "x": -205,
+   "z": 337.2,
+   "district": "Hamabe Seaside",
+   "indoors": true,
+   "hours": {
+    "default": [
+     [
+      7,
+      23
+     ]
+    ]
+   },
+   "closedDays": [],
+   "closedDates": [],
+   "services": {
+    "atm": {
+     "fee": "partner",
+     "hours": {
+      "default": [
+       [
+        7,
+        23
+       ]
+      ]
+     }
+    },
+    "billPay": true,
+    "post": true,
+    "card": true,
+    "qr": true,
+    "ic": true,
+    "scooterInsurance": true
+   },
+   "sells": [
+    "konbini"
+   ],
+   "derivedFrom": {
+    "source": "src/data/infrastructure.js",
+    "facility": "apartments-hamabe-1",
+    "facilityName": "Hamabe Heights A",
+    "plot": {
+     "x": -205,
+     "z": 345,
+     "w": 22,
+     "d": 14,
+     "rot": 3.141592653589793
+    },
+    "point": "door",
+    "sign": "まちの店 MACHI MART",
+    "roadClearanceM": 15.2
+   },
+   "note": "the ground-floor shop of Hamabe Heights A (Civic.js apartment variant 2, sign まちの店 MACHI MART); hashStr(id) % 3 = 2"
+  },
+  {
+   "id": "library",
+   "kind": "library",
+   "name": "Everland Public Library",
+   "x": -82,
+   "z": 233.2,
+   "district": "Civic Quarter",
+   "indoors": true,
+   "hours": {
+    "default": [
+     [
+      9.5,
+      19
+     ]
+    ]
+   },
+   "closedDays": [
+    1
+   ],
+   "closedDates": [
+    "12-29",
+    "12-30",
+    "12-31",
+    "01-01",
+    "01-02",
+    "01-03"
+   ],
+   "services": {
+    "borrow": true
+   },
+   "derivedFrom": {
+    "source": "src/data/infrastructure.js",
+    "facility": "library",
+    "facilityName": "Everland Public Library",
+    "plot": {
+     "x": -82,
+     "z": 243,
+     "w": 24,
+     "d": 18,
+     "rot": 3.141592653589793
+    },
+    "point": "door",
+    "roadClearanceM": 11.2
+   }
+  },
+  {
+   "id": "gym",
+   "kind": "gym",
+   "name": "Hamabe Sports Hall & Gym",
+   "x": -150,
+   "z": 333.2,
+   "district": "Hamabe Seaside",
+   "indoors": true,
+   "hours": {
+    "default": [
+     [
+      7,
+      22
+     ]
+    ]
+   },
+   "closedDays": [],
+   "closedDates": [
+    "12-31",
+    "01-01",
+    "01-02",
+    "01-03"
+   ],
+   "services": {
+    "gym": true,
+    "visitFee": 400
+   },
+   "derivedFrom": {
+    "source": "src/data/infrastructure.js",
+    "facility": "sports-hall",
+    "facilityName": "Hamabe Sports Hall & Gym",
+    "plot": {
+     "x": -150,
+     "z": 347,
+     "w": 32,
+     "d": 26,
+     "rot": 3.141592653589793
+    },
+    "point": "door",
+    "roadClearanceM": 11.2
+   }
+  },
+  {
+   "id": "city-hall",
+   "kind": "cityHall",
+   "name": "Everland City Hall",
+   "x": -14.2,
+   "z": 262,
+   "district": "Civic Quarter",
+   "indoors": true,
+   "hours": {
+    "default": [
+     [
+      8.5,
+      17.25
+     ]
+    ]
+   },
+   "closedDays": [
+    0,
+    6
+   ],
+   "closedDates": [
+    "12-29",
+    "12-30",
+    "12-31",
+    "01-01",
+    "01-02",
+    "01-03"
+   ],
+   "closedOnHolidays": true,
+   "services": {
+    "taxCounter": true,
+    "nhiCounter": true,
+    "pensionCounter": true,
+    "billPay": true
+   },
+   "derivedFrom": {
+    "source": "src/data/infrastructure.js",
+    "facility": "city-hall",
+    "facilityName": "Everland City Hall",
+    "plot": {
+     "x": -28,
+     "z": 262,
+     "w": 36,
+     "d": 26,
+     "rot": 1.5707963267948966
+    },
+    "point": "door",
+    "roadClearanceM": 14.2
+   }
+  },
+  {
+   "id": "bank",
+   "kind": "bank",
+   "name": "Everland Shinkin Bank",
+   "x": -32,
+   "z": -21,
+   "district": "Market District",
+   "indoors": true,
+   "hours": {
+    "default": [
+     [
+      9,
+      15
+     ]
+    ]
+   },
+   "closedDays": [
+    0,
+    6
+   ],
+   "closedDates": [
+    "12-31",
+    "01-01",
+    "01-02",
+    "01-03"
+   ],
+   "closedOnHolidays": true,
+   "services": {
+    "counter": true,
+    "bankbook": true,
+    "billPay": true,
+    "atm": {
+     "fee": "own",
+     "hours": {
+      "default": [
+       [
+        8,
+        21
+       ]
+      ],
+      "sat": [
+       [
+        9,
+        19
+       ]
+      ],
+      "sun": [
+       [
+        9,
+        19
+       ]
+      ],
+      "holiday": [
+       [
+        9,
+        19
+       ]
+      ]
+     }
+    }
+   },
+   "derivedFrom": {
+    "source": "src/world/World.js marketBlocks()",
+    "model": "commercial/building-g",
+    "lot": [
+     -32,
+     -21
+    ],
+    "point": "building centre",
+    "roadClearanceM": 9
+   },
+   "note": "his bank: a shinkin (local co-operative bank) branch by the station end of the shōtengai"
+  },
+  {
+   "id": "post-office",
+   "kind": "post",
+   "name": "Everland Post Office",
+   "x": -42,
+   "z": -21,
+   "district": "Market District",
+   "indoors": true,
+   "hours": {
+    "default": [
+     [
+      9,
+      17
+     ]
+    ]
+   },
+   "closedDays": [
+    0,
+    6
+   ],
+   "closedDates": [
+    "12-31",
+    "01-01",
+    "01-02",
+    "01-03"
+   ],
+   "closedOnHolidays": true,
+   "services": {
+    "post": true,
+    "billPay": true,
+    "atm": {
+     "fee": "partner",
+     "hours": {
+      "default": [
+       [
+        8.75,
+        19
+       ]
+      ],
+      "sat": [
+       [
+        9,
+        17
+       ]
+      ],
+      "sun": [
+       [
+        9,
+        17
+       ]
+      ],
+      "holiday": [
+       [
+        9,
+        17
+       ]
+      ]
+     }
+    }
+   },
+   "derivedFrom": {
+    "source": "src/world/World.js marketBlocks()",
+    "model": "commercial/building-f",
+    "lot": [
+     -42,
+     -21
+    ],
+    "point": "building centre",
+    "roadClearanceM": 8
+   }
+  },
+  {
+   "id": "workshop:kazuo",
+   "kind": "workshop",
+   "name": "Kazuo's workshop",
+   "x": -82,
+   "z": 21,
+   "district": "Market District",
+   "indoors": true,
+   "hours": {
+    "default": [
+     [
+      9,
+      18.5
+     ]
+    ],
+    "sun": [
+     [
+      10,
+      16
+     ]
+    ]
+   },
+   "closedDays": [
+    2
+   ],
+   "closedDates": [
+    "12-30",
+    "12-31",
+    "01-01",
+    "01-02",
+    "01-03"
+   ],
+   "services": {
+    "scooterRepair": true,
+    "bicycleRepair": true,
+    "scooterInsurance": true,
+    "cash": true
+   },
+   "owner": "kazuo",
+   "derivedFrom": {
+    "source": "src/world/World.js marketBlocks()",
+    "model": "commercial/building-h",
+    "lot": [
+     -82,
+     21
+    ],
+    "point": "building centre",
+    "roadClearanceM": 9
+   },
+   "note": "scooter & bicycle repair (his memories: Kazuo the mechanic, the scooter deal on day 238); corner lot by Nishi-dōri"
+  },
+  {
+   "id": "petrol",
+   "kind": "petrol",
+   "name": "Minami-dōri Service Station",
+   "x": -32,
+   "z": 21,
+   "district": "Market District",
+   "indoors": true,
+   "hours": {
+    "default": [
+     [
+      7,
+      20
+     ]
+    ]
+   },
+   "closedDays": [],
+   "closedDates": [
+    "01-01"
+   ],
+   "services": {
+    "fuel": true,
+    "kerosene": true,
+    "card": true,
+    "cash": true
+   },
+   "sells": [
+    "petrol"
+   ],
+   "derivedFrom": {
+    "source": "src/world/World.js marketBlocks()",
+    "model": "commercial/building-b",
+    "lot": [
+     -32,
+     21
+    ],
+    "point": "building centre",
+    "roadClearanceM": 9
+   },
+   "note": "no forecourt canopy exists in the 3D town; the stand is canonised in the commercial lot on Minami-dōri, the nearest main road"
+  }
+ ]
+}

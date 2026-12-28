@@ -1,0 +1,88 @@
+{
+ "schema": 1,
+ "apply": "server/town.json npcs[id].name: from → to (ids unchanged)",
+ "generatedFrom": {
+  "rels": 41,
+  "loggedNames": 49
+ },
+ "renames": [
+  {
+   "id": 0,
+   "from": "Omar Inoue",
+   "to": "Natsuki Inoue",
+   "reason": "first name \"Omar\" is reserved for Omar Takahashi; never met him/her"
+  },
+  {
+   "id": 2,
+   "from": "Omar Nakamura",
+   "to": "Daisuke Nakamura",
+   "reason": "first name \"Omar\" is reserved for Omar Takahashi; never met him/her"
+  },
+  {
+   "id": 23,
+   "from": "Lena Shimizu",
+   "to": "Megumi Shimizu",
+   "reason": "first name \"Lena\" is reserved for Lena Watanabe; never met him/her"
+  },
+  {
+   "id": 29,
+   "from": "Saki Hayashi",
+   "to": "Ryota Hayashi",
+   "reason": "duplicate full name \"Saki Hayashi\" — kept by n47: rels n47; his Sat/Fri/Mon 11:15–11:21 chats were while n29 (community centre, odd id) was at work"
+  },
+  {
+   "id": 49,
+   "from": "Tomas Ikeda",
+   "to": "Asuka Ikeda",
+   "reason": "duplicate full name \"Tomas Ikeda\" — kept by n34: both of his chats were on Sundays, when either could be free; kept by the lower id (ambiguous)"
+  },
+  {
+   "id": 51,
+   "from": "Takumi Suzuki",
+   "to": "Hayato Suzuki",
+   "reason": "duplicate full name \"Takumi Suzuki\" — kept by n78: his one chat (Sat 11:16 at Ramen Hoshi) was while n51 (factory, odd id) was at work"
+  },
+  {
+   "id": 58,
+   "from": "Maya Sato",
+   "to": "Sayaka Sato",
+   "reason": "duplicate full name \"Maya Sato\" — kept by n31: never met; kept by the lower id"
+  },
+  {
+   "id": 63,
+   "from": "Omar Suzuki",
+   "to": "Kana Suzuki",
+   "reason": "first name \"Omar\" is reserved for Omar Takahashi; never met him/her"
+  },
+  {
+   "id": 68,
+   "from": "Omar Kobayashi",
+   "to": "Shiori Kobayashi",
+   "reason": "first name \"Omar\" is reserved for Omar Takahashi; never met him/her"
+  },
+  {
+   "id": 81,
+   "from": "Kaito Kato",
+   "to": "Takeru Kato",
+   "reason": "duplicate full name \"Kaito Kato\" — kept by n71: his Wed 10:04/11:42 and Sat 16:01 chats were while n81 (commuter, odd id) was at work"
+  },
+  {
+   "id": 82,
+   "from": "Takumi Hayashi",
+   "to": "Kosuke Hayashi",
+   "reason": "duplicate full name \"Takumi Hayashi\" — kept by n67: rels n67, his coworker at Ramen Hoshi (144 chats)"
+  },
+  {
+   "id": 100,
+   "from": "Takumi Tanaka",
+   "to": "Misaki Tanaka",
+   "reason": "first name \"Takumi\" is reserved for Takumi Hayashi; never met him/her"
+  },
+  {
+   "id": 104,
+   "from": "Lena Suzuki",
+   "to": "Masato Suzuki",
+   "reason": "first name \"Lena\" is reserved for Lena Watanabe; never met him/her"
+  }
+ ]
+}
