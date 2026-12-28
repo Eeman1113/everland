@@ -686,7 +686,8 @@ export class Mind {
     const c = this._clock(), b = this._budgetDay(c), cap = this._cap(), used = b.calls + this._queued;
     const reflectReserve = this.st.lastReflectDay === this._eveningDay(c) ? 0 : 1;
     const planReserve = this.st.plan?.day === c.day && this.st.plan.src === 'llm' ? 0 : c.hour >= 4 && c.hour < 14 ? 1 : 0;
-    const chatReserve = c.hour < 20 ? Math.max(0, 2 - b.chats) * 2 : 0;
+    // conversations come before life jobs (chapters, npc diaries) all day: someone may still walk up to him and ask something
+    const chatReserve = c.hour < 22 ? Math.max(4, Math.max(0, 2 - b.chats) * 2) : 0;
     const slack = cap - used - reflectReserve - planReserve - chatReserve;
     return slack >= 1 + (1 - Math.max(0, Math.min(1, +priority || 0))) * 2;
   }
@@ -1474,7 +1475,7 @@ export class Mind {
         // 2. my answer
         const f = canLlm ? await this._ask('chat', 'big', P.followMessages({ ...ctx, transcript, clock: this._clock() }), { maxTokens: 650, temperature: 0.9 }) : null;
         if (chat.ended) return;
-        const line = mine(speech(f?.say)) || this._cannedReply(rel);
+        const line = mine(speech(f?.say)) || this._cannedReply(rel, chat);
         if (f) { change = clamp(numLoose(f.feeling_change, 0), -1, 1); learned = text(f.learned, 120); plans = f.plans; }
         await this._sayMe(line); transcript.push({ me: true, text: line });
         this._log(this._clock(), `${this.name}: “${line}”${text(f?.thought, 100) ? ` (thinking: ${text(f.thought, 100)})` : ''}`);
@@ -1561,7 +1562,15 @@ export class Mind {
     if (c.weather === 'rain') pool.push('Some rain, huh?');
     return pool[Math.floor(this.rnd() * pool.length)];
   }
-  _cannedReply(rel) { const pool = rel ? ['Oh, hey! Not bad, you?', 'Ha, same old. You?'] : ['Hm? Oh — yes, it is!', 'Haha, sure is.']; return pool[Math.floor(this.rnd() * pool.length)]; }
+  /** A canned answer (no budget for the model) that still answers what they came for. */
+  _cannedReply(rel, chat = null) {
+    const by = { help: ['Sure — happy to help.', 'Of course. Just tell me when.'], invite: ['Sounds good. Let\'s do it.', 'Maybe — let me see how the week goes.'],
+      remind: ['Right, I haven\'t forgotten.', 'Still on, yeah.'], cancel: ['Ah, no worries. Another time.', 'That\'s fine. Take care of yourself.'],
+      apologise: ['Don\'t worry about it.', 'It\'s fine, really.'], complain: ['Sorry about that. I\'ll make it up to you.', 'You\'re right. That was on me.'],
+      news: ['Huh, really? I hadn\'t heard.', 'Is that so? Thanks for telling me.'], thread: ['That sounds like a lot. Hang in there.', 'I hope it gets easier soon.'] };
+    const pool = (chat?.npcFirst && by[chat.intent]) || (rel ? ['Oh, hey! Not bad, you?', 'Ha, same old. You?'] : ['Hm? Oh — yes, it is!', 'Haha, sure is.']);
+    return pool[Math.floor(this.rnd() * pool.length)];
+  }
   _cannedBye() { return ['Anyway — see you around!', 'Take care, ne.', 'Catch you later!'][Math.floor(this.rnd() * 3)]; }
 
   // ================================================================== reflection

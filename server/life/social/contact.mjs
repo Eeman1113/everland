@@ -56,13 +56,13 @@ function reasonsFor(S, pid, tie, now, atWork, free = true) {
     else if (c.when.t - now < 30 && c.when.t > now && (c.lastReminded ?? -99) < now - 12) out.push({ intent: 'remind', weight: I.remind, topic: `${c.label} ${c.when.phrase || ''}`.trim(), causes: [c.origin], commitment: c.id });
   }
   if (f.apologise && now - f.apologise.t < 72) out.push({ intent: 'apologise', weight: I.apologise, topic: 'sorry for missing our plan', causes: [f.apologise.ev] });
-  if (f.complaint && now - f.complaint.t < 72) out.push({ intent: 'complain', weight: I.complain * (1.2 - p.personality.A), topic: 'he did not come last time', causes: [f.complaint.ev] });
+  if (f.complaint && now - f.complaint.t < 72) out.push({ intent: 'complain', weight: I.complain * (1.2 - p.personality.A), topic: 'you did not come last time', causes: [f.complaint.ev] });
   const inner = st.inner[pid];
   if (inner) {
     for (const th of inner.threads) {
       const def = THREADS[th.id], sd = def.stages[th.stage];
       if (th.ev && th.told !== th.stage && close >= (def.privacy || 0) && now - th.since < 24 * 6) out.push({ intent: 'thread', weight: I.thread * (sd.urgent ? 1.4 : 1), topic: sd.fact, causes: [th.ev] });
-      if (sd.help && close >= 5 && (inner.askedHelp?.[th.stage] ?? -99) < now - 24 * 5) out.push({ intent: 'help', weight: I.help, topic: sd.help === 'cover' ? 'could he cover for me / help out this week' : 'could he quiz me on exam questions', causes: [th.ev || { cond: 'thread', thread: th.id }], help: sd.help });
+      if (sd.help && close >= 5 && (inner.askedHelp?.[th.stage] ?? -99) < now - 24 * 5) out.push({ intent: 'help', weight: I.help, topic: sd.help === 'cover' ? 'could you cover for me this week' : 'could you quiz me on some exam questions', causes: [th.ev || { cond: 'thread', thread: th.id }], help: sd.help });
     }
   }
   const news = S.newsFor(pid, { t: now, limit: 1 });
@@ -132,8 +132,8 @@ export function dailyContacts(S, day) {
     const mul = Math.pow(CONTACT.unreturnedMul, kp.unreturned);
     let reason = null;
     if (S.cal.isBirthday?.(tOfDay(day, 12), 'Takeshi Moriyama')) reason = { intent: 'birthday', topic: 'his birthday', causes: [{ cond: 'birthday', date: d.date }] };
-    else if (d.month === 1 && d.dom === 1) reason = { intent: 'new year', topic: 'shōgatsu greetings; their mother; is he coming to Nagoya', causes: [{ cond: 'calendar', period: 'shogatsu', date: d.date }] };
-    else if (d.month === 8 && d.dom === 12) reason = { intent: 'obon', topic: 'Obon — the family grave in Nagoya; will he come', causes: [{ cond: 'calendar', period: 'obon', date: d.date }] };
+    else if (d.month === 1 && d.dom === 1) reason = { intent: 'new year', topic: 'shōgatsu greetings; our mother; are you coming to Nagoya', causes: [{ cond: 'calendar', period: 'shogatsu', date: d.date }] };
+    else if (d.month === 8 && d.dom === 12) reason = { intent: 'obon', topic: 'Obon — the family grave in Nagoya; will you come', causes: [{ cond: 'calendar', period: 'obon', date: d.date }] };
     if (reason) { if (kp.unreturned < 4 || reason.intent !== 'birthday') scheduleCall(S, K, tOfDay(day, reason.intent === 'new year' ? 10 + S.rng.u('social', 'ny', day) : eveH), reason.intent, reason.topic, reason.causes); else sendMessage(S, K, 'takeshi', 'Happy birthday, Takeshi. Call when you can.', 'birthday', tOfDay(day, eveH), reason.causes); kp.urge = 0; }
     else {
       kp.urge = r2(kp.urge + (1 / CONTACT.keikoBaseDays) * warmth * mul);
