@@ -1,0 +1,295 @@
+# Changelog: the resident (branch `resident`)
+
+This is the life of **Takeshi Moriyama**, the persistent LLM-driven resident of everland, told as software changes.
+Nothing on this branch is merged into `main`; `main` is the public GitHub Pages site and is never touched from here.
+
+- **Watch him:** https://singh-courses-duties-privilege.trycloudflare.com. This is a free Cloudflare quick tunnel, so
+  the address can change; the current one is in `~/everland/run/tunnel.url` on the server.
+- **His life log:** `/lifelog` on the same address.
+- **Server:** `gpu-tgiv` (38.247.185.120, ssh port 2233). Everything runs in user space in `~/everland/app`, and cron
+  `keepalive.sh` keeps it running.
+- **Design:** `research/PERSISTENT_LIFE_PLAN.md`, built on Eeman Majumder's *Persistent Life* and *Generative Life
+  Agents* (doi:10.21203/rs.3.rs-7018899/v1).
+
+Dates are when the change went live. Commit hashes refer to this branch.
+
+---
+
+## 2026-12-28 · Persistent Life: from a persistent character to a life
+
+**The pace stays at 1 game hour = 30 real seconds.** The owner decided to keep it; everything else follows from that.
+
+**The owner's rules, now enforced in code** (`server/life/CONTRACT.md`):
+- Everything is **causal**. Chance only modulates processes that already have a cause.
+- **He cannot die.** A vital floor holds with a guaranteed rescue.
+- **Nothing he thought is ever deleted.**
+- **Hidden rules:** he only perceives what he could notice.
+- **Nothing is invented:** a grounding gate checks every LLM output.
+- His life is **continuous**: seamless updates, an append-only log.
+
+### `7664358` Memory: chapter titles are names, never hedged
+- A memory chapter came out titled "I think May 2023: …" because the grounding gate hedged its title. Titles are no
+  longer hedged.
+- A title the gate would have had to hedge falls back to the extractive title.
+
+### `cd09e07` Conversations come before life jobs all day
+- **What happened:** Lena came over on her own to ask him to quiz her for her cook's exam. Both her line and his were
+  canned ("could he quiz me…" / "Oh, hey! Not bad, you?"), because the low-priority catch-up of past memory chapters had
+  used the day's LLM allowance.
+- **Fix:** life jobs (chapters, NPC diaries) now always leave 4 calls of headroom for conversations until 22:00.
+- Canned fallback lines now answer what was asked (help, invite, remind, cancel, apologise, complain, news, a life
+  thread) and are written in the right person. Social topics are phrased as "you".
+
+### `5dac66e` Persistent Life wired into the live resident
+**Host** (`server/life/host/`):
+- Runs the six subsystems inside the resident server.
+- Every body and mind event goes to the causal event store (`.everland-brain/life/events.jsonl`, append-only) and to
+  every module.
+- Modules tick about every 2 game minutes and save with the 20 s state save.
+- It merges module options into his choices with real travel times, durations and prices; enforces body and economy
+  constraints; assembles prompt cards; and routes life LLM work through the Mind's single queue.
+
+**Mind** (`src/mind/Mind.js`, `prompts.js`):
+- **System 1 before System 2:** habits and drives choose ordinary actions without the LLM, and the LLM gets only the top
+  options when a choice really needs thought.
+- **His body comes first:** sick calls, medicine, rest, answering the phone, keeping meetings.
+- **Conversations:** people can start them and speak first from their own memory card. Plans agreed in a chat are
+  extracted from the existing follow-up call (no extra call).
+- **Feelings move both ways.** The old default of +0.3 per chat is gone.
+- **Speech:** "yo" is now a habit tied to mood and company. Speech is grounded.
+- **Reflection** runs through memory v2, with psyche's deepest item folded into the same call. The nightly story
+  rewrite and the `story so far:` log line are gone; his story lives in memory chapters.
+- **Age** is derived from the calendar: 62.
+- **Migration:** mind schema 1 → 2, fingerprinted to his identity and birth time. Identity, beliefs, goals,
+  possessions, story, places and journals stay byte-equal. Top-level `v` stays 1, so the boot gate still recognises him.
+- **Limit:** at most 14 LLM calls per game day.
+
+**Body in the world** (`server/abstract-body.mjs`):
+- Weather comes from the climate model, and presence carries date, season, holiday, temperature, sunrise and sunset.
+- Ambulance and hospital confinement.
+- He rides the scooter only from where it is parked.
+- Prices come from the economy, including the staff meal at Ramen Hoshi.
+- Today's shift comes from the economy; walking slows when he hurts; phone calls hold his activity.
+- New real places: clinic, hospital, pharmacy, supermarket, library, gym, bank, post office, konbini, Kazuo's workshop
+  and a petrol stand (`server/life/data/places-extra.json`, at real buildings of the 3D town).
+
+**Watcher** (`Watcher.js`, `Body.js`, `AgentManager.js`):
+- New places map to a `goto:x,z` walk to the building door, then indoors.
+- An unknown kind is marked bad and never retried.
+- The citizen card shows the activity's label.
+
+**APIs:**
+- `/api/brain/life?parts=…`, for each module plus `host` and `world`.
+- `/api/brain/events?since=`
+- `/api/brain/chain?id=`
+- `/api/brain/memory/search` (read-only; it never strengthens memories).
+- `/api/brain/archive` is now cached.
+- The test-only fast clock and scenario injections refuse to run without `--dry` and a non-live `BRAIN_DIR`.
+
+**Deploy:** `server/deploy/update.sh` copies the whole brain to `~/everland/brain-backups/<stamp>-pre-update/` before
+every update and keeps the last 10.
+
+**Town:** 13 duplicate names of townspeople he had never met were renamed in `server/town.json` (names only; ids are
+unchanged). For example, the second "Takumi Hayashi" became Kosuke Hayashi.
+
+**`/lifelog` rebuilt** (`public/lifelog.html`, `public/lifelog/*.js`). It has 15 tabs:
+- **Now:** date, season, age, weather, plan against what he actually did, and the causes of what he's doing.
+- **Brain** and **Numbers:** as before.
+- **Body:** a hand-drawn front/back figure with pain by region, chronic outlines, casts and scars; a replay scrubber;
+  vitals; and vital-floor activations.
+- **Health:** sleep, illnesses, care episodes and bills, medication, lasting effects.
+- **Mind:** affect and set point, drives, habit curves, Big Five drift with evidence, expectations, theories, reflection
+  chains.
+- **Memory:** search, strength and decay, involuntary recalls and their cues, chapters, retold-memory diffs, and
+  grounding-gate rejections.
+- **People:** closeness timelines, their life threads, what they remember of him, commitments with reasons, the network
+  over time, Keiko's phone.
+- **Household:** fridge, freezer and pantry with use-by dates (truth against his belief), shopping, waste, laundry,
+  rubbish days, utilities.
+- **Possessions:** each item's history, and a scooter dashboard.
+- **Money:** cash, bank and IC; the ledger with reconciliation ticks; bills; payslips; prices; Ramen Hoshi's customer
+  flow.
+- **World:** calendar, climate against normals, forecast, typhoons, town news, an event explorer.
+- **Cause chains:** an interactive graph of causes and effects for any event.
+- **Humanness:** the plan's §13 metrics with targets and trends.
+- **Full log.**
+
+**Tested before going live:**
+- **Migration** on clones of his real state.
+- **A 30-game-day accelerated run:**
+  - daily books reconcile on all 31 days;
+  - at most 13 LLM calls a day;
+  - zero errors;
+  - 33% of conversations started by the other person.
+- **Forced scenarios:**
+  - a scooter crash: ambulance, X-ray and cast, tow to Kazuo's, sick calls, rehab, a lasting fear of riding;
+  - heatstroke at the counter, where a coworker calls 119;
+  - pneumonia held at the vital floor, followed by 13 inpatient days and bills capped by National Health Insurance;
+  - a restart in the middle of a hospital stay, which resumed exactly.
+- **A real local-model run** on a clone, on the server.
+
+### Bugs fixed during integration
+- **Money and work:**
+  - Groceries were priced at ¥0 (the home and economy call shapes didn't match).
+  - He went to work after phoning in sick, because a plan block still resolved to work.
+  - A same-day ER visit sent him straight back to work; after discharge he didn't go home first.
+  - A broken leg didn't stop him working at a standing job.
+- **Care:**
+  - Clinic visits piled up follow-ups (about 40 for one fracture).
+  - The ambulance stayed offered right after a same-day discharge; a naive policy called 119 148 times.
+  - Nobody called 119 for heatstroke.
+  - He planned and chatted while confined to hospital.
+- **Small ones:**
+  - sick calls at 3 a.m.
+  - duplicate LINE messages
+  - the price index not publishing in the go-live month
+  - log phrasing
+  - the test clock jumping after a restart
+  - he picked remembered places that don't exist in this town, such as Pan-ya Mugi (an old bug)
+- **Mood:** in the integrated run he was "weary" or "flat" most days. Other people's colds were counted as his own
+  illness, unperceived events moved his mood, and a normal ~6 h work-night sleep was scored as a deficit. Recalibrated:
+  his ordinary winter days are now steady 41% and calm 38%, against his real log's 52% and 29%.
+- **Sleep at seed:** the body seeded 8–11 h of sleep debt, so his first week read weary. It now seeds from his usual
+  routine.
+
+### `39b342f` The Persistent Life subsystems (`server/life/`)
+Each module has its own tests: 13 suites, all passing.
+
+- **core:** seeded randomness (no `Math.random` anywhere in `server/life`); the append-only causal event store with
+  `chain()`; atomic stores with snapshots.
+  - **Japanese calendar:** game day 1 = Monday 2023-04-03. It has every national holiday rule, sunrise and sunset, and
+    the moon.
+  - **His birthday** is 1964-08-26, so he is 58 at genesis and 62 now.
+  - **Climate:** Uwajima 1991–2020 normals. Over 30 simulated years: rain days within 12%, temperatures within 0.6 °C,
+    a rainy season, and about one nearby typhoon a year with a forecast.
+- **body:** sleep pressure and circadian phase, sleep debt and quality, nutrition, weight, fitness, and a pain map of 20
+  regions.
+  - **Illness and injury from real causes:** colds and flu from exposure × susceptibility; gastroenteritis from spoiled
+    food; back strain, burns, cuts, falls and scooter crashes; heatstroke.
+  - **Care pathway:** pharmacy, clinic (30% co-pay), sick calls, ambulance, hospital stay, follow-ups and rehab, plus
+    medication.
+  - **Vital floor:** under attack, vitality never dropped below 0.15, and the rescue chain always fired.
+  - **Calibration, per year:** about 2.3 colds and about 6 h sleep on work nights (49% of nights under 6 h).
+  - **Seed:** a mild stiff lower back and shoulders, from his own log lines.
+- **home:**
+  - **Kitchen:** fridge, freezer and pantry stock with use-by dates. What he believes is there is kept separately from
+    what is there, and he discovers spoilage only when he looks.
+  - **Daily life:** 12 recipes and a cooking skill; shopping at real shops; laundry dried indoors on rainy days;
+    rubbish days; utilities usage.
+  - **Possessions** are seeded only from his memories: jazz records, the electric heater, *Norwegian Wood* finished.
+  - **Scooter mechanics:** fuel, oil, tyres, brakes and battery. Breakdowns come only from neglect, and repairs happen
+    at Kazuo's workshop.
+- **economy:** cash, bank and an IC card. He learns his bank balance only from slips.
+  - **Wages and bills:** monthly payroll on the 25th with a payslip. Rent becomes ¥42,000 a month from 2027-01, with
+    no double charge at the switch. Utilities, phone, National Health Insurance, scooter tax and insurance, lease
+    renewal and medical bills.
+  - **Prices:** a price index, and changes announced in the shop 14 days ahead.
+  - **Ramen Hoshi as a business:** customer flow, staff meals, wage reviews, extra shifts and cuts.
+  - **Never retroactive:** nothing is charged for the time before go-live.
+- **social:** a canonical registry of 128 people.
+  - **Canonised from his memories,** with evidence: Kazuo Tanaka (mechanic), Hana (owner of Hana Florist), Jun Saito,
+    Kei Nakamura (pottery), Tomo Ishida, and 9 others.
+  - **Family:** Keiko and their mother Setsuko.
+  - **Inner circle:** about 8 people with their own life threads (Omar's mother's pneumonia, Lena's exam, Takumi
+    saving for Osaka), and their own memory of him.
+  - **Behaviour:** NPC-initiated contact, phone and LINE, commitments kept or broken with reasons, closeness from time
+    spent together, and decay without contact.
+- **psyche:**
+  - Affect with inertia and a slow set point (burnout still healing).
+  - Drives including boredom and novelty.
+  - Habits on Lally curves: a median of about 70 days.
+  - The Big Five with drift of at most 0.01 SD a year, each change logged with its evidence.
+  - Expectations, surprise and the reflection queue: event → reflection → belief change → later decision.
+  - Theories about his world that he tests and revises.
+- **memory:**
+  - **Backfill:** all 38,599 log lines become 7,580 dated episodes, plus day and week summaries.
+  - **Lifecycle:** strength, decay, overnight consolidation, retelling (originals kept), and recall from the archive.
+  - **Involuntary recall:** about 3–5 cue-triggered recollections a day.
+  - **Story:** append-only month, year and life chapters plus a core self, replacing the nightly 900-character rewrite.
+  - **The grounding gate** fixes invented facts. For example, "Omar Hayashi" becomes Omar Takahashi, and "¥8,280 this
+    week" becomes the ledger's ¥40,278.
+
+### `ee439b5` The shared contract for the life subsystems (`server/life/CONTRACT.md`)
+
+### `67d17f7`, `eb0742e`, `9592f7b` The Persistent Life plan and forensics
+- **`research/PERSISTENT_LIFE_PLAN.md`:** the design, grounded in three studies:
+  - an architecture audit;
+  - a forensic analysis of the whole life log;
+  - research on believable agents, cognition and small-town Japan.
+- **Baseline humanness scorecard** (0–5 each):
+  - **0:** time and ageing, promises kept, a moving world.
+  - **1:** most other dimensions.
+- **`research/takeshi-forensics/`:** the scripts behind those numbers. Pass the exported log as an argument; derived JSON
+  is ignored by git.
+
+### `825edea` The local LLM, his scooter, seats on trams, sane travel, a ledger, an archive
+- **The local model:** `qwen3.5-text:9b` on the server's own Ollama is now primary, with Groq as fallback.
+  - Requests go one at a time, and it never requests another model.
+  - A circuit breaker and health checks guard it, Groq backs off exponentially, and repeated errors are logged once.
+  - Ollama is shared with another app, so it is never restarted or reconfigured, and `num_ctx` is never sent.
+- **Travel in game time:**
+  - walking at 4.5 km/h, timetabled trams, his scooter;
+  - before: median 81 game min, max 386; after: median 5, max about 20.
+  - The watcher catches up gracefully.
+- **His scooter:** the Vespa model by Jasmine Roberts (CC-BY 3.0, via Poly Pizza), recorded as bought on day 238 from
+  his own log line ("the bike's officially mine"). It is ridden and parked in the 3D town.
+- **Seated** visibly inside the tram and the Hana Line car.
+- **Money ledger:** every wallet change goes through it; rent and catch-up spending are logged; a daily `[ledger]`
+  check.
+- **Grounded visits:** visits match the real project building, and its description comes from the data.
+- **Model output:** validated and coerced, falling back to habit when unusable.
+- **`archive.jsonl`:** memories and people the mind lets go of are appended here and shown on `/lifelog`.
+- **Seamless updates:** `server/deploy/update.sh` waits for a calm moment, and restarts resume the same activity, trip
+  and plan.
+
+### `fcb34a9` Life log: export the full raw log since genesis
+- `/api/brain/log.txt` downloads the whole raw log as a file.
+
+---
+
+## 2026-12-21 · A new home on a new server
+
+### `12fc5bd` The life log page at `/lifelog`
+- The whole log is searchable and filterable with a live tail.
+- His live brain is shown as a network graph.
+- Charts and tables come from real data, including rent noted as unlogged at the time.
+
+### `8c70e01` One life log from the first day, never rotated
+- The old 5 MB rotation, which would have thrown history away, is gone.
+- His first 40 browser-era lines were restored under a `[genesis]` marker.
+- Anyone can now be cast as his acquaintances, the maker's friends included.
+
+### `440926e` Map arrow
+- While you follow him, the map arrow points the way he faces.
+
+### `1d027da` Merge `main` into `resident`
+- **What moved:** the latest town (households and jobs, traffic, Ever Bus, the friends NPCs) under the resident.
+- **What stayed:** his own life and acquaintances. The server keeps his old people; the browser casts them onto
+  townspeople beside him; Ramen Hoshi got its new address.
+- **Fixes:**
+  - a "tram from Ekimae to Ekimae"
+  - the watcher sending him to the wrong workplace
+- **The server** moved from 38.247.185.109 to 38.247.185.120 (a provider migration, disk copied as-is).
+
+---
+
+## 2026-12-17 · Genesis
+
+### `1fd4616` Find and follow
+- **F** finds and follows the resident.
+
+### `21c59b8` On the map
+- Takeshi is shown as a gold ★ on the minimap and city map, and **L** opens his life log.
+
+### `8722445` The resident server serves the game on port 5673
+
+### `c5908a0` He lives 24/7 on a server
+- His life now runs on a server around the clock.
+- Pages only watch: a read-only presence feed. A Cloudflare tunnel gives HTTPS.
+
+### `300183a` The resident
+- One citizen whose life is lived by an LLM mind.
+- His identity was generated once: Takeshi Moriyama, 58, from a Nagoya suburb, burned out after 30 years in logistics,
+  counter staff at Ramen Hoshi.
+- His first line, at 2026-12-17 09:16 UTC: "Another sunrise, another chance to keep the rhythm steady; I just hope the
+  tram isn't late today."
