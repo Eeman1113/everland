@@ -155,6 +155,9 @@ tr:hover td { background: color-mix(in srgb, var(--paper-2) 50%, transparent); }
 .detail pre { white-space: pre-wrap; font: 13px/1.55 var(--sans); margin: 4px 0 0; }
 .btn { font: 13px var(--sans); border: 1px solid var(--rule); background: var(--card); color: var(--ink); border-radius: 10px; padding: 7px 12px; cursor: pointer; }
 .btn.on { background: var(--ink); color: var(--paper); }
+.btn.exp { text-decoration: none; background: var(--red); color: #fff6ec; border-color: var(--red); font-weight: 700; white-space: nowrap; }
+.btn.exp:hover { filter: brightness(1.08); }
+.btn.exp small { font-weight: 400; opacity: .85; margin-left: 4px; font-family: var(--mono); font-size: 11px; }
 .loading { position: fixed; inset: 0; display: grid; place-items: center; background: var(--paper); z-index: 99; transition: opacity .5s; }
 .loading .lc { text-align: center; }
 .loading .pbar { width: 240px; height: 4px; background: var(--paper-2); border-radius: 9px; overflow: hidden; margin: 14px auto 6px; }
@@ -168,6 +171,7 @@ tr:hover td { background: color-mix(in srgb, var(--paper-2) 50%, transparent); }
 <header class="top"><div class="in">
   <a class="brand" href="./"><span class="seal">楽</span><b>Life Log</b></a>
   <span class="live" id="live"><span class="dot"></span><span id="liveText">connecting…</span></span>
+  <a class="btn exp" id="expTop" href="#" download title="Download the whole raw log.txt, every line since genesis">⬇ Export full log</a>
   <nav class="tabs"><a href="#now">Now</a><a href="#brain">Brain</a><a href="#numbers">Numbers</a><a href="#people">People</a><a href="#places">Places</a><a href="#mind">Mind</a><a href="#log">Full log</a><a href="./">Watch in town →</a></nav>
 </div></header>
 <main class="wrap">
@@ -243,7 +247,7 @@ tr:hover td { background: color-mix(in srgb, var(--paper-2) 50%, transparent); }
   <section id="log">
     <h2>The full life log <small id="logCount"></small></h2>
     <p class="sub">Every line since genesis. Search with plain words, or a /regular expression/. Click a line to read it whole.</p>
-    <div class="tbar"><input type="search" id="logQ" placeholder="Search the whole life…"><button class="btn on" id="tailBtn" title="Keep the newest line in view">Live tail</button><button class="btn" id="oldBtn">Genesis ↑</button><select id="logOrder"><option value="new">Newest first</option><option value="old">Oldest first</option></select></div>
+    <div class="tbar"><input type="search" id="logQ" placeholder="Search the whole life…"><button class="btn on" id="tailBtn" title="Keep the newest line in view">Live tail</button><button class="btn" id="oldBtn">Genesis ↑</button><a class="btn exp" id="expLog" href="#" download title="Download the whole raw log.txt, every line since genesis">⬇ Export full log since genesis</a><select id="logOrder"><option value="new">Newest first</option><option value="old">Oldest first</option></select></div>
     <div class="tbar chips" id="chips"></div>
     <div class="logbox" id="logbox"><div class="spacer" id="spacer"></div></div>
     <div class="card detail" id="detail"></div>
@@ -710,7 +714,7 @@ async function boot() {
     $('lt').textContent = 'the life log';
     await fetchLog((f) => { $('lp').style.width = (f * 100).toFixed(0) + '%'; $('lt').textContent = `the life log · ${(L.bytes / 1048576).toFixed(1)} of ${(L.size / 1048576).toFixed(1)} MB`; });
     L.entries.forEach((e) => (e.fresh = false));
-    renderNow(); refreshAll(); S.lastOk = Date.now(); setLive(true, 'live');
+    renderNow(); refreshAll(); updateExport(); S.lastOk = Date.now(); setLive(true, 'live');
     $('loading').style.opacity = 0; setTimeout(() => $('loading').remove(), 500);
   } catch (e) { $('lt').textContent = 'the resident server did not answer: ' + e.message + ' (retrying)'; setTimeout(boot, 4000); return; }
   setInterval(pollPresence, 2000); setInterval(pollLog, 3000); setInterval(pollMind, 15000); setInterval(renderNow, 1000);
@@ -723,7 +727,7 @@ async function pollLog() {
   try {
     const got = await fetchLog(null);
     if (got.length) {
-      got.forEach(flash); chartsDue = true;
+      got.forEach(flash); chartsDue = true; updateExport();
       buildChips(); const box = $('logbox'), keep = !V.tail && V.order === 'new' ? box.scrollTop + got.filter(match).length * V.H : null;
       filterLog(); if (keep != null) box.scrollTop = keep;
       setTimeout(() => got.forEach((e) => (e.fresh = false)), 3000);
@@ -732,6 +736,9 @@ async function pollLog() {
 }
 async function pollMind() { try { const mm = await getJSON('/api/brain/mind'); S.mind = mm.mind; S.body = mm.body; S.presence = mm.presence; renderMind(); renderPeople(); buildGraph(); chartsDue = true; } catch {} }
 
+// export: the raw log.txt straight from the server (every line since genesis, up to the moment you click)
+for (const id of ['expTop', 'expLog']) { const a = $(id); a.href = `${API}/api/brain/log.txt`; a.addEventListener('click', () => setTimeout(updateExport, 100)); }
+function updateExport() { const mb = (L.size / 1048576).toFixed(1), n = L.entries.length.toLocaleString(); for (const id of ['expTop', 'expLog']) { const a = $(id); a.title = `Download the whole raw log.txt: ${n} lines, ${mb} MB, from ${L.entries[0]?.wall || 'genesis'} to now`; let s = a.querySelector('small'); if (!s) { s = document.createElement('small'); a.appendChild(s); } s.textContent = `${mb} MB`; } }
 // ui wiring
 $('logbox').addEventListener('scroll', () => { const b = $('logbox'); const atEdge = V.order === 'new' ? b.scrollTop < 4 : b.scrollTop + b.clientHeight >= b.scrollHeight - 4; if (V.tail !== atEdge) { V.tail = atEdge; $('tailBtn').classList.toggle('on', V.tail); } requestAnimationFrame(drawLog); });
 $('logbox').addEventListener('click', (e) => { const r = e.target.closest('.row'); if (r) openLine(+r.dataset.i); });

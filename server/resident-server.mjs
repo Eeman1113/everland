@@ -8,6 +8,7 @@
 //   GET /api/brain/presence   the presence JSON of server/TOWN_FORMAT.md
 //   GET /api/brain/mind       the live mind (identity, beliefs, goals, story, people, memories, plan, wallet) + body
 //   GET /api/brain/logfile    log.txt itself from byte ?from=N (gzip when asked; x-log-size = whole size)
+//   GET /api/brain/log.txt    the whole raw log.txt since genesis, as a download (gzip in transit when asked)
 //   GET /lifelog              the life-log page (dist/lifelog.html): full searchable log, live brain graph, charts
 // Nothing else is served (no chat, state, log or budget over HTTP); the Groq proxy (server/brain-core.mjs) is
 // called in-process.
@@ -206,6 +207,18 @@ function send(res, status, obj, req = null) {
   res.end(s);
 }
 
+/** The whole raw log.txt, from the genesis line to this moment, as a file to save (streamed: any size). */
+function downloadLog(req, res) {
+  let size = 0; try { size = fs.statSync(LOG).size; } catch { return send(res, 404, { ok: false, error: 'no log yet' }); }
+  const who = String(body?.name || 'resident').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'resident';
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
+  const head = { ...CORS, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'content-disposition': `attachment; filename="${who}-life-log-since-genesis-${stamp}.txt"`, 'x-log-size': String(size) };
+  const rs = fs.createReadStream(LOG, { start: 0, end: Math.max(0, size - 1) }); // a snapshot up to now: lines written meanwhile go in the next export
+  if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) { res.writeHead(200, { ...head, 'content-encoding': 'gzip', vary: 'accept-encoding' }); rs.pipe(zlib.createGzip()).pipe(res); }
+  else { res.writeHead(200, { ...head, 'content-length': size }); rs.pipe(res); }
+  rs.on('error', () => res.destroy());
+}
+
 /** log.txt from byte `from` to the end (at most 16 MB per call; the page keeps asking from where it got to). */
 function sendLogFile(req, res) {
   let size = 0; try { size = fs.statSync(LOG).size; } catch { /* no log yet */ }
@@ -262,6 +275,7 @@ const server = http.createServer((req, res) => {
       if (route === '/api/brain/presence') return send(res, 200, body.presence());
       if (route === '/api/brain/mind') { const sn = snapshot(); return send(res, 200, { v: 1, mind: sn.mind, body: sn.body, presence: body.presence(), serverNow: Date.now() }, req); }
       if (route === '/api/brain/logfile') return sendLogFile(req, res);
+      if (route === '/api/brain/log.txt') return downloadLog(req, res);
       if (route === '/lifelog') { req.url = '/lifelog.html'; if (serveStatic(req, res)) return; }
       if (route === '/api/brain/log') { // the life log (log.txt), read-only: the last N lines
         const n = Math.max(1, Math.min(2000, +new URL(req.url, 'http://x').searchParams.get('lines') || 400));
