@@ -650,7 +650,11 @@ export function createMemory(deps = {}) {
     const periodPeople = new Set(Object.keys(agg.people).map(norm));
     const strays = j.people.filter((x) => !periodPeople.has(norm(x)) && ![...periodPeople].some((pp) => pp.startsWith(norm(x))));
     if (strays.length > 1) return null;
-    return { title: g.rewritten.title, text: g.rewritten.summary, llm: { turning_points: g.rewritten.turning_points, rejected: g.rejected.length } };
+    // a title is a name for the period, not a claim: never hedge it ('I think May 2023: …'); a title the gate had to
+    // hedge (an unknown name in it) falls back to a plain dated title instead
+    const tRaw = String(g.rewritten.title || '');
+    const title = /^(I think|Maybe|Perhaps|I guess)\b/i.test(tRaw) && !/^(I think|Maybe|Perhaps|I guess)\b/i.test(String(j.title || '')) ? (extractive(p)?.title || p.key) : tRaw;
+    return { title, text: g.rewritten.summary, llm: { turning_points: g.rewritten.turning_points, rejected: g.rejected.length } };
   }
   function pumpChapters(t) {
     const pend = S.chapters.pending;
