@@ -20,7 +20,8 @@ Nothing over HTTP can write: no state, no chat, no budget. The Groq keys stay in
 
 ## Files
 - `resident-server.mjs`: the always-on runtime. It runs the Mind (`src/mind/Mind.js`) and an abstract body at 10 Hz, saves `.everland-brain/state.json` every 20 s and on shutdown, and writes **`.everland-brain/log.txt`**, the human-readable life log (append-only since the first day, never rotated).
-- `abstract-body.mjs`: the town without three.js, built from `town.json` (travel times, needs, wages, bills, the crowd, weather). Trips are timed in game time: walk / tram timetable / his scooter, 1–25 game min door to door (model in its header and `TOWN_FORMAT.md`).
+- `abstract-body.mjs`: the town without three.js, built from `town.json` (travel times, needs, wages, bills, the crowd, weather). Trips are physical: as long as the watched body needs to walk, ride his scooter or take the town's trams for real (model in its header and `TOWN_FORMAT.md`).
+- `routes.json`: the browser's real A* route lengths between his places (measured on the navmesh), used to time trips.
 - `brain-core.mjs`: the Groq proxy (key × model rotation on rate-limit headers), shared with the dev plugin.
 - `town.json`: the town exported from a dev page (`await __lala.exportTown()`).
 - `deploy/keepalive.sh`: cron runs it every minute and at boot. It starts the server and the tunnel if either isn't running.

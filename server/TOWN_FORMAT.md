@@ -64,16 +64,25 @@ world is deterministic, so it doesn't drift. All positions are metres (x east, z
 }
 ```
 ## Travel (how long trips take; `abstract-body.mjs` header has the full model)
-Trips are timed in **game** time (1 game hour = 30 real s), for the town the miniature depicts: map metres × 3 = lived
-metres, × 1.3 for streets. Walking 4.5 km/h + 1 min at the doors; trams on a timetable (line 1 a one-way loop every
-6 min, line 3 both ways every 8 min, ~25 km/h + 0.5 min per stop, ¥180), taken only when that saves ≥ 2 min and ≥ 10 %;
-his own scooter (when the mind's `possessions()` has one; not in the rain; trips ≥ 60 map m) ~24 km/h + 2 min of
-parking/helmet. Door to door 1–25 game min (home ⇄ Ramen Hoshi: 5 min on foot, 3 by scooter). The `minutes` in the
-mind's options come from the same planner. Events: `boarded` / `alighted` (tram), `rode`
-(`{ type: 'rode', vehicle: 'scooter', from, to, minutes, text }`, once per scooter trip), `arrived` (`minutes`, `mode`).
+Trips are **physical**: each lasts as long as a watching browser's body needs to cover it for real at visible speeds
+(1 real s = 2 game min), so someone following him with F sees one continuous journey. Route lengths are the browser's
+real A* routes (`server/routes.json`: 4,173 measured pairs between his places; other pairs 1.2 × straight). Walking
+1.9 m/s (×1.28 in the rain, as the sim's walkers hurry); his scooter 7 m/s ≈ 25 km/h (under the town's car speeds) + 6 s
+to get on, 4 s to park, when he can ride it (owned, working, parked where he is) and it's dry; the town's own trams
+(6 m/s, ~5 s per segment to start and stop, 9 s per stop, ×3 at night; line 1 a 306 m one-way loop with 2 trams ≈ every
+54 s, line 3 a 383 m shuttle ≈ every 290 s each way) with the expected wait, half the headway. Dry: the tram only when it
+beats walking by ≥ 10 s and 10 %; rain: whichever keeps him out of the rain (walking counts 3×), short hops on foot.
+Home ⇄ Ramen Hoshi: 52 game min (26 s) by scooter, 121 (61 s) on foot. No upper cap. The `minutes` in the mind's
+options come from the same planner.
 
-The browser acts the trip out with real A* walking, much slower than game time: `src/mind/Watcher.js` keeps up
-(out of sight: it finishes the trip once the server has arrived; followed / in view: a brisk pace, then a quick fade).
+Legs carry what a watcher needs to play them: `m` (metres of route), `speed` (m/s to keep), and on tram legs `stopId`,
+`fromStopId`, `toStopId`, `lineNo`, `stops`; the scooter leg `km` (lived km for the odometer: route × 3). Events:
+`boarded` / `alighted` (tram), `rode` (`{ type: 'rode', vehicle: 'scooter', from, to, minutes, km, text }`, once per
+scooter trip), `arrived` (`minutes`, `mode`).
+
+The browser plays the legs (`src/mind/Watcher.js`): walk / scooter (from where it's parked) / the server's tram stops on
+a real tram, paced toward each leg's end within 0.8–1.3×. In view or followed it never fades or hops; behind, it simply
+arrives late. Only out of view (with the destination out of view too) may it finish a trip discreetly.
 
 `GET /api/brain/world` → `{ clock }` only (cheap, for clock sync). `GET /api/brain/health` → `{ ok, mode: "hosted" }`.
 Everything else (`/chat`, `/state`, `/log`, `/budget`) is **not** exposed by the hosted server: the Groq

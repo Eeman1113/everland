@@ -11,14 +11,18 @@
 // The town's clock follows the server's clock (the resident's day must match the sky), so time-speed settings
 // don't apply while watching.
 //
-// Keeping up. The server times trips in game time (1–25 game min door to door = 0.5–12.5 real s); this tab walks
-// them for real with A* at ~1.9 m/s, which takes far longer. So the watched body catches up (RemoteMind.follow):
-//   - it travels the way the server does: on a server walk / scooter trip, a local detour to a tram stop is dropped;
-//     on the scooter it moves at scooter pace (×SCOOTER_X); `res.travelMode` = 'walk' | 'scooter' | 'tram' | null
-//     says what the body is acting out (renderers key off it), `res.travelLeg` the server's current leg mode
-//   - out of sight (not followed with F, no view drawn): once the server has arrived, it finishes the trip at once
-//   - in sight: a brisk pace while the server's trip runs ahead; after the server arrives, BRISK_S more seconds of
-//     brisk walking (TRAM_GRACE_S on a local tram), then a quick fade out → in at the destination
+// Travelling. The server times every trip physically (server/abstract-body.mjs, "Travel"): as long as this body needs
+// to cover the real A* route at visible speeds (walk 1.9 m/s, scooter 7 m/s, the town's own trams). So the body
+// plays the server's legs for real (RemoteMind.follow), and never fades or hops while it is in view or followed:
+//   - the trip takes the server's shape: on foot (no local tram / bus detour), by scooter (he walks to where it is
+//     parked, mounts, rides the route, parks at the destination: the scooter stays where he leaves it), or by tram
+//     (walks to the server's stop, waits for the next real tram, rides it to the server's stop, walks on)
+//   - a gentle time-warp: each walking / riding leg is paced toward the server's leg end, within 0.8–1.3× its pace;
+//     if he is behind he keeps travelling (late, never popping) and the next activity starts when he gets there
+//   - out of view and not followed, with his destination out of view too, a discreet catch-up is still allowed
+//   - `res.travelMode` = 'walk' | 'scooter' | 'tram' | null (what the body acts out; Body.rideScooter / the scooter
+//     renderer read it), `res.travelLeg` the server's leg, and the citizen card says "Riding his scooter to X" /
+//     "On the tram to X" / "Walking to X"
 // =====================================================================================================
 import * as THREE from 'three';
 import { Resident } from './Body.js';
@@ -27,11 +31,11 @@ import { Resident } from './Body.js';
 export const HOSTED_URL = 'https://singh-courses-duties-privilege.trycloudflare.com';
 const KEY = 'everland.resident.url';
 const POLL_S = 2;
-const BRISK = 1.45;        // brisk walking pace (× the body's own speed; stays under the sprint clip's threshold)
-const SCOOTER_X = 3.2;     // scooter pace (× walking speed ≈ 6 m/s ≈ 22 km/h on screen)
-const BRISK_S = 8;         // in sight: seconds of catching up after the server has arrived, then a fade
-const TRAM_GRACE_S = 15;   // ... or riding / waiting for a local tram
-const FADE_S = 0.45;       // the fade (ghost) before the body reappears where the server says he is
+const WALK_MS = 1.9;        // the server's walking pace (abstract-body TRAVEL.WALK_MS); his Agent.speed is pinned to it
+const SCOOTER_MS = 7;       // the server's scooter pace (TRAVEL.SCOOTER_MS ≈ 25 km/h: under the town's car speeds)
+const WARP = [0.8, 1.3];    // pacing toward the server's leg end: never slower / faster than this × the leg's pace
+const SEEN_MARGIN = 25;     // metres beyond the camera's focus radius that still count as "in view"
+const MOUNT_MAX_M = 40;     // the parked scooter is this close: walk to it first (further: it gets on where he stands)
 
 export function hostedUrl() {
   let q = null; try { q = new URLSearchParams(location.search).get('resident'); } catch { /* ignore */ }
@@ -85,6 +89,9 @@ function targetId(r) {
   return id.includes('#') ? id.split('#')[0] : id; // bench#3 → bench (the body picks a free seat nearby)
 }
 
+/** The town's tram stops (World pois). */
+const res_stops = (m) => m.world?.pois?.tramStop || [];
+
 class RemoteMind {
   constructor(res, url, presence) {
     this.res = res; this.url = url; this.p = null; this.pollT = 0; this.busy = false; this.seen = new Set(); this.fails = 0;
@@ -114,45 +121,104 @@ class RemoteMind {
       .catch(() => { this.fails++; }).finally(() => { this.busy = false; });
   }
 
-  // ---- keep the local body up with the server's trip (see the header)
+  // ---- play the server's trip physically (see the header)
   follow(dt) {
     const res = this.res, a = res.agent, p = this.p; if (!a || !p?.resident) return;
     if (res.debugUntil && Date.now() < res.debugUntil) return; // a dev debug trip (debugTravel / debugRide) is in charge
-    const r = p.resident, id = targetId(r), now = serverGameTime(p), sph = p.clock.secondsPerHour || 30, g = res.game;
-    this.baseSpeed ??= a.speed;
-    const { moving, srvTravel, onTram } = this.modes(r);
+    const r = p.resident, id = targetId(r), now = serverGameTime(p), sph = p.clock.secondsPerHour || 30, g = res.game, m = res.mgr;
+    const { moving, srvTravel } = this.modes(r);
     const toTarget = !!id && a.goal?.optionId === id;
-    // travel the way the server does: no local detour to a tram / bus stop on a walk or scooter trip
-    if (toTarget && a.state === 'walking' && srvTravel && (this.tripMode === 'walk' || this.tripMode === 'scooter') && ['tram', 'bus', 'hana'].includes(a.legs?.[0]?.type)) {
-      const m = res.mgr, leg = a.legs[0];
-      try { leg.from?.coming?.delete?.(a); } catch { /* ignore */ }
-      a.legs = []; a.waitFor = null;
-      const d = m.destFor(a, a.goal); m.requestPath(a, d.x, d.z, 'arrive');
+    const key = `${r.departT}|${id}`;
+    if (this.tripKey !== key && srvTravel) { this.tripKey = key; this.shaped = null; this.mountAt = null; this.mountDone = false; this.modes(r); }
+    if (toTarget && srvTravel && a.state === 'walking') this.shape(r, a, m);
+    // walking to the parked scooter: on it once he's there (his path went by it)
+    const M = this.mountAt;
+    if (M && M.laid && (a.state !== 'walking' || Math.hypot(a.pos.x - M.x, a.pos.z - M.z) < 0.9)) {
+      this.mountAt = null; this.mountDone = true;
+      if (a.state === 'walking' && a.then === 'arrive' && this.tripMode === 'scooter') a.ride = 'scooter';
+      this.modes(r);
     }
-    const seen = !!g?.following || !!a.view;
-    // how far behind: the server has arrived (or moved on) while this body is still on its way
+    this.pace(r, a, m, now, sph, toTarget);
+    this.label(r, a, toTarget);
+    // out of everyone's sight (and the place he's going too), a body still on its way after the server arrived may
+    // finish the trip discreetly; in view, or followed, never: he keeps travelling and gets there late
     const arrived = !srvTravel && Number.isFinite(r.arriveT) && now >= r.arriveT;
-    // (still on the way to an older target while the server travels: not behind yet; never jump ahead of the server)
     const behind = moving && !!id && (arrived || (!toTarget && !srvTravel));
-    let pace = res.travelMode === 'scooter' ? SCOOTER_X : 1;
-    if (!behind) {
-      this.lagT = 0; this.fadeT = 0;
-      // in sight, a server trip that will be over long before these legs get there: walk briskly from the start
-      if (seen && srvTravel && a.state === 'walking' && a.path && toTarget) {
-        let rem = 0, x = a.pos.x, z = a.pos.z;
-        for (let k = a.pathIdx || 0; k < a.path.length; k++) { const [px, pz] = a.path[k]; rem += Math.hypot(px - x, pz - z); x = px; z = pz; }
-        const left = Math.max(0, (r.arriveT - now) * sph);
-        if (rem / (this.baseSpeed * pace) > left * 1.5 + 3) pace *= BRISK;
+    const f = m.focus, R = (m.focusRadius ?? 60) + SEEN_MARGIN, inView = (x, z) => Math.abs(x - f.x) + Math.abs(z - f.z) < R;
+    const seen = !!g?.following || !!a.view || inView(a.pos.x, a.pos.z) || (r.to && inView(r.to.x, r.to.z));
+    if (!behind || seen) { this.lagT = 0; return; }
+    this.lagT = (this.lagT || 0) + dt;
+    if (this.lagT > 1.5) this.finish(r, id, now); // (a moment's grace: a camera passing by shouldn't trigger it)
+  }
+
+  /** Give the local trip the server's shape (once per server trip). */
+  shape(r, a, m) {
+    const mode = this.tripMode, legs = r.legs || [];
+    if (mode === 'walk' || mode === 'scooter') {
+      // no local detour to a tram / bus stop
+      if (['tram', 'bus', 'hana'].includes(a.legs?.[0]?.type)) {
+        try { a.legs[0].from?.coming?.delete?.(a); } catch { /* ignore */ }
+        a.legs = []; a.waitFor = null; a.patient = false;
+        const d = m.destFor(a, a.goal); m.requestPath(a, d.x, d.z, 'arrive');
+        if (mode === 'scooter') this.shaped = null;
       }
-      a.speed = this.baseSpeed * pace;
+      // by scooter, parked a few steps away: his route goes by it first (the renderer shows it parked until he's on)
+      const M = this.mountAt;
+      if (mode === 'scooter' && M && !M.laid && a.path && !a.pathPending && a.then === 'arrive' && a.ride !== 'scooter') {
+        M.laid = true;
+        a.path = [[M.x, M.z], ...a.path.slice(a.pathIdx || 0)]; a.pathIdx = 0;
+      }
       return;
     }
-    this.lagT = (this.lagT || 0) + dt;
-    if (this.lagT < 0) return; // (a finish that failed: wait a moment)
-    if (!seen && !this.fadeT) return this.finish(r, id, now);
-    a.speed = this.baseSpeed * pace * BRISK;
-    if (!this.fadeT && this.lagT > (onTram ? TRAM_GRACE_S : BRISK_S)) { this.fadeT = FADE_S; a.ghost = Math.max(a.ghost || 0, FADE_S + 0.1); }
-    if (this.fadeT && (this.fadeT -= dt) <= 0) this.finish(r, id, now);
+    if (mode === 'tram' && this.shaped !== 'tram') {
+      // by tram: the server's stops, and he waits for the next real tram however long it takes
+      const ride = legs.find((l) => l.mode === 'ride'); if (!ride) return;
+      if (a.legs?.[0]?.type === 'tram' && a.legs[0].from?.id === ride.fromStopId && a.legs[0].to?.id === ride.toStopId) { this.shaped = 'tram'; a.patient = true; return; }
+      if (a.then !== 'arrive' && a.then !== 'tramwait') return;
+      const stops = res_stops(m), A = stops.find((s) => s.id === ride.fromStopId), B = stops.find((s) => s.id === ride.toStopId);
+      if (!A || !B) { this.shaped = 'tram'; return; } // an older server (no stop ids): the body's own choice
+      this.shaped = 'tram';
+      try { a.legs?.[0]?.from?.coming?.delete?.(a); } catch { /* ignore */ }
+      const dest = m.destFor(a, a.goal);
+      a.ride = null; a.patient = true; a.waitFor = null;
+      a.legs = [{ type: 'tram', from: A, to: B }, { type: 'walk', dest: dest.clone ? dest.clone() : { x: dest.x, y: 0, z: dest.z } }];
+      const w = m.claim(a, A.pos.x, A.pos.z, 'tram') || A.pos;
+      m.requestPath(a, w.x, w.z, 'tramwait');
+    }
+  }
+
+  /** Pace the leg under way toward the server's end of it (WARP × the leg's own pace); his normal pace otherwise. */
+  pace(r, a, m, now, sph, onTrip) {
+    const hurry = m.rain ? 1.28 : 1;
+    let base, v = WALK_MS;
+    if (onTrip && a.state === 'walking' && a.path && !a.pathPending) {
+      const legs = r.legs || [], scoot = a.ride === 'scooter';
+      const srvLeg = scoot ? legs.find((l) => l.mode === 'scooter') : null;
+      base = scoot ? srvLeg?.speed ?? SCOOTER_MS : (legs.find((l) => l.mode === 'walk')?.speed ?? WALK_MS * hurry) / hurry;
+      // where this stretch ends on the server: the scooter leg's end, the walk to the stop (before the wait), or arrival
+      let end = r.arriveT;
+      if (scoot && srvLeg) end = srvLeg.t1;
+      else if (a.then === 'tramwait') { const w = legs.find((l) => l.mode === 'wait'); if (w) end = w.t0; }
+      let rem = 0, x = a.pos.x, z = a.pos.z;
+      for (let k = a.pathIdx || 0; k < a.path.length; k++) { const [px, pz] = a.path[k]; rem += Math.hypot(px - x, pz - z); x = px; z = pz; }
+      const left = (end - now) * sph;
+      const need = left > 0.2 ? rem / left : Infinity; // (late: as fast as the warp allows)
+      v = Math.max(base * WARP[0], Math.min(base * WARP[1], need)); // (walking: base excludes the rain hurry the sim adds)
+    }
+    a.speed = v;
+  }
+
+  /** The citizen card while travelling: what he is really doing, and where to. */
+  label(r, a, toTarget) {
+    const res = this.res, place = toTarget ? r.place : a.goal?.poi?.name || a.goal?.poi?.project?.name || null, to = place ? ` to ${place}` : '';
+    let t = null;
+    if (a.state === 'riding' && a.tram && !a.tram.bus && !a.sky) t = `On the tram${to}`;
+    else if (a.state === 'waiting' && a.activity === 'tram') t = `Waiting for the tram at ${a.waitFor?.from?.name || 'the stop'}${to}`;
+    else if (a.state === 'walking' && a.ride === 'scooter') t = `Riding his scooter${to}`;
+    else if (a.state === 'walking' && this.mountAt) t = 'Walking to his scooter';
+    else if (a.state === 'walking' && a.then === 'tramwait') t = `Walking to the tram stop${a.legs?.[0]?.from?.name ? ` (${a.legs[0].from.name})` : ''}`;
+    else if (a.state === 'walking' && a.goal && a.then === 'arrive') t = `Walking${to}`;
+    res.travelLabel = t;
   }
 
   /** The server trip's mode → `res.travelMode` (what the body acts out: 'walk' | 'scooter' | 'tram' | null) and
@@ -164,7 +230,13 @@ class RemoteMind {
     if (srvTravel) this.tripMode = r.travelMode || (r.legs?.some((l) => l.mode === 'ride') ? 'tram' : r.legs?.some((l) => l.mode === 'scooter') ? 'scooter' : 'walk'); // (older servers: from the legs)
     const onTram = !!a && (a.state === 'waiting' || a.state === 'riding');
     const mode = this.tripMode === 'scooter' ? 'scooter' : this.tripMode === 'tram' ? 'tram' : 'walk';
-    res.travelMode = onTram ? 'tram' : moving ? (mode === 'scooter' ? 'scooter' : 'walk') : srvTravel ? mode : null;
+    // by scooter, but it's parked a few steps away: walk to it first (Body.rideScooter says no until he's on it)
+    const S = this.res.mgr?.scooter?.parked;
+    if (srvTravel && mode === 'scooter' && a && a.ride !== 'scooter' && S && !this.mountDone) {
+      const d = Math.hypot(S.x - a.pos.x, S.z - a.pos.z);
+      if (d > 1.2 && d < MOUNT_MAX_M) this.mountAt ||= { x: S.x, z: S.z, yaw: S.yaw, laid: false };
+    }
+    res.travelMode = onTram ? 'tram' : moving ? (mode === 'scooter' && !this.mountAt ? 'scooter' : 'walk') : srvTravel ? (mode === 'scooter' && this.mountAt ? 'walk' : mode) : null;
     res.travelLeg = srvTravel ? r.legMode || null : null;
     return { moving, srvTravel, onTram };
   }
@@ -172,12 +244,11 @@ class RemoteMind {
   /** Put the local body where the server says he is, doing it, for the time the server says is left. */
   finish(r, id, now) {
     const res = this.res, a = res.agent;
-    this.lagT = 0; this.fadeT = 0; a.speed = this.baseSpeed ?? a.speed;
+    this.lagT = 0; a.speed = WALK_MS; this.mountAt = null;
     if (this.bad?.has(id)) return;
     if (id !== 'sleep' && !res.goalFor({ id, hours: 1, target: r.target || null }, a)) { (this.bad ||= new Set()).add(id); return; } // a kind this tab can't act out: stay where he is
     if (!res.teleport(id === 'sleep' ? 'home' : id, { target: r.target || null })) { (this.bad ||= new Set()).add(id); this.lagT = -5; return; } // unknown here: never retried
     a.until = res.mgr.gameTime + Math.max(0.02, (r.untilT ?? now + 0.5) - now);
-    a.ghost = Math.min(a.ghost || 0, 0.12); // back in view at once (the sim's springy pop-in)
     res.travelMode = null;
   }
 
@@ -232,6 +303,9 @@ export class WatchedResident extends Resident {
   async wake() {
     this.mind = new RemoteMind(this, this.url, this.presence);
     this.ready = true;
+    // the citizen card: "Riding his scooter to X" / "On the tram to X" / "Walking to X" while he travels
+    const m = this.mgr, d0 = m.describe.bind(m);
+    m.describe = (x) => { const o = d0(x); if (x === this.agent && this.travelLabel && ['walking', 'waiting', 'riding'].includes(x.state) && !x.chatWith) o.activity = this.travelLabel; return o; };
     this.applyLook(this.presence.resident);
     console.info(`[resident] watching ${this.presence.resident.name}, who lives on ${this.url}`);
   }

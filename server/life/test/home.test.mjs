@@ -16,7 +16,8 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LIFE = path.resolve(HERE, '..');
 const REPO = path.resolve(LIFE, '..', '..');
-const REAL_STATE = '/private/tmp/claude-501/-Users-eemanmajumder-code-shit-everland/13650f66-433e-4e56-9dbe-40b8213bbb62/scratchpad/live/state.json';
+// a pinned copy of his real saved state (2026-12-29) in the repo; override with TAKESHI_STATE=<path>
+const REAL_STATE = process.env.TAKESHI_STATE || new URL('./fixtures/takeshi-state-20261229.json', import.meta.url).pathname;
 
 // ---------------------------------------------------------------- core (shimmed if a piece is missing)
 async function tryImport(p) { try { return await import(p); } catch { return null; } }

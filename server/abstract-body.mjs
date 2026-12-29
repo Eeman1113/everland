@@ -4,30 +4,34 @@
 // npc, teleport, setNeeds, townPlaces) as a coarse simulation driven by server/town.json (TOWN_FORMAT.md).
 // No three.js, no A*: trips are straight lines with timed legs, the town crowd is a deterministic schedule per
 // citizen. The rules mirror the browser (src/mind/Body.js + AgentManager + Agent + Weather):
-//   travel      timed in GAME time (see "Travel" below): walk / tram / his own scooter, door to door 1–25 game min
+//   travel      physical: timed by what the 3D town can visibly show (see "Travel" below): walk / tram / his scooter
 //   needs       Agent.decay / Agent.satisfy, the same numbers (the resident is 'Sociable')
 //   loop        activity over → mind.nextAction(); null → a 0.08 h 'think' beat; after 3 beats → habit
 //   money       'earned' on workdays inside the shift (every 0.5 h worked), 'paid' once per visit
 //   talk        every ~25 real s when stationary with free people within 4 m → mind.maybeTalk()
 //   clock       authoritative and real-time based: gameTime = epoch.game + (now - epoch.ms) / 30 000
 //
-// Travel (game minutes; 1 game hour = 30 real s, so 1 game minute = 0.5 real s)
-//   The 3D town is a miniature: figures are life-size but the streets are compressed (a station, a factory
-//   quarter, the civic centre, a ferry port and the beach fit in ~0.6 × 0.8 km). Trips are timed for the town it
-//   depicts: map metres × TOWN_SCALE (3) = lived metres, × ROUTE (1.3) for streets that aren't straight lines.
-//   walk        4.5 km/h (75 lived m per game min) + 1 min at the doors (stepping out, crossings)
-//               → home ⇄ Ramen Hoshi (77 m on the map) ≈ 5 min; a median trip (225 m) ≈ 13 min
-//   tram        a timetable: line 1 (one-way loop) every 6 min, line 3 (both ways) every 8 min, each stop's
-//               departures fixed in the day; ~25 km/h between stops + 0.5 min per stop on the way; ¥180.
-//               Walk to the nearest stop of a line, wait for the next departure, ride, walk on. Taken only when it
-//               saves ≥ 2 min and ≥ 10 % door to door over walking (and never between two stops of the same name).
-//   scooter     when the mind says he owns one (mind.possessions() has id 'scooter'), not in the rain, trips over
-//               SCOOTER_MIN_M map metres: 0.6 min to the parking spot, ~24 km/h in town traffic + 0.8 min helmet /
-//               start / lock, 0.6 min from the spot to the door → home ⇄ work ≈ 3 min. In the rain: tram or walk.
-//   caps        door to door never under 1 min (a step away: instant) nor over 25 min (long legs shrink pro rata)
-//   minutesTo() uses the same planner at the current time, so the minutes in the mind's options are the real ones.
-//   The browser watcher acts the trip out at real walking speed; Watcher.js catches up gracefully.
-//   Before (≤ 2026-12-28) trips were timed from real walking speed (1.9 m/s real): median 81 game min, max 386.
+// Travel: physical (2026-12-29). Every trip lasts as long as the watched body needs to cover it for real in the 3D
+//   town at believable visible speeds, so a browser that follows him with F sees one continuous journey (no fade, no
+//   hop). 1 real second = 2 game minutes (30 s per game hour). Measured in the browser (vite dev, 2026-12-29):
+//   route       the real A* route on the navmesh: server/routes.json holds 4,173 measured pairs between his places
+//               (home, work, every non-beach place, the life's places, the tram stops); other pairs 1.2 × straight
+//               (the least-squares fit: p10–p90 of route/fit 0.86–1.16; route/straight median 1.16, p90 1.39)
+//   walk        1.9 m/s (Agent.speed 1.75–2.15; the watcher pins his to 1.9), ×1.28 in the rain (AgentManager hurry),
+//               × the body's speedMul (life) + 2 s at the door → home ⇄ Ramen Hoshi (111 m of route) ≈ 61 s = 2 game h
+//   scooter     7 m/s ≈ 25 km/h on the same A* route (cars: 7.6 / 9.2 / 11.5 m/s by road class, so never faster than
+//               traffic; a 50cc's legal limit is 30 km/h) + 6 s to walk to it and start + 4 s to park; trips over
+//               SCOOTER_MIN_M when he can ride it (owned, working, parked where he is) and it is dry
+//               → home ⇄ Ramen Hoshi ≈ 26 s = 53 game min
+//   tram        the browser's own trams: 6 m/s + ~5 s per segment to accelerate and brake, 9 s at each stop (×3 at
+//               night, 23:00–05:30). Line 1: a 306 m one-way loop, 2 trams → a tram every ~54 s; line 3: a 383 m
+//               shuttle, 1 tram → each direction every ~290 s. The server cannot see a browser's trams, so it plans the
+//               expected wait (half the headway). Taken only when that beats walking by ≥ 10 s and ≥ 10 %.
+//   caps        never under 1 game min; no upper cap below the physical time (only a 24 h safety)
+//   minutesTo() uses the same planner, so the minutes in the mind's options are the trip he then takes.
+//   History: ≤ 2026-12-28 real walking speed with a crude tram (median 81 game min); 2026-12-28 a compressed game-time
+//   model (median 5 game min) that the watcher could only show by fading and hopping him; now physical again, with
+//   real routes, the real trams and his scooter.
 //
 // Persistent Life (server/life/host, attachLife()): when a life host is attached the body also
 //   - takes the weather from the climate model (presence keeps 'clear' | 'cloudy' | 'rain'), daylight from the calendar
@@ -39,6 +43,7 @@
 //     people who aren't town npcs (Mr. Sato, …) into a conversation
 //   - uses the life's seeded rng instead of Math.random
 // =====================================================================================================
+import fs from 'node:fs';
 import { DISTRICTS } from '../src/data/layout.js';
 import { PERSONALITIES, CHARACTER_MODELS } from '../src/data/citizens.js';
 import { ACTIVITY_LABEL, beachAppeal } from '../src/simulation/Schedule.js';
@@ -51,14 +56,19 @@ const PAUSES_BEFORE_HABIT = 3;
 const TALK_EVERY = 25;              // real seconds between attempts to start a conversation
 const CHAT_MAX_H = 1.2;             // a conversation never holds people longer than this (game h)
 const MIND_WAIT_MS = 30e3;          // after a hosted restore, hold the current activity up to this long for the mind to wake
-// ---- travel (see the header): all durations in game minutes, distances in map metres unless "lived"
+// ---- travel (see the header): real seconds and map metres (the browser's units); game minutes = real s × 2
 export const TRAVEL = {
-  TOWN_SCALE: 3, ROUTE: 1.3,
-  WALK_MPM: 75, DOOR_MIN: 1,
-  TRAM_MPM: 420, TRAM_DWELL: 0.5, HEADWAY: { 1: 6, 3: 8 }, HEADWAY_DEFAULT: 8, LOOP_LINES: [1], TRAM_SAVE_MIN: 2, TRAM_SAVE_FRAC: 0.1,
-  SCOOTER_MPM: 400, SCOOTER_PARK: 0.6, SCOOTER_PREP: 0.8, SCOOTER_MIN_M: 60, SCOOTER_PARK_M: 4,
-  MIN_TRIP: 1, MAX_TRIP: 25, NEAR_M: 1.5,
+  WALK_MS: 1.9, RAIN_HURRY: 1.28, DOOR_S: 2, ROUTE_K: 1.2, ROUTE_SNAP_M: 3,
+  SCOOTER_MS: 7, SCOOTER_ON_S: 6, SCOOTER_OFF_S: 4, SCOOTER_PARK_M: 3, SCOOTER_MIN_M: 30, LIVED_SCALE: 3, // (odometer km: lived metres)
+  TRAM_MS: 6, TRAM_SEG_LOSS_S: 5, TRAM_DWELL_S: 9, NIGHT_DWELL_K: 3, TRAM_SAVE_S: 10, TRAM_SAVE_FRAC: 0.1, RAIN_WALK_COST: 3, RAIN_HOP_S: 40,
+  // the browser's track positions (s, metres along the line) of each stop, its length, loop or shuttle, and how many trams
+  TRAM_LINES: {
+    1: { loop: true, length: 306.3, trams: 2, s: { ekimae: 60, kojo: 118.6, koen: 213.1, shotengai: 271.7 } },
+    3: { loop: false, length: 383.0, trams: 1, s: { 't3-koen': 17, 't3-kawabe': 73.8, 't3-writers': 87.8, 't3-south': 182.5, 't3-civic': 238.4, 't3-shimin': 318.2, 't3-minato': 378 } },
+  },
+  MIN_TRIP: 1, MAX_TRIP: 24 * 60, NEAR_M: 1.5,
 };
+const GAME_MIN_PER_S = 60 / SECONDS_PER_HOUR; // 2
 const TRAM_FARE = 180;
 const NEAR_M = 8;                   // "nearby" radius
 const MAX_NEARBY = 6;
@@ -82,6 +92,8 @@ const dist = (p, q) => Math.hypot(p.x - q.x, p.z - q.z);
 const xz = (p) => ({ x: +(+p.x).toFixed(2), z: +(+p.z).toFixed(2) });
 const lerp = (p, q, k) => ({ x: p.x + (q.x - p.x) * k, z: p.z + (q.z - p.z) * k });
 const r3 = (x) => Math.round(x * 1000) / 1000;
+const sumS = (c) => c.legs.reduce((a, l) => a + l.s, 0);
+const wetCost = (c) => c.legs.reduce((a, l) => a + l.s * (l.mode === 'walk' ? TRAVEL.RAIN_WALK_COST : 1), 0);
 
 export function districtName(x, z) {
   for (const d of DISTRICTS) {
@@ -91,14 +103,36 @@ export function districtName(x, z) {
   return 'the edge of town';
 }
 
-/** Game minutes on foot for d map metres (no door time). */
-export const walkMinutes = (d) => (d * TRAVEL.TOWN_SCALE * TRAVEL.ROUTE) / TRAVEL.WALK_MPM;
-const walkMinutes0 = walkMinutes;
-/** Game minutes door to door on foot for d map metres (the crowd's trips; the resident's walking option). */
-export const walkTripMinutes = (d) => (d < TRAVEL.NEAR_M ? 0 : clamp(TRAVEL.DOOR_MIN + walkMinutes(d), TRAVEL.MIN_TRIP, TRAVEL.MAX_TRIP));
-/** Game hours door to door on foot (kept for callers of the old export). */
-export const tripHours = (d) => walkTripMinutes(d) / 60;
-/** Real seconds door to door on foot (kept for callers of the old export). */
+// ---- the measured routes (server/routes.json): nearest table point within ROUTE_SNAP_M at both ends, else ROUTE_K × d
+let ROUTES = null;
+function routes() {
+  if (ROUTES) return ROUTES;
+  ROUTES = { pts: [], len: new Map() };
+  try {
+    const R = JSON.parse(fs.readFileSync(new URL('./routes.json', import.meta.url), 'utf8'));
+    ROUTES.pts = R.pts || [];
+    for (const [i, j, L] of R.rows || []) { ROUTES.len.set(i * 1000 + j, L); ROUTES.len.set(j * 1000 + i, L); }
+  } catch { /* no table: the fit alone */ }
+  return ROUTES;
+}
+const snapPt = (p) => {
+  const R = routes(); let bi = -1, bd = TRAVEL.ROUTE_SNAP_M;
+  for (let i = 0; i < R.pts.length; i++) { const d = Math.hypot(R.pts[i][0] - p.x, R.pts[i][1] - p.z); if (d <= bd) { bd = d; bi = i; } }
+  return bi;
+};
+/** Metres of real route (the browser's A*) between two points. */
+export function routeLength(p, q) {
+  const d = Math.hypot(p.x - q.x, p.z - q.z); if (d < TRAVEL.NEAR_M) return d;
+  const i = snapPt(p), j = i >= 0 ? snapPt(q) : -1;
+  if (i >= 0 && j >= 0 && i !== j) { const L = routes().len.get(i * 1000 + j); if (Number.isFinite(L)) return Math.max(d, L); }
+  return d * TRAVEL.ROUTE_K;
+}
+/** Real seconds on foot (door to door) for the route between p and q; `mul` = rain hurry × the body's speedMul. */
+export const walkSeconds = (p, q, mul = 1) => (dist(p, q) < TRAVEL.NEAR_M ? 0 : TRAVEL.DOOR_S + routeLength(p, q) / (TRAVEL.WALK_MS * mul));
+/** The crowd's trips (the abstract townspeople, whom nobody watches walk): PopulationLOD's timed hops, ≈ 9 km/h door to
+ *  door, 2–20 game min (game h). */
+export const tripHours = (d) => (d < TRAVEL.NEAR_M ? 0 : clamp((d * 1.3) / 9000, 0.03, 0.33));
+/** Real seconds for the crowd's trip (kept for callers of the old export). */
 export const tripSeconds = (d) => tripHours(d) * SECONDS_PER_HOUR;
 
 /** clear → cloudy → rain, like src/systems/Weather.js, with a seeded rng so restarts stay coherent. */
@@ -517,88 +551,95 @@ export class AbstractBody {
     return at === here || (at === 'home' && here === 'home');
   }
 
-  /** The tram lines from town.json: stops in line order, cumulative ride minutes, loop or shuttle. */
+  /** The tram lines: town.json's stops ordered by the browser's track positions (TRAVEL.TRAM_LINES), segment run times. */
   _lines() {
     if (this._lineCache) return this._lineCache;
     const T = TRAVEL, out = new Map();
     for (const line of new Set(this.stops.map((s) => s.line))) {
-      const ss = this.stops.filter((s) => s.line === line);
-      const loop = T.LOOP_LINES.includes(line) && ss.length > 2;
-      // segment lengths: tram tracks follow the streets (Manhattan between consecutive stops)
-      const seg = ss.map((s, i) => { const n = ss[(i + 1) % ss.length]; return Math.abs(n.x - s.x) + Math.abs(n.z - s.z); });
-      const segMin = seg.map((m) => (m * T.TOWN_SCALE) / T.TRAM_MPM + T.TRAM_DWELL);
-      const cum = [0]; for (let i = 1; i < ss.length; i++) cum.push(cum[i - 1] + segMin[i - 1]);
-      out.set(line, { line, stops: ss, loop, segMin, cum, total: cum[ss.length - 1] + (loop ? segMin[ss.length - 1] : 0), headway: T.HEADWAY[line] ?? T.HEADWAY_DEFAULT });
+      const cfg = T.TRAM_LINES[line]; if (!cfg) continue;
+      const ss = this.stops.filter((s) => s.line === line && Number.isFinite(cfg.s[s.id])).sort((p, q) => cfg.s[p.id] - cfg.s[q.id]);
+      if (ss.length < 2) continue;
+      const n = ss.length, segM = [];
+      for (let i = 0; i < (cfg.loop ? n : n - 1); i++) { const a = cfg.s[ss[i].id], b = cfg.s[ss[(i + 1) % n].id]; segM.push(cfg.loop ? (((b - a) % cfg.length) + cfg.length) % cfg.length : b - a); }
+      const segS = segM.map((m) => m / T.TRAM_MS + T.TRAM_SEG_LOSS_S);
+      out.set(line, { line, stops: ss, loop: cfg.loop, trams: cfg.trams || 1, segM, segS });
     }
     return (this._lineCache = out);
   }
 
-  /** Ride minutes from stop index i to j on line L (one way round a loop; either way on a shuttle) + direction. */
-  _ride(L, i, j) {
-    if (L.loop) { let m = 0, n = 0; for (let k = i; k !== j; k = (k + 1) % L.stops.length) { m += L.segMin[k]; n++; } return { min: m - TRAVEL.TRAM_DWELL, dir: 1, stops: n }; }
-    const dir = j > i ? 1 : -1;
-    return { min: Math.abs(L.cum[j] - L.cum[i]) - TRAVEL.TRAM_DWELL, dir, stops: Math.abs(j - i) };
+  /** Dwell at a stop at game time t (longer at night, as the browser's late service). */
+  _dwellS(t) { const h = this._parts(t).hour; return TRAVEL.TRAM_DWELL_S * (h >= 23 || h < 5.5 ? TRAVEL.NIGHT_DWELL_K : 1); }
+
+  /** A tram every `headway` real seconds at each stop (per direction): the lap / round trip over the trams on the line. */
+  _headwayS(L, t) {
+    const dw = this._dwellS(t), run = L.segS.reduce((a, b) => a + b, 0);
+    const cycle = L.loop ? run + L.stops.length * dw : 2 * (run + (L.stops.length - 2) * dw + dw); // shuttle: there and back, a dwell at each end
+    return cycle / L.trams;
   }
 
-  /** Game minutes from `atMin` (absolute game minutes) to the next departure from stop i of line L going `dir`. */
-  _waitAt(L, i, dir, atMin) {
-    const H = L.headway, phase0 = hash01('tram', L.line, dir) * H;
-    // a tram leaving the line's first stop at phase0 + kH is at stop i that many ride minutes later
-    const off = dir > 0 || L.loop ? L.cum[i] : L.cum[L.stops.length - 1] - L.cum[i];
-    const phase = (((phase0 + off) % H) + H) % H;
-    const k = Math.ceil((atMin - phase) / H - 1e-9);
-    return Math.max(0, phase + k * H - atMin);
+  /** Real seconds riding from stop index i to j (one way round a loop; either way on a shuttle), stops passed. */
+  _ride(L, i, j, t) {
+    const dw = this._dwellS(t), n = L.stops.length;
+    let sec = 0, m = 0, k = i, stops = 0;
+    if (L.loop) { while (k !== j) { sec += L.segS[k]; m += L.segM[k]; k = (k + 1) % n; stops++; } }
+    else { const dir = j > i ? 1 : -1; while (k !== j) { const seg = dir > 0 ? k : k - 1; sec += L.segS[seg]; m += L.segM[seg]; k += dir; stops++; } }
+    return { s: sec + Math.max(0, stops - 1) * dw, m, stops, dir: L.loop || j > i ? 1 : -1 };
   }
 
   /**
    * Plan a trip from `from` to `to` leaving at game time t (hours). Pure: no state changes.
-   * → { mode: 'walk'|'tram'|'scooter', minutes, legs: [{ mode, from, to, min, ...extra }] }
+   * → { mode: 'walk'|'tram'|'scooter', minutes, seconds, legs: [{ mode, from, to, min, m, speed, ...extra }] }
+   *   min: game minutes of the leg; m: metres of route; speed: the visible pace the watcher should keep (m/s)
    */
   planTrip(from, to, t = this.gameTime(), opt = {}) {
-    const T = TRAVEL, d = dist(from, to);
-    if (d < T.NEAR_M) return { mode: 'walk', minutes: 0, legs: [] };
-    // a body that hurts walks slower (life: body constraints speedMul; walking legs only)
+    const T = TRAVEL, d = dist(from, to), finish = (c) => this._finishPlan(c);
+    if (d < T.NEAR_M) return { mode: 'walk', minutes: 0, seconds: 0, legs: [] };
+    const rain = (opt.weather ?? this.weather?.state) === 'rain';
+    // a body that hurts walks slower (life: body constraints speedMul); in the rain he hurries (as the browser's walkers)
     const sp = this.life ? clamp(Number.isFinite(this._con().speedMul) ? this._con().speedMul : 1, 0.25, 1) : 1;
-    const walkMinutes = (m) => walkMinutes0(m) / sp;
-    const walk = { mode: 'walk', minutes: T.DOOR_MIN + walkMinutes(d), legs: [{ mode: 'walk', from, to, min: T.DOOR_MIN + walkMinutes(d) }] };
+    const v = T.WALK_MS * sp * (rain ? T.RAIN_HURRY : 1);
+    const walkLeg = (p, q, extraS = 0) => { const m = routeLength(p, q), s = extraS + m / v; return { mode: 'walk', from: p, to: q, s, m: Math.round(m * 10) / 10, speed: +v.toFixed(2) }; };
+    const walk = { mode: 'walk', legs: [walkLeg(from, to, T.DOOR_S)] };
     const cands = [walk];
-    // the tram: the nearest stop of each line at both ends, the real wait for the next departure
+    // the tram: the nearest stop of each line at both ends; the expected wait (half the headway: the browser's trams
+    // aren't the server's to see); the ride on the browser's own timing
     let tram = null;
-    if (this.stops.length) {
-      for (const L of this._lines().values()) {
-        const idx = (p) => L.stops.reduce((b, s, i) => (dist(s, p) < dist(L.stops[b], p) ? i : b), 0);
-        const i = idx(from), j = idx(to), a = L.stops[i], b = L.stops[j];
-        if (i === j || a.name === b.name) continue; // the same stop at both ends: no tram
-        const wA = T.DOOR_MIN / 2 + walkMinutes(dist(from, a)), wB = walkMinutes(dist(b, to)) + T.DOOR_MIN / 2;
-        const r = this._ride(L, i, j);
-        const wait = opt.expectedWait ? L.headway / 2 : this._waitAt(L, i, r.dir, t * 60 + wA);
-        const total = wA + wait + r.min + wB;
-        if (!tram || total < tram.minutes) {
-          tram = { mode: 'tram', minutes: total, legs: [
-            { mode: 'walk', from, to: xz(a), min: wA },
-            { mode: 'wait', from: xz(a), to: xz(a), min: wait, at: a.name },
-            { mode: 'ride', from: xz(a), to: xz(b), min: r.min, line: `tram ${L.line}`, fromStop: a.name, toStop: b.name, cost: TRAM_FARE },
-            { mode: 'walk', from: xz(b), to, min: wB },
-          ] };
-        }
-      }
+    for (const L of this._lines().values()) {
+      const idx = (p) => L.stops.reduce((b, s, i) => (dist(s, p) < dist(L.stops[b], p) ? i : b), 0);
+      const i = idx(from), j = idx(to), a = L.stops[i], b = L.stops[j];
+      if (i === j || a.name === b.name) continue; // the same stop at both ends: no tram
+      const r = this._ride(L, i, j, t), wait = this._headwayS(L, t) / 2;
+      const legs = [
+        walkLeg(from, xz(a), T.DOOR_S / 2),
+        { mode: 'wait', from: xz(a), to: xz(a), s: wait, at: a.name, stopId: a.id, line: `tram ${L.line}` },
+        { mode: 'ride', from: xz(a), to: xz(b), s: r.s, m: Math.round(r.m), line: `tram ${L.line}`, lineNo: L.line, fromStop: a.name, toStop: b.name, fromStopId: a.id, toStopId: b.id, stops: r.stops, cost: TRAM_FARE },
+        walkLeg(xz(b), to, T.DOOR_S / 2),
+      ];
+      const c = { mode: 'tram', legs };
+      if (!tram || sumS(c) < sumS(tram)) tram = c;
     }
-    if (tram && tram.minutes <= walk.minutes - T.TRAM_SAVE_MIN && tram.minutes <= walk.minutes * (1 - T.TRAM_SAVE_FRAC)) cands.push(tram);
-    // his scooter: parked a few steps from the door, not in the rain
-    const scooter = opt.scooter ?? this.canRide(), rain = (opt.weather ?? this.weather?.state) === 'rain';
+    // dry: the tram only when it is really faster; rain: whichever keeps him out of the rain (walking in it counts
+    // RAIN_WALK_COST×, the stop's shelter and the tram 1×), short hops always on foot under the umbrella
+    const ws = sumS(walk);
+    if (tram && !rain && sumS(tram) <= ws - T.TRAM_SAVE_S && sumS(tram) <= ws * (1 - T.TRAM_SAVE_FRAC)) cands.push(tram);
+    if (tram && rain && ws > T.RAIN_HOP_S && wetCost(tram) < wetCost(walk)) return finish(tram);
+    // his scooter (parked a few steps from the door; dry weather only): the same route at scooter pace
+    const scooter = opt.scooter ?? this.canRide();
     if (scooter && !rain && d >= T.SCOOTER_MIN_M) {
       const k = Math.min(0.45, T.SCOOTER_PARK_M / d), p1 = xz(lerp(from, to, k)), p2 = xz(lerp(from, to, 1 - k));
-      const ride = T.SCOOTER_PREP + (dist(p1, p2) * T.TOWN_SCALE * T.ROUTE) / T.SCOOTER_MPM;
-      cands.push({ mode: 'scooter', minutes: T.SCOOTER_PARK * 2 + ride, legs: [
-        { mode: 'walk', from, to: p1, min: T.SCOOTER_PARK },
-        { mode: 'scooter', from: p1, to: p2, min: ride, vehicle: 'scooter' },
-        { mode: 'walk', from: p2, to, min: T.SCOOTER_PARK },
+      const m = routeLength(from, to);
+      cands.push({ mode: 'scooter', legs: [
+        { mode: 'walk', from, to: p1, s: T.SCOOTER_ON_S, m: T.SCOOTER_PARK_M, speed: T.WALK_MS },
+        { mode: 'scooter', from: p1, to: p2, s: m / T.SCOOTER_MS, m: Math.round(m * 10) / 10, speed: T.SCOOTER_MS, vehicle: 'scooter', km: +((m * T.LIVED_SCALE) / 1000).toFixed(3) },
+        { mode: 'walk', from: p2, to, s: T.SCOOTER_OFF_S, m: T.SCOOTER_PARK_M, speed: T.WALK_MS },
       ] });
     }
-    const best = cands.reduce((p, q) => (q.minutes < p.minutes ? q : p));
-    // door-to-door caps: never under a minute, never over MAX_TRIP (every leg shrinks pro rata)
-    const total = clamp(best.minutes, T.MIN_TRIP, T.MAX_TRIP), f = best.minutes > 0 ? total / best.minutes : 1;
-    return { mode: best.mode, minutes: total, legs: best.legs.map((l) => ({ ...l, min: l.min * f })) };
+    return finish(cands.reduce((p, q) => (sumS(q) < sumS(p) ? q : p)));
+  }
+  _finishPlan(best) {
+    const T = TRAVEL;
+    const secs = sumS(best), minutes = clamp(secs * GAME_MIN_PER_S, T.MIN_TRIP, T.MAX_TRIP), f = secs > 0 ? minutes / (secs * GAME_MIN_PER_S) : 1;
+    return { mode: best.mode, minutes, seconds: +(minutes / GAME_MIN_PER_S).toFixed(1), legs: best.legs.map(({ s, ...l }) => ({ ...l, min: s * GAME_MIN_PER_S * f })) };
   }
 
   /** Start a trip from where they stand to the goal (or begin at once when it's right here). */
@@ -636,7 +677,7 @@ export class AbstractBody {
       if (leg.mode === 'scooter' && !leg.started) {
         leg.started = true;
         const to = this.placeName(this.goal), minutes = Math.max(1, Math.round((tr.arriveT - tr.departT) * 60));
-        this.emit({ type: 'rode', vehicle: 'scooter', from: tr.fromName || districtName(tr.from.x, tr.from.z), to, minutes, text: `rode the scooter to ${to} (${minutes} min door to door)` });
+        this.emit({ type: 'rode', vehicle: 'scooter', from: tr.fromName || districtName(tr.from.x, tr.from.z), to, minutes, km: Number.isFinite(leg.km) ? leg.km : undefined, text: `rode the scooter to ${to} (${minutes} min door to door)` });
       }
       if (t < leg.t1) break;
       if (leg.mode === 'ride') this.emit({ type: 'alighted', at: leg.toStop, text: `got off the tram at ${leg.toStop}` });
