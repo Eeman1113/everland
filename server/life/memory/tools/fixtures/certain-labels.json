@@ -1,0 +1,389 @@
+{
+ "_about": "Hand-classified certain verdicts of gate v2 over the live corpus (2026-12-29 snapshot). Every one was read in context and judged a real error (truth: true).",
+ "labels": [
+  {
+   "id": "L1902",
+   "kind": "completion",
+   "text": "finally closed Murakami's Norwegian Wood",
+   "reason": "already finished \"Norwegian Wood\" on 2023-06-16",
+   "truth": "true",
+   "why": "Norwegian Wood was first finished on 2023-06-16 (log 1868); this is a repeat"
+  },
+  {
+   "id": "S1903",
+   "kind": "completion",
+   "text": "finally finished the last page of Murakami’s Norwegian Wood",
+   "reason": "already finished \"Norwegian Wood\" on 2023-06-16",
+   "truth": "true",
+   "why": "Norwegian Wood was first finished on 2023-06-16 (log 1868); this is a repeat"
+  },
+  {
+   "id": "L1935",
+   "kind": "completion",
+   "text": "finally closed the last page of Norwegian Wood",
+   "reason": "already finished \"Norwegian Wood\" on 2023-06-16",
+   "truth": "true",
+   "why": "Norwegian Wood was first finished on 2023-06-16 (log 1868); this is a repeat"
+  },
+  {
+   "id": "S1936",
+   "kind": "completion",
+   "text": "finished the last page of Norwegian Wood",
+   "reason": "already finished \"Norwegian Wood\" on 2023-06-16",
+   "truth": "true",
+   "why": "Norwegian Wood was first finished on 2023-06-16 (log 1868); this is a repeat"
+  },
+  {
+   "id": "L1964",
+   "kind": "completion",
+   "text": "finally closed Norwegian Wood",
+   "reason": "already finished \"Norwegian Wood\" on 2023-06-16",
+   "truth": "true",
+   "why": "Norwegian Wood was first finished on 2023-06-16 (log 1868); this is a repeat"
+  },
+  {
+   "id": "S1965",
+   "kind": "completion",
+   "text": "finished Norwegian Wood",
+   "reason": "already finished \"Norwegian Wood\" on 2023-06-16",
+   "truth": "true",
+   "why": "Norwegian Wood was first finished on 2023-06-16 (log 1868); this is a repeat"
+  },
+  {
+   "id": "S1997",
+   "kind": "completion",
+   "text": "finished Norwegian Wood",
+   "reason": "already finished \"Norwegian Wood\" on 2023-06-16",
+   "truth": "true",
+   "why": "Norwegian Wood was first finished on 2023-06-16 (log 1868); this is a repeat"
+  },
+  {
+   "id": "S4518",
+   "kind": "money",
+   "text": "earned ¥8,280,",
+   "reason": "earned ¥8,280 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S4597",
+   "kind": "money",
+   "text": "earned ¥8,276,",
+   "reason": "earned ¥8,276 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S4821",
+   "kind": "money",
+   "text": "earned ¥8,276,",
+   "reason": "earned ¥8,276 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S6934",
+   "kind": "event",
+   "text": "bought my scooter",
+   "reason": "owned scooter since Sun 26 Nov 2023; not bought today",
+   "truth": "true",
+   "why": "the scooter has been his since 2023-11-26 (day 238); this story says he bought it that day"
+  },
+  {
+   "id": "S11716",
+   "kind": "concept",
+   "text": "I am Takeshi, 58",
+   "reason": "age is 59, not 58 (from his birth date)",
+   "truth": "true",
+   "why": "his age on that date, from the calendar birth date"
+  },
+  {
+   "id": "S11739",
+   "kind": "concept",
+   "text": "I am Takeshi, 58",
+   "reason": "age is 59, not 58 (from his birth date)",
+   "truth": "true",
+   "why": "his age on that date, from the calendar birth date"
+  },
+  {
+   "id": "S11772",
+   "kind": "concept",
+   "text": "I am Takeshi, 58",
+   "reason": "age is 59, not 58 (from his birth date)",
+   "truth": "true",
+   "why": "his age on that date, from the calendar birth date"
+  },
+  {
+   "id": "S11803",
+   "kind": "concept",
+   "text": "I am Takeshi, 58",
+   "reason": "age is 59, not 58 (from his birth date)",
+   "truth": "true",
+   "why": "his age on that date, from the calendar birth date"
+  },
+  {
+   "id": "S11832",
+   "kind": "concept",
+   "text": "I am Takeshi, 58",
+   "reason": "age is 59, not 58 (from his birth date)",
+   "truth": "true",
+   "why": "his age on that date, from the calendar birth date"
+  },
+  {
+   "id": "S11861",
+   "kind": "concept",
+   "text": "I am Takeshi, 58",
+   "reason": "age is 59, not 58 (from his birth date)",
+   "truth": "true",
+   "why": "his age on that date, from the calendar birth date"
+  },
+  {
+   "id": "S11890",
+   "kind": "concept",
+   "text": "I am Takeshi, 58",
+   "reason": "age is 59, not 58 (from his birth date)",
+   "truth": "true",
+   "why": "his age on that date, from the calendar birth date"
+  },
+  {
+   "id": "S11952",
+   "kind": "concept",
+   "text": "I am Takeshi, 58",
+   "reason": "age is 59, not 58 (from his birth date)",
+   "truth": "true",
+   "why": "his age on that date, from the calendar birth date"
+  },
+  {
+   "id": "S13530",
+   "kind": "money",
+   "text": "earned ¥8,277,",
+   "reason": "earned ¥8,277 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S14125",
+   "kind": "money",
+   "text": "earned ¥7,732,",
+   "reason": "earned ¥7,732 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S14205",
+   "kind": "money",
+   "text": "earned ¥7,726,",
+   "reason": "earned ¥7,726 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S17709",
+   "kind": "concept",
+   "text": "I am Takeshi, 58",
+   "reason": "age is 60, not 58 (from his birth date)",
+   "truth": "true",
+   "why": "his age on that date, from the calendar birth date"
+  },
+  {
+   "id": "S17740",
+   "kind": "concept",
+   "text": "I am Takeshi, 58",
+   "reason": "age is 60, not 58 (from his birth date)",
+   "truth": "true",
+   "why": "his age on that date, from the calendar birth date"
+  },
+  {
+   "id": "S17773",
+   "kind": "concept",
+   "text": "I am Takeshi, 58",
+   "reason": "age is 60, not 58 (from his birth date)",
+   "truth": "true",
+   "why": "his age on that date, from the calendar birth date"
+  },
+  {
+   "id": "S30630",
+   "kind": "money",
+   "text": "earned ¥8,832,",
+   "reason": "earned ¥8,832 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S30689",
+   "kind": "money",
+   "text": "earned ¥6,070,",
+   "reason": "earned ¥6,070 today, the ledger says ¥8,280",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S30749",
+   "kind": "money",
+   "text": "earned ¥7,727,",
+   "reason": "earned ¥7,727 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S33122",
+   "kind": "money",
+   "text": "earned ¥8,831",
+   "reason": "earned ¥8,831 today, the ledger says ¥8,276",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S33144",
+   "kind": "money",
+   "text": "earned ¥8,831",
+   "reason": "earned ¥8,831 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S34692",
+   "kind": "money",
+   "text": "earned ¥8,280,",
+   "reason": "earned ¥8,280 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S35289",
+   "kind": "money",
+   "text": "earned ¥8,833,",
+   "reason": "earned ¥8,833 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S35378",
+   "kind": "money",
+   "text": "earned ¥8,281,",
+   "reason": "earned ¥8,281 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S35570",
+   "kind": "money",
+   "text": "earned ¥7,729,",
+   "reason": "earned ¥7,729 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S35970",
+   "kind": "money",
+   "text": "earned ¥8,826,",
+   "reason": "earned ¥8,826 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S36249",
+   "kind": "money",
+   "text": "earned ¥8,830",
+   "reason": "earned ¥8,830 today, the ledger says ¥4,416",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S36370",
+   "kind": "money",
+   "text": "earned ¥8,277,",
+   "reason": "earned ¥8,277 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S36574",
+   "kind": "money",
+   "text": "earned ¥8,280,",
+   "reason": "earned ¥8,280 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S36690",
+   "kind": "money",
+   "text": "earned ¥7,729,",
+   "reason": "earned ¥7,729 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S37878",
+   "kind": "money",
+   "text": "earned ¥8,833,",
+   "reason": "earned ¥8,833 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S38063",
+   "kind": "money",
+   "text": "earned ¥8,833,",
+   "reason": "earned ¥8,833 today, the ledger says ¥7,719",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S38094",
+   "kind": "money",
+   "text": "earned ¥8,833,",
+   "reason": "earned ¥8,833 this week, the ledger says ¥40,290",
+   "truth": "true",
+   "why": "the amount is one day's pay; the week's ledger is far higher"
+  },
+  {
+   "id": "S38123",
+   "kind": "money",
+   "text": "earned ¥8,833,",
+   "reason": "earned ¥8,833 this week, the ledger says ¥38,080",
+   "truth": "true",
+   "why": "the amount is one day's pay; the week's ledger is far higher"
+  },
+  {
+   "id": "S38162",
+   "kind": "money",
+   "text": "earned ¥8,833,",
+   "reason": "earned ¥8,833 this week, the ledger says ¥38,080",
+   "truth": "true",
+   "why": "the amount is one day's pay; the week's ledger is far higher"
+  },
+  {
+   "id": "S38305",
+   "kind": "money",
+   "text": "earned ¥8,280",
+   "reason": "earned ¥8,280 today, the ledger says ¥0",
+   "truth": "true",
+   "why": "that day's ledger (a day off, or a different shift total): a stale story copied forward"
+  },
+  {
+   "id": "S38335",
+   "kind": "money",
+   "text": "earned ¥8,280",
+   "reason": "earned ¥8,280 this week, the ledger says ¥38,085",
+   "truth": "true",
+   "why": "the amount is one day's pay; the week's ledger is far higher"
+  },
+  {
+   "id": "S38404",
+   "kind": "money",
+   "text": "earned ¥8,280",
+   "reason": "earned ¥8,280 this week, the ledger says ¥38,085",
+   "truth": "true",
+   "why": "the amount is one day's pay; the week's ledger is far higher"
+  },
+  {
+   "id": "S38428",
+   "kind": "money",
+   "text": "earned ¥8,278",
+   "reason": "earned ¥8,278 this week, the ledger says ¥38,085",
+   "truth": "true",
+   "why": "the amount is one day's pay; the week's ledger is far higher"
+  }
+ ]
+}

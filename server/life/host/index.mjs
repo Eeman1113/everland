@@ -93,7 +93,7 @@ export function createHost({ brainDir, town, body, mind, log = () => {}, chat = 
     } catch (e) { stats.llm.failed++; err(`llm.${kind}`, e); return null; }
   }
   // memory: chat({ tier, messages, json, maxTokens, temperature }) → { ok, json, content }
-  const memLlm = { chat: async (req) => { const j = await lifeAsk('memory.chapter', req.tier || 'big', req.messages, { maxTokens: req.maxTokens, temperature: req.temperature }); return j ? { ok: true, json: j, content: JSON.stringify(j) } : null; } };
+  const memLlm = { chat: async (req) => { const j = await lifeAsk(req.kind || 'memory.chapter', req.tier || 'big', req.messages, { maxTokens: req.maxTokens, temperature: req.temperature }); return j ? { ok: true, json: j, content: JSON.stringify(j) } : null; } };
   // social: chat(messages, { json, maxTokens, temperature, kind }) → { content }
   const socialLlm = { chat: async (messages, o = {}) => { const j = await lifeAsk(o.kind || 'npcLife', 'small', messages, { maxTokens: o.maxTokens, temperature: o.temperature }); return j ? { content: JSON.stringify(j) } : null; } };
   budget.connect((kind, priority) => { try { return mind.lifeGrant(kind, priority); } catch { return false; } });

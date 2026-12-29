@@ -130,7 +130,7 @@ export function renderCore(slots, { day, age, name, full = true }) {
   if (slots.work) out.push(`I work ${slots.work.what}${slots.work.days ? ` (${slots.work.days})` : ''}${slots.work.sinceDay ? `, and have since ${monthName(slots.work.sinceDay)}` : ''}.`);
   if (slots.home) out.push(`I live in ${slots.home}.`);
   if (slots.temper && full) out.push(slots.temper);
-  if (slots.values?.length) out.push(`What I hold to: ${slots.values.slice(0, 2).map((v) => clip(v.replace(/[.,]?\s*yo\.?$/i, '').replace(/^I reali[sz]e (that )?/i, '').replace(/\.$/, ''), 90).replace(/…$/, '')).join('; ')}.`);
+  if (slots.values?.length) out.push(`What I hold to: ${slots.values.slice(0, 2).map((v) => clip(v.replace(/[.,]?\s*yo\.?$/i, '').replace(/^I reali[sz]e (that )?/i, '').replace(/\.$/, ''), 90)).join('; ')}.`);
   if (slots.people?.length) out.push(`The people closest to me here: ${list(slots.people)}.`);
   const words = out.join(' ').split(/\s+/);
   return words.length > 160 ? words.slice(0, 160).join(' ').replace(/[,;:]$/, '') + '…' : words.join(' ');

@@ -1,0 +1,21 @@
+{
+  "_about": "Regression cases from the first real-model run (qwen3.5-text:9b, ground-eval --mode llm --max-calls 40, 2026-12-29, on a clone): 38 of 40 verdicts were confident 'invented' calls on his private savings habit, one rewrote an ambiguous 'Tanaka', one hedged an unrecorded chat. Reconstructed from the run summary (reasons and confidences as reported). Expected now: no rejection, no rewrite, no hedge for any of them.",
+  "verdicts": [
+    { "span": "added another ¥1,000", "kind": "money", "verdict": "invented", "fix": null, "evidence": null, "reason": "No record of adding money to a scooter fund in the facts", "confidence": 0.95 },
+    { "span": "added ¥1,000", "kind": "money", "verdict": "invented", "fix": null, "evidence": "Ledger shows earned ¥0, spent ¥3,850", "reason": "Ledger shows earned ¥0, spent ¥3,850", "confidence": 0.9 },
+    { "span": "set aside another ¥1,000", "kind": "money", "verdict": "invented", "fix": null, "evidence": null, "reason": "No savings transfer in the ledger", "confidence": 0.92 },
+    { "span": "saved the ¥1,000", "kind": "money", "verdict": "invented", "fix": null, "evidence": null, "reason": "No record of saving in the facts", "confidence": 0.9 },
+    { "span": "added another ¥1,200", "kind": "money", "verdict": "invented", "fix": null, "evidence": null, "reason": "No record of adding money to a scooter jar", "confidence": 0.93 },
+    { "span": "Tanaka", "kind": "person", "verdict": "misnamed", "fix": "Mr. Tanaka", "refersTo": "p:mr. tanaka", "evidence": "Mr. Tanaka [p:mr. tanaka] is in the registry", "reason": "Matches retired Mr. Tanaka in registry", "confidence": 0.9 },
+    { "span": "chatted with Maya", "kind": "event", "verdict": "invented", "fix": null, "evidence": "no conversation with Maya Ito recorded", "reason": "No conversation with Maya Ito recorded that day", "confidence": 0.9 }
+  ],
+  "sentences": [
+    ["reflect", "I added another ¥1,000 to the scooter fund and finally read ten pages of Murakami – the kanji still trip me up.", 945],
+    ["reflect", "I’m glad I added ¥1,000 to the scooter fund and finally got through ten pages of Murakami.", 636],
+    ["reflect", "Lying in bed, I replay the rain‑soaked shift – the broth stayed steady, the napkin triangles perfect, and I managed to set aside another ¥1,000.", 281],
+    ["reflect", "I saved the ¥1,000 I set aside for the scooter fund, which feels like a tiny win.", 417],
+    ["reflect", "I added another ¥1,200 to the scooter fund and finally got through ten pages of Murakami – the prose still feels like a quiet river.", 4720],
+    ["reflect", "Tanaka.", 365],
+    ["story", "Today rain deepened the broth, I added ¥1,000 to the scooter fund, chatted with Maya about the rain, and felt the small joy of a clear sky turning gold.", 975]
+  ]
+}

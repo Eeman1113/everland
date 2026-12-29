@@ -7,6 +7,30 @@
 import { clamp, r2, dayOf, hourOf, tOfDay, clip } from './util.mjs';
 import { whereabouts, THREADS } from './lives.mjs';
 import { addHours } from './ties.mjs';
+import { firstPerson } from './cards.mjs';
+
+/**
+ * A fact about the speaker's own life, as the speaker says it: thread and news facts are written in the third person
+ * for the record ("Omar's mother is managing her heart condition with check-ups"); Omar himself says "my mother …".
+ * A sibling says "our mother" to Takeshi. Facts about other people are unchanged.
+ */
+export function spokenFact(S, pid, fact) {
+  if (!fact) return fact;
+  const p = S.reg.get?.(pid);
+  let s = String(fact);
+  if (p?.kind === 'family') s = s.replace(/\btheir mother\b/g, 'our mother').replace(/\btheir father\b/g, 'our father');
+  const fp = firstPerson(S, pid, s);
+  if (fp === s && !/\bour (mother|father)\b/.test(s)) return s;            // not about the speaker: keep it as it is
+  s = fp;
+  if (/^I\b/.test(s)) { // the speaker is the subject: later pronouns and possessives in the same fact are theirs too
+    s = s.replace(/^I (want|need|think|say|go|plan|hope|like|work|feel|keep|make|take|look|seem)s\b/, 'I $1')
+      .replace(/;\s+(?:he|she) is\b/g, "; I'm").replace(/;\s+(?:he|she)'s\b/g, "; I'm").replace(/;\s+(?:he|she)'ll\b/g, "; I'll")
+      .replace(/\b(?:her|his) (exam results|exam|results|licence|shift|job|interview|shop)\b/g, 'my $1');
+  }
+  const given = String(p?.name || '').split(' ')[0];
+  if (given && !/^(Mr|Mrs|Ms)\.$/.test(given)) s = s.replace(new RegExp(`\\b(with|to|for|from) ${given.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g'), '$1 me'); // "at home with Keiko" said by Keiko
+  return s.replace(/^my\b/, 'My').replace(/^our\b/, 'Our');
+}
 
 export const CONTACT = {
   ringH: 0.12,                  // a call rings ~7 game minutes (≈ 3.6 s real); the host may answer in that window
@@ -61,12 +85,12 @@ function reasonsFor(S, pid, tie, now, atWork, free = true) {
   if (inner) {
     for (const th of inner.threads) {
       const def = THREADS[th.id], sd = def.stages[th.stage];
-      if (th.ev && th.told !== th.stage && close >= (def.privacy || 0) && now - th.since < 24 * 6) out.push({ intent: 'thread', weight: I.thread * (sd.urgent ? 1.4 : 1), topic: sd.fact, causes: [th.ev] });
+      if (th.ev && th.told !== th.stage && close >= (def.privacy || 0) && now - th.since < 24 * 6) out.push({ intent: 'thread', weight: I.thread * (sd.urgent ? 1.4 : 1), topic: spokenFact(S, pid, sd.fact), fact: sd.fact, causes: [th.ev] });
       if (sd.help && close >= 5 && (inner.askedHelp?.[th.stage] ?? -99) < now - 24 * 5) out.push({ intent: 'help', weight: I.help, topic: sd.help === 'cover' ? 'could you cover for me this week' : 'could you quiz me on some exam questions', causes: [th.ev || { cond: 'thread', thread: th.id }], help: sd.help });
     }
   }
   const news = S.newsFor(pid, { t: now, limit: 1 });
-  if (news.length) out.push({ intent: 'news', weight: I.news, topic: news[0].fact, causes: [news[0].eventId] });
+  if (news.length) out.push({ intent: 'news', weight: I.news, topic: news[0].source === 'own life' ? spokenFact(S, pid, news[0].fact) : news[0].fact, fact: news[0].fact, causes: [news[0].eventId] });
   const d = S.cal.day(dayOf(now));
   if (pid === 'p:mr. sato' && d.periods.includes('bonenkai') && d.dom <= 20 && !f.bonenkai?.[d.year]) {
     const g = bonenkaiDay(S, d.year);

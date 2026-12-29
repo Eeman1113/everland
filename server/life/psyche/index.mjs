@@ -23,6 +23,11 @@ import * as XP from './expect.mjs';
 import * as TH from './theories.mjs';
 import * as SP from './speech.mjs';
 import { createRng } from '../core/rng.mjs';
+import { REGION_WORDS } from '../body/config.mjs';
+
+// hidden rules: body events carry internal region ids ("a bruise (hipR)"); in his own thoughts they're just "my right hip"
+const REGION_RX = new RegExp(`\\s*\\((${Object.keys(REGION_WORDS).join('|')})\\)`, 'g');
+const plainBody = (s) => String(s ?? '').replace(REGION_RX, (_, r) => ` on ${REGION_WORDS[r].replace(/^my /, 'my ')}`).replace(/\b(hipL|hipR|kneeL|kneeR|ankleL|ankleR|footL|footR|handL|handR|armL|armR|shoulderL|shoulderR|lowerBack|upperBack)\b/g, (r) => REGION_WORDS[r] || r);
 
 export { CONFIG };
 export const NAME = 'psyche';
@@ -324,7 +329,7 @@ export function createPsyche(deps = {}) {
     };
     const sal = XP.salienceOf(e.surprise, parts);
     XP.enqueue(S.X, { t: r3(t), eventId: sid || e.eventId, outcomeEventId: e.eventId, expId: e.id, decisionId: e.decisionId, salience: sal, surprise: e.surprise, parts: rParts(parts),
-      register: { expected: e.text, confidence: e.confidence, actual: e.actual, held: e.status === 'held' }, about: e.about });
+      register: { expected: plainBody(e.text), confidence: e.confidence, actual: plainBody(e.actual), held: e.status === 'held' }, about: e.about });
   }
   const rParts = (p) => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, r3(v)]));
   function theoryStatus(th, changed, t) {
@@ -422,7 +427,7 @@ export function createPsyche(deps = {}) {
         const surprise = r3(clamp((0.25 + 0.75 * (1 - famType)) * clamp(ap.r + 0.2)));
         const parts = { novelty: 1 - famType, irrev: ap.irrev, emotion: clamp((Math.abs(im.dv) + 0.5 * Math.abs(im.da)) / 0.2), relation: Math.abs(ap.social),
           goal: ap.g < 0 ? clamp(ap.r * (XP.goalOverlap(goals, ev.text || '') ? 1 : 0.4)) : 0 };
-        XP.enqueue(S.X, { t: r3(t), eventId: ev.id, salience: XP.salienceOf(surprise, parts), surprise, parts: rParts(parts), register: { expected: null, actual: clip(ev.text || type, 140) }, about: type });
+        XP.enqueue(S.X, { t: r3(t), eventId: ev.id, salience: XP.salienceOf(surprise, parts), surprise, parts: rParts(parts), register: { expected: null, actual: clip(plainBody(ev.text || type), 140) }, about: type });
       }
     }
     for (const r of resolved) handleResolved(r, env);

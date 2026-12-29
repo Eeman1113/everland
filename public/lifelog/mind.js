@@ -154,13 +154,16 @@ export function renderMemory() {
   $('recon').innerHTML = (m.reconsolidation || []).map((r) => `<div class="diff"><div class="mono muted">${esc(r.id)} · ${esc(r.op)} · ${r.versions} version(s)</div>${diffHtml(r.original, r.retold)}</div>`).join('') || '<p class="empty">No memory has been retold differently yet.</p>';
   // the grounding gate: what he tried to say that wasn't true, and what happened to it
   const g = m.grounding || {};
-  $('gateStats').innerHTML = `<b>${(g.checked || 0).toLocaleString()}</b> outputs checked · <b class="neg">${g.rejected || 0}</b> claims rejected · <b>${g.rewritten || 0}</b> outputs rewritten · ${pct((g.rejected || 0) / Math.max(1, g.checked || 0), 1)} of outputs had an invented fact`;
+  // only rejections the gate is sure of count (certain rules, or a model verdict with confidence ≥ 0.7); ambiguous spans are 'unverified' and left as written
+  const inv = g.outputsInvented ?? null, bc = g.byConfidence || {};
+  $('gateStats').innerHTML = `<b>${(g.checked || 0).toLocaleString()}</b> outputs checked · <b class="neg">${g.rejected || 0}</b> claims rejected (${bc.certain || 0} certain · ${bc.high || 0} high · ${bc.medium || 0} medium confidence) · <b>${g.rewritten || 0}</b> outputs rewritten · ${g.unverified || 0} spans unverified (left as written) · ${inv == null ? '—' : pct(inv / Math.max(1, g.checked || 0), 1)} of outputs had an invented fact${g.llmCalls ? ` · ${g.llmCalls} adjudication calls, ${g.cacheHits || 0} cached verdicts` : ''}${g.v1 ? ` · <span class="muted">gate v1: ${g.v1.rejected} rejections, ${g.v1.retracted} retracted as false positives</span>` : ''}`;
   table('gateT', [
     { k: 't', label: 'When', sort: true, html: (x) => `<span class="mono">${esc(gtime(x.t))}</span>` },
     { k: 'kind', label: 'Kind', html: (x) => `${tag(x.kind)} ${tag(x.purpose || x.field || '')}` },
     { k: 'text', label: 'What he tried to say', html: (x) => `<s class="neg">${esc(x.text)}</s>` },
     { k: 'reason', label: 'Why it was wrong (the record)', html: (x) => esc(x.reason) },
-    { k: 'action', label: 'Correction', html: (x) => `${tag(x.action)}${x.replacement ? ` → “${esc(x.replacement)}”` : ''}` },
+    { k: 'action', label: 'Correction', html: (x) => `${tag(x.action)}${x.to || x.replacement ? ` → “${esc(x.to || x.replacement)}”` : ''}` },
+    { k: 'confidence', label: 'Verdict', num: true, sort: true, html: (x) => `${tag(x.by || 'rule')} ${x.confidence != null ? pct(x.confidence) : ''}${x.cached ? ' (cached)' : ''}` },
   ], g.recent || [], TMm.gate, renderMemory, { emptyText: 'Nothing invented yet — every reflection, plan and memory is checked against the record.' });
   $('gateProps').innerHTML = (g.proposals || []).map((p) => { const x = p.proposeNewPerson || p; return `<li><b>${esc(x.name)}</b> · named ${x.count ?? '?'}× since ${esc(gdate(x.firstT))}${x.evidence ? `<br><i class="muted">“${esc(trunc(x.evidence, 160))}”</i>` : ''}</li>`; }).join('') || '<li class="muted">no new people proposed</li>';
   const rep = m.repetition || {};

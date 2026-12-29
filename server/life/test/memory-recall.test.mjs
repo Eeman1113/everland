@@ -9,7 +9,8 @@ import { createMemory, CONFIG } from '../memory/index.mjs';
 import { loadCore, runSim, routineAt } from '../memory/devkit.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const LIVE = '/private/tmp/claude-501/-Users-eemanmajumder-code-shit-everland/13650f66-433e-4e56-9dbe-40b8213bbb62/scratchpad/live/';
+const SCRATCH = '/private/tmp/claude-501/-Users-eemanmajumder-code-shit-everland/13650f66-433e-4e56-9dbe-40b8213bbb62/scratchpad/';
+const LIVE = fs.existsSync(SCRATCH + 'live/state.json') ? SCRATCH + 'live/' : SCRATCH + 'gate/'; // the CONTRACT test-data copy, else the 2026-12-29 gate snapshot
 const LOG = path.join(LIVE, 'log.txt'), STATE = path.join(LIVE, 'state.json');
 const town = JSON.parse(fs.readFileSync(path.join(HERE, '..', '..', 'town.json'), 'utf8'));
 let pass = 0, fail = 0;

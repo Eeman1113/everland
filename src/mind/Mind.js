@@ -1538,9 +1538,9 @@ export class Mind {
 
   /** A canned first line from someone who came over to him (no budget for the model): their reason, plainly. */
   _cannedNpcOpener(chat, npc) {
-    const tp = text(chat.topic, 60);
+    const tp = text(chat.topic, 110), own = /^(I|I'm|I've|My|Our)\b/.test(tp || ''); // social gives their own news in the first person
     const by = { remind: tp ? `Don't forget — ${tp}!` : 'Still on for later?', cancel: tp ? `Sorry — I ${tp.replace(/^can't/i, "can't")}.` : 'Sorry, I have to cancel.', apologise: 'Hey… sorry about last time.', invite: tp ? `Fancy ${tp}?` : 'Fancy doing something sometime?',
-      news: tp ? `Did you hear? ${tp}.` : 'Did you hear the news?', thread: tp ? `${tp.replace(/^./, (x) => x.toUpperCase())}.` : 'Long week, huh?', help: tp ? `Could I ask a favour — ${tp}?` : 'Could I ask a favour?', complain: 'You didn\'t show up last time, you know.' };
+      news: tp ? (own ? `${tp}.` : `Did you hear? ${tp}.`) : 'Did you hear the news?', thread: tp ? `${tp.replace(/^./, (x) => x.toUpperCase())}.` : 'Long week, huh?', help: tp ? `Could I ask a favour — ${tp}?` : 'Could I ask a favour?', complain: 'You didn\'t show up last time, you know.' };
     return speech(by[chat.intent] || `Hey, ${String(this.name || '').split(' ')[0]}! Got a minute?`) || 'Hey — got a minute?';
   }
 

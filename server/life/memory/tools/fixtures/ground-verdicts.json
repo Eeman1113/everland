@@ -1,0 +1,107 @@
+{
+ "_about": "Hand-labelled adjudications for the gate's candidate spans in the live corpus (2026-12-29 snapshot). Key: '<kind>|<normalised span>'. 'truth' is the human label used for precision: true = a real error, false = the text was right, unverifiable = cannot be known from the record. 'verdict'/'fix'/'confidence' are what a correct adjudicator answers; the fixture LLM replays them so the hybrid pipeline (prompt, validation, application) is tested deterministically. The real model's quality is measured by tools/ground-eval.mjs.",
+ "default": {
+  "verdict": "unverifiable",
+  "confidence": 0.4,
+  "reason": "not in the record",
+  "truth": "unverifiable"
+ },
+ "verdicts": {
+  "place|izakaza tsuki": {
+   "kind": "place",
+   "verdict": "misnamed",
+   "fix": "Izakaya Tsuki",
+   "confidence": 0.95,
+   "reason": "a misspelling of Izakaya Tsuki",
+   "truth": "true",
+   "evidence": "Izakaya Tsuki is a place in town"
+  },
+  "place|raman hoshi": {
+   "kind": "place",
+   "verdict": "misnamed",
+   "fix": "Ramen Hoshi",
+   "confidence": 0.95,
+   "reason": "a misspelling of Ramen Hoshi",
+   "truth": "true",
+   "evidence": "Ramen Hoshi is a place in town"
+  },
+  "place|rramen hoshi": {
+   "kind": "place",
+   "verdict": "misnamed",
+   "fix": "Ramen Hoshi",
+   "confidence": 0.95,
+   "reason": "a misspelling of Ramen Hoshi",
+   "truth": "true",
+   "evidence": "Ramen Hoshi is a place in town"
+  },
+  "event|talked": {
+   "kind": "event",
+   "verdict": "misnamed",
+   "fix": "will talk",
+   "confidence": 0.9,
+   "reason": "past tense about tomorrow: a plan",
+   "truth": "true",
+   "evidence": "says \"tomorrow\""
+  },
+  "person|kazuo": {
+   "kind": "person",
+   "verdict": "invented",
+   "confidence": 0.9,
+   "reason": "nobody called Kazuo in the registry",
+   "truth": "true",
+   "evidence": "no one named \"Kazuo\""
+  },
+  "person|omar hayashi": {
+   "kind": "person",
+   "verdict": "unverifiable",
+   "confidence": 0.6,
+   "reason": "a real townsperson; maybe Omar Takahashi",
+   "truth": "unverifiable",
+   "note": "never asked any more: an exact registry name is a valid (ambiguous) reference"
+  },
+  "person|omar takahasi": {
+   "kind": "person",
+   "verdict": "misnamed",
+   "fix": "Omar Takahashi",
+   "confidence": 0.95,
+   "reason": "a misspelling",
+   "truth": "true",
+   "evidence": "Omar Takahashi is in the registry"
+  },
+  "person|lina": {
+   "kind": "person",
+   "verdict": "unverifiable",
+   "confidence": 0.5,
+   "reason": "maybe Lena; not certain",
+   "truth": "unverifiable"
+  },
+  "person|sona": {
+   "kind": "person",
+   "verdict": "unverifiable",
+   "confidence": 0.5,
+   "reason": "a visitor; the name is not in the record",
+   "truth": "unverifiable"
+  },
+  "completion|finished murakami": {
+   "kind": "completion",
+   "verdict": "unverifiable",
+   "confidence": 0.5,
+   "reason": "which Murakami book is unknown",
+   "truth": "unverifiable"
+  }
+ },
+ "byKind": {
+  "event": {
+   "verdict": "unverifiable",
+   "confidence": 0.5,
+   "reason": "coffee or tea at work is not always recorded",
+   "truth": "unverifiable"
+  },
+  "money": {
+   "verdict": "unverifiable",
+   "confidence": 0.5,
+   "reason": "no explicit period; a fund is his own accounting",
+   "truth": "unverifiable"
+  }
+ }
+}

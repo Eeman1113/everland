@@ -18,7 +18,7 @@
 //   memory-autobio.jsonl   day/week/month/year/life chapters, core-self revisions, lately versions, old stories
 import fs from 'node:fs';
 import path from 'node:path';
-import { fnv, tokens, clip, firstSentence, similarity, shingles, jaccard, norm, BM25, tokenSim, yenFmt, gistOf, salience } from './text.mjs';
+import { fnv, tokens, clip, firstSentence, similarity, shingles, jaccard, norm, BM25, tokenSim, yenFmt, gistOf, salience, sentences } from './text.mjs';
 import * as D from './dates.mjs';
 import { cueExtractor, placeImplies, CUE_WEIGHT, cueCat } from './cues.mjs';
 import { affectOf } from './emotion.mjs';
@@ -50,6 +50,7 @@ export const CONFIG = {
   guard: { sim: 0.85, keep: 12 },  // repetition guard for stored texts
   chapters: { llmWaitH: 48, backfillWaitH: 24 * 30, maxTries: 2, requestEveryH: 1, maxLlmPerDay: 2 }, // ≤ 2 chapter calls a game day on the shared GPU
   core: { stableDays: 14, minGapDays: 30, minEvidence: 3 },
+  ground: { priority: 0.5, maxPerDay: 8, maxItems: 10, cacheCap: 400, queueCap: 20, maxTokens: 700 }, // LLM adjudication (between chapters 0.15–0.35 and conversations)
   lately: { days: 7 },
 };
 
@@ -84,6 +85,8 @@ export function createMemory(deps = {}) {
   const autobioIds = new Set();
   let archiveLines = 0, storyCount = 0, extract = null, grounding = null, lastCtx = null, inflight = null;
   const seenEv = new Set();
+  const lowerWords = new Map();         // words he writes in lower case (his common nouns), from his own corpus
+  let groundInflight = null;
 
   // ------------------------------------------------------------------ persistence helpers
   const append = (n, obj) => { try { store?.append?.(n, obj); } catch { /* the host logs store failures */ } };
@@ -106,7 +109,7 @@ export function createMemory(deps = {}) {
       recall: { lastEval: -1, lastT: -99, perDay: {}, log: [], scene: '' },
       consolidation: { lastNight: 0, nights: [] },
       chapters: { pending: [], lastDayClosed: 0, lastWeekIdx: -1, written: 0, llm: 0, fallback: 0, lastRequestT: -99 },
-      live: {}, dayText: {}, grounding: { checked: 0, rejected: 0, rewritten: 0, recent: [], proposals: [] },
+      live: {}, dayText: {}, grounding: freshGrounding(), groundCache: {}, groundQueue: [], repairs: {},
       retold: 0, deep: 0, stats: { added: 0, archived: 0, recalled: 0 }, reminisceDay: 0, now: 0,
     };
   }
@@ -114,6 +117,8 @@ export function createMemory(deps = {}) {
     const s = { ...fresh(), ...(old || {}) };
     s.schema = cfg.schema;
     for (const k of ['guard', 'recall', 'consolidation', 'chapters', 'grounding', 'stats', 'core']) s[k] = { ...fresh()[k], ...(old?.[k] || {}) };
+    for (const k of ['groundCache', 'repairs']) s[k] = old?.[k] && typeof old[k] === 'object' ? old[k] : {};
+    s.groundQueue = Array.isArray(old?.groundQueue) ? old.groundQueue : [];
     return s;
   }
 
@@ -130,19 +135,33 @@ export function createMemory(deps = {}) {
       const nm = p.name || p.displayName; if (!nm) continue;
       const talks = mv.rels?.[p.id]?.talks || p.talks || 0;
       const known = p.known ?? ((p.kind && p.kind !== 'townsperson') || !!safe(() => reg?.ring?.(p.id)) || talks > 0 || !!mv.rels?.[p.id]?.coworker);
-      add({ name: nm, aliases: [...(p.aliases || []), ...(p.displayName && p.displayName !== nm ? [p.displayName] : [])], known, talks, id: p.id });
+      const info = [p.occupation, p.workplace?.name ? `at ${p.workplace.name}` : null].filter(Boolean).join(' ');
+      add({ name: nm, aliases: [...(p.aliases || []), ...(p.displayName && p.displayName !== nm ? [p.displayName] : [])], known, talks, id: p.id, info: info || null, relation: p.relation || null, household: p.household?.members || null, kind: p.kind || null });
       if (p.origName) add({ name: p.origName, known: false, talks: 0, renamedTo: nm }); // the name he knew them by before a rename
     }
     else {
       const born = mv.born ?? S?.born ?? 0;
       for (const r of Object.values(mv.rels || {})) {
         if (!r?.name) continue;
-        if (/^n\d+$/.test(r.key || '')) add({ name: r.name, known: (r.talks || 0) > 0 || !!r.coworker, talks: r.talks || 0 });
-        else if (Number.isFinite(+r.met) && +r.met <= born + 1) add({ name: r.name, known: true, talks: 0 });   // family from his genesis
+        if (/^n\d+$/.test(r.key || '')) add({ name: r.name, known: (r.talks || 0) > 0 || !!r.coworker, talks: r.talks || 0, id: r.key, info: r.how || null });
+        else if (Number.isFinite(+r.met) && +r.met <= born + 1) add({ name: r.name, known: true, talks: 0, id: r.key, info: r.how || null, relation: r.how || null });   // family from his genesis
       }
     }
-    for (const n of town.npcs || []) add({ name: n.name, known: false, talks: 0 });
+    for (const n of town.npcs || []) add({ name: n.name, known: false, talks: 0, id: `n${n.id}`, info: n.occupation?.label || null });
     return out;
+  }
+  /** The registry relative: "Omar Takahashi" + "mother" → Mrs. Takahashi (social canon relation / household), else null. */
+  function relativeOf(owner, rel) {
+    const o = norm(owner), r = norm(rel), people = registryPeople();
+    const ownerP = people.find((p) => norm(p.name) === o);
+    for (const p of people) {
+      const rs = norm(p.relation || '');
+      if (!rs) continue;
+      if (rs === `${o}'s ${r}` || rs === `${o.split(' ')[0]}'s ${r}`) return p;
+      if (ownerP?.id && (p.household || []).includes(ownerP.id) && new RegExp(`\\b${r}\\b`).test(rs)) return p;
+      if ((o === norm(name()) || o === norm(name()).split(' ')[0]) && new RegExp(`(^|\\s)${r}$`).test(rs) && p.kind === 'family') return p;
+    }
+    return null;
   }
   function registryPlaces() {
     const out = [];
@@ -198,6 +217,7 @@ export function createMemory(deps = {}) {
   }
   function indexEp(ep) {
     eps.set(ep.id, ep);
+    for (const w of String(ep.text).match(/(?<![.!?]\s|^)\b[a-z][a-z'-]{2,}\b/g) || []) lowerWords.set(w, (lowerWords.get(w) || 0) + 1);
     if (!byTime.length || byTime.at(-1) && eps.get(byTime.at(-1)).t <= ep.t) byTime.push(ep.id);
     else { let i = byTime.length; while (i > 0 && eps.get(byTime[i - 1]).t > ep.t) i--; byTime.splice(i, 0, ep.id); }
     const di = index.add(ep.id, tokens(`${ep.text} ${ep.people.join(' ')} ${ep.place || ''}`));
@@ -613,6 +633,10 @@ export function createMemory(deps = {}) {
   function finishPending(p, { title, text, src, llm }) {
     previews.delete(p.k);
     S.chapters.pending = S.chapters.pending.filter((x) => x.k !== p.k);
+    if (p.revisionOf) { // a re-write of a damaged chapter: appended as its next revision
+      if (src !== 'llm') return chapters.get(p.revisionOf); // the extractive interim revision is already there
+      return writeRevision(p.revisionOf, { title, text, src, ...(llm ? { llm } : {}), method: 'rewritten after gate v1 damage' });
+    }
     const rec = writeChapter({ kind: p.kind, key: p.key, from: p.from, to: p.to, t: +S.now.toFixed(3), title, text, src, ...(llm ? { llm } : {}) });
     if (rec) {
       if (src === 'llm') S.chapters.llm++; else S.chapters.fallback++;
@@ -645,16 +669,14 @@ export function createMemory(deps = {}) {
     const res = await deps.llm.chat({ tier: 'big', messages: msgs, json: true, maxTokens: 900, temperature: 0.6 });
     const j = A.validateChapter(res?.json || safeParse(res?.content));
     if (!j) return null;
-    const g = check({ title: j.title, summary: j.summary, turning_points: j.turning_points }, { t: p.to * 24, day: p.to, purpose: 'chapter', window: [(p.from - 1) * 24 + 5, p.to * 24 + 5] });
+    const g = await checkAsync({ summary: j.summary, turning_points: j.turning_points }, { t: p.to * 24, day: p.to, purpose: 'chapter', window: [(p.from - 1) * 24 + 5, p.to * 24 + 5] });
     // chapter people/places must come from the period itself
     const periodPeople = new Set(Object.keys(agg.people).map(norm));
     const strays = j.people.filter((x) => !periodPeople.has(norm(x)) && ![...periodPeople].some((pp) => pp.startsWith(norm(x))));
     if (strays.length > 1) return null;
-    // a title is a name for the period, not a claim: never hedge it ('I think May 2023: …'); a title the gate had to
-    // hedge (an unknown name in it) falls back to a plain dated title instead
-    const tRaw = String(g.rewritten.title || '');
-    const title = /^(I think|Maybe|Perhaps|I guess)\b/i.test(tRaw) && !/^(I think|Maybe|Perhaps|I guess)\b/i.test(String(j.title || '')) ? (extractive(p)?.title || p.key) : tRaw;
-    return { title, text: g.rewritten.summary, llm: { turning_points: g.rewritten.turning_points, rejected: g.rejected.length } };
+    // a title is a name for the period, not a claim: it is never scanned. The model's own words are kept beside the
+    // grounded text (raw), so a later gate can re-check the original rather than an edited copy.
+    return { title: j.title, text: g.rewritten.summary, llm: { turning_points: g.rewritten.turning_points, rejected: g.rejected.length, unverified: g.unverified.length, raw: { title: j.title, summary: j.summary, turning_points: j.turning_points } } };
   }
   function pumpChapters(t) {
     const pend = S.chapters.pending;
@@ -843,9 +865,11 @@ export function createMemory(deps = {}) {
     const facts = Object.values(S.semantic).filter((f) => !f.key.startsWith('person:') || (ctx?.present || []).some((p) => f.about.some((a) => norm(a) === norm(p.name || p))))
       .sort((a, b) => b.confidence - a.confidence || b.t - a.t || (a.key < b.key ? -1 : 1)).slice(0, purpose === 'reflect' ? 8 : 4);
     if (facts.length) parts.push(`## Things I know\n${facts.map((f) => `- ${f.fact}`).join('\n')}`);
-    let out = '';
-    for (const p of parts) { if (out.length + p.length + 2 > budget && out) break; out += (out ? '\n' : '') + p; }
-    return out;
+    // fill the budget by priority (who I am, lately, this year, the years, facts), then show them in reading order
+    const prio = (p) => (p.startsWith('## Who') ? 0 : /^## (Lately|This week)/.test(p) ? 1 : p.startsWith('## Earlier') ? 2 : p.startsWith('## My years') ? 3 : 4);
+    const keep = new Set(); let used = 0;
+    for (const p of [...parts].sort((a, b) => prio(a) - prio(b))) { if (used + p.length + 1 > budget && keep.size) continue; keep.add(p); used += p.length + 1; }
+    return parts.filter((p) => keep.has(p)).join('\n');
   }
 
   // ------------------------------------------------------------------ repetition guard
@@ -862,20 +886,24 @@ export function createMemory(deps = {}) {
     return { ok: true, sim: +best.toFixed(3) };
   }
 
-  // ------------------------------------------------------------------ grounding
+  // ------------------------------------------------------------------ grounding (v2: certain rules + batched LLM adjudication)
   function groundingSources() {
     return {
       people: registryPeople,
       places: registryPlaces,
+      relativeOf,
+      isCommon: (w) => (lowerWords.get(w) || 0) >= 2,
+      personById: (id) => registryPeople().find((x) => x.id === id) || null, // the registry only: his rels book holds invented names too
       ledger: ledgerSum,
       happened: ({ person, fromT, toT }) => {
         const n = norm(person), g = n.split(' ')[0];
         for (let i = byTime.length - 1; i >= 0; i--) { const e = eps.get(byTime[i]); if (e.t < fromT) break; if (e.t > toT) continue; if (e.kind === 'chat' && e.people.some((p) => norm(p) === n || norm(p).split(' ')[0] === g)) return true; }
         const evs = safe(() => deps.events?.recent?.({ since: fromT, limit: 500 })) || [];
-        if (evs.some((ev) => /chat/.test(ev.type) && ev.t <= toT && (ev.actors || []).some((a) => norm(a) === n))) return true;
+        if (evs.some((ev) => /chat|call|meet/.test(ev.type) && ev.t <= toT && (ev.actors || []).some((a) => norm(a) === n || norm(String(a)).split(' ')[0] === g))) return true;
         if (Object.keys(factsOf(D.lifeDayOf(toT))?.people || {}).some((p) => norm(p) === n)) return true;
         return false;
       },
+      peopleMet: (fromT, toT) => { const out = new Set(); for (let i = byTime.length - 1; i >= 0; i--) { const e = eps.get(byTime[i]); if (e.t < fromT) break; if (e.t <= toT && e.kind === 'chat') for (const p of e.people) out.add(p); } return [...out]; },
       finished: finishedFact,
       met: (nm, sinceT = -Infinity) => (cueIdx.get(`person:${norm(nm)}`) || []).some((i) => { const e = eps.get(index.ids[i]); return e.kind === 'chat' && e.t >= sinceT; }),
       purchases: (fromT, toT) => {
@@ -894,51 +922,142 @@ export function createMemory(deps = {}) {
     };
   }
   function gate() { if (!grounding) grounding = createGrounding(groundingSources(), { name: name() }); return grounding; }
-  /** check(input, ctx): the grounding gate (see grounding.mjs). Emits an observer event when anything was changed. */
-  function check(input, ctx = {}) {
-    const t = ctx.t ?? S.now;
-    const res = gate().check(input, { t, day: D.lifeDayOf(t), present: (lastCtx?.present || []).map((p) => p.name || p), ...ctx });
-    const G = S.grounding;
-    G.checked++;
-    if (res.rejected.length) G.rejected += res.rejected.length;
-    if (res.changes) G.rewritten++;
-    for (const r of res.rejected) { G.recent.push({ t: +t.toFixed(3), purpose: ctx.purpose || 'text', ...pickKeys(r, ['kind', 'field', 'text', 'reason', 'action', 'to']) }); }
+  const gctx = (ctx) => { const t = ctx.t ?? S.now; const own = Object.fromEntries(Object.entries(ctx).filter(([, v]) => v !== undefined)); return { day: D.lifeDayOf(t), present: (lastCtx?.present || []).map((p) => p.name || p), ...own, t }; };
+  /** Cached verdicts (by span + kind of context + registry version): the same span is not judged every night. */
+  function cachedVerdict(rv) {
+    return (c) => {
+      if (c.nocache) return null;
+      const v = S.groundCache[`${rv}|${c.key}`];
+      if (!v) return null;
+      S.grounding.cacheHits = (S.grounding.cacheHits || 0) + 1;
+      return { ...v, cached: true };
+    };
+  }
+  function cacheVerdicts(rv, verdicts, items, t) {
+    for (const it of items) { const v = verdicts.get(it.key); if (v && !it.nocache) S.groundCache[`${rv}|${it.key}`] = { ...v, t: +t.toFixed(3) }; }
+    const keys = Object.keys(S.groundCache);
+    if (keys.length > cfg.ground.cacheCap) for (const k of keys.sort((a, b) => S.groundCache[a].t - S.groundCache[b].t).slice(0, keys.length - cfg.ground.cacheCap)) delete S.groundCache[k];
+  }
+  /** One output's verdicts into the observer stats. `recheck`: the same output again after adjudication (not counted twice). */
+  function record(res, ctx, { recheck = false } = {}) {
+    const t = ctx.t ?? S.now, G = S.grounding;
+    const rej = recheck ? res.rejected.filter((r) => r.by === 'llm') : res.rejected;
+    if (!recheck) { G.checked++; G.unverified += res.unverified.length; }
+    else G.unverifiedByModel = (G.unverifiedByModel || 0) + res.unverified.filter((u) => u.by === 'llm').length;
+    if (rej.length) {
+      G.rejected += rej.length;
+      if (!recheck || !res._hadRule) G.outputsInvented++;
+      for (const r of rej) { const c = r.confidence >= 0.999 ? 'certain' : r.confidence >= 0.85 ? 'high' : 'medium'; G.byConfidence[c] = (G.byConfidence[c] || 0) + 1; G.byKind[r.kind] = (G.byKind[r.kind] || 0) + 1; }
+    }
+    if (res.changes && !recheck) G.rewritten++;
+    for (const r of rej) G.recent.push({ t: +t.toFixed(3), purpose: ctx.purpose || 'text', ...pickKeys(r, ['kind', 'field', 'text', 'reason', 'evidence', 'action', 'to', 'verdict', 'by', 'confidence', 'cached']) });
     if (G.recent.length > 80) G.recent.splice(0, G.recent.length - 80);
+    if (!recheck) for (const u of res.unverified) G.unverifiedRecent.push({ t: +t.toFixed(3), purpose: ctx.purpose || 'text', ...pickKeys(u, ['kind', 'field', 'text', 'cls', 'verdict', 'confidence', 'reason']) });
+    if (G.unverifiedRecent.length > 40) G.unverifiedRecent.splice(0, G.unverifiedRecent.length - 40);
     for (const p of res.proposals) { const pn = p.proposeNewPerson; const old = G.proposals.find((x) => norm(x.name) === norm(pn.name)); if (old) { old.count++; old.lastT = t; } else G.proposals.push({ name: pn.name, count: 1, firstT: t, lastT: t, evidence: clip(pn.evidence || pn.notes || '', 140) }); }
     if (G.proposals.length > 60) G.proposals.splice(0, G.proposals.length - 60);
-    if (res.rejected.length || res.proposals.length) {
+    if (rej.length || res.proposals.length) {
       emit({ type: 'memoryGrounding', t, perceived: false, causes: [{ cond: 'llmOutput', value: ctx.purpose || 'text' }],
-        effects: { rejected: res.rejected.length, proposals: res.proposals.map((p) => p.proposeNewPerson.name) }, text: res.rejected.map((r) => r.reason).slice(0, 4).join('; ') });
+        effects: { rejected: rej.length, by: [...new Set(rej.map((r) => r.by))], proposals: res.proposals.map((p) => p.proposeNewPerson.name) }, text: rej.map((r) => `${r.reason} [${r.by} ${r.confidence}]`).slice(0, 4).join('; ') });
       for (const p of res.proposals) emit({ type: 'memoryProposePerson', t, perceived: false, causes: [{ cond: 'mentioned', value: ctx.purpose || 'text' }], effects: p.proposeNewPerson, text: `proposed person: ${p.proposeNewPerson.name}` });
+    }
+  }
+  /**
+   * check(input, ctx): the gate, synchronously: certain rules + cached verdicts. Spans still ambiguous are queued for
+   * one batched adjudication call later (ctx.ref: what to revise if the verdicts change the text). Text is never
+   * changed on a guess.
+   */
+  function check(input, ctx = {}, { ref = null, quiet = false } = {}) {
+    const c = gctx(ctx), g = gate();
+    const rv = g.registryVersion();
+    const res = g.check(input, c, cachedVerdict(rv));
+    if (!quiet) record(res, c);
+    // speech is adjudicated only when it asserts something about a person, money or an event
+    const worth = c.purpose === 'speech' ? res.candidates.some((x) => ['person', 'money', 'event'].includes(x.kind)) : res.candidates.length > 0;
+    if (worth && deps.llm && deps.budget && !quiet) {
+      S.groundQueue.push({ t: +c.t.toFixed(3), ctx: pickKeys(c, ['t', 'day', 'purpose', 'window']), input, ref, hadRule: res.rejected.length > 0 });
+      if (S.groundQueue.length > cfg.ground.queueCap) S.groundQueue.splice(0, S.groundQueue.length - cfg.ground.queueCap); // old work, not memories: the outputs themselves are stored
     }
     return res;
   }
+  /** checkAsync(input, ctx): certain rules, then ONE budgeted LLM call for the ambiguous spans (validated), then apply. */
+  async function checkAsync(input, ctx = {}, { recheck = false, hadRule = false } = {}) {
+    const c = gctx(ctx), g = gate();
+    const rv = g.registryVersion();
+    const first = g.check(input, c, cachedVerdict(rv));
+    if (!first.candidates.length || !deps.llm || !deps.budget) { if (!recheck) record(first, c); return first; }
+    const today = D.dayOf(c.t), used = S.grounding.llmDay?.day === today ? S.grounding.llmDay.n : 0;
+    let grant = false;
+    if (used < cfg.ground.maxPerDay) { try { grant = await deps.budget.request('memory.ground', cfg.ground.priority, c.t); } catch { grant = false; } }
+    if (!(grant === true || grant?.ok || grant?.granted)) { S.grounding.refused = (S.grounding.refused || 0) + 1; if (!recheck) record(first, c); return first; }
+    S.grounding.llmDay = { day: today, n: used + 1 };
+    const req = g.buildRequest(first.candidates, c, { max: cfg.ground.maxItems });
+    let verdicts = new Map();
+    try {
+      const out = await deps.llm.chat({ tier: 'small', kind: 'memory.ground', messages: req.messages, json: true, maxTokens: cfg.ground.maxTokens, temperature: 0.1 });
+      verdicts = g.parseVerdicts(out?.json || safeParse(out?.content), req.items);
+      S.grounding.llmCalls = (S.grounding.llmCalls || 0) + 1; S.grounding.llmVerdicts = (S.grounding.llmVerdicts || 0) + verdicts.size;
+      S.grounding.llmInvalid = (S.grounding.llmInvalid || 0) + (req.items.length - verdicts.size);
+      S.grounding.overridden = (S.grounding.overridden || 0) + [...verdicts.values()].filter((v) => v.override).length; // model verdicts the rules turned into 'unverifiable'
+    } catch { S.grounding.llmFailed = (S.grounding.llmFailed || 0) + 1; }
+    cacheVerdicts(rv, verdicts, req.items, c.t);
+    const cached = cachedVerdict(rv);
+    const res = g.check(input, c, (x) => verdicts.get(x.key) || cached(x));
+    res._hadRule = hadRule;
+    record(res, c, { recheck });
+    return res;
+  }
+  /** Background adjudication of queued outputs (one at a time, budgeted); revisions appended for stored texts. */
+  function pumpGround(t) {
+    if (groundInflight || !S.groundQueue.length || !deps.llm || !deps.budget) return;
+    const item = S.groundQueue.shift();
+    groundInflight = checkAsync(item.input, item.ctx, { recheck: true, hadRule: item.hadRule }).then((res) => { if (item.ref) applyGroundRevision(item.ref, res, t); })
+      .catch(() => { /* recorded as unverified; the text stays as written */ }).finally(() => { groundInflight = null; });
+  }
+  function reviseEpisode(id, text, why, t) {
+    if (!eps.has(id) || !text || text === latestText(id)) return null;
+    const v = { id, v: (retold.get(id)?.length || 0) + 1, t: +t.toFixed(3), op: 'regrounded', text: clip(text, 480), emo: retold.get(id)?.at(-1)?.emo || eps.get(id).emo, why: clip(why, 200) };
+    (retold.get(id) || retold.set(id, []).get(id)).push(v);
+    append('memory-retold', v); index.extend(id, tokens(v.text));
+    return v;
+  }
+  function applyGroundRevision(ref, res, t) {
+    const why = res.rejected.filter((r) => r.by === 'llm').map((r) => r.reason).join('; ');
+    if (!why) return;
+    for (const r of ref.episodes || []) {
+      const rw = res.rewritten;
+      const text = r.field === 'journal' ? rw?.journal : r.field === 'insights' ? (typeof rw?.insights?.[r.index] === 'string' ? rw.insights[r.index] : rw?.insights?.[r.index]?.text) : typeof rw === 'string' ? rw : null;
+      reviseEpisode(r.id, text, `gate v2: ${why}`, t);
+    }
+  }
 
   /**
-   * addReflection(j, ctx): the nightly reflection JSON → grounded, then stored. The Mind applies the returned
-   * `rewritten` beliefs/goals/people instead of the raw LLM output. The story is no longer stored.
+   * addReflection(j, ctx): the nightly reflection JSON → grounded (certain rules + cached verdicts), then stored. The
+   * Mind applies the returned `rewritten` beliefs/goals/people. Ambiguous spans are adjudicated later in one batched
+   * call; if the verdicts change a stored journal or insight, a revision is appended (the original kept).
    */
   function addReflection(j, ctx = lastCtx) {
     const t = ctx?.t ?? S.now, lday = D.lifeDayOf(t);
-    const g = check(j, { t, purpose: 'reflect', window: [(lday - 1) * 24 + 5, t + 0.01] });
+    const ref = { episodes: [] };
+    const g = check(j, { t, purpose: 'reflect', window: [(lday - 1) * 24 + 5, t + 0.01] }, { ref });
     const r = g.rewritten || {};
     const stored = { journal: null, insights: [], repetitive: [] };
     if (typeof r.journal === 'string' && r.journal.trim()) {
       const gr = guard('reflection', r.journal);
-      if (gr.ok) stored.journal = add({ id: `J${fnv(`${t}|${r.journal}`)}`, t, kind: 'journal', origin: 'reflected', imp: 5, text: r.journal, place: 'home', src: ['reflect'], flags: g.changes ? ['grounded'] : undefined })?.id || null;
+      if (gr.ok) { stored.journal = add({ id: `J${fnv(`${t}|${r.journal}`)}`, t, kind: 'journal', origin: 'reflected', imp: 5, text: r.journal, place: 'home', src: ['reflect'], flags: g.changes ? ['grounded'] : undefined })?.id || null; if (stored.journal) ref.episodes.push({ field: 'journal', id: stored.journal }); }
       else stored.repetitive.push({ field: 'journal', sim: gr.sim });
     }
-    for (const ins of r.insights || []) {
-      const tx = typeof ins === 'string' ? ins : ins?.text; if (!tx) continue;
+    (r.insights || []).forEach((ins, i) => {
+      const tx = typeof ins === 'string' ? ins : ins?.text; if (!tx) return;
       const gr = guard('insight', tx);
       if (!gr.ok) { // the same realisation again: it strengthens the old one instead of becoming a copy
         const twin = byTime.slice(-600).reverse().find((id) => eps.get(id).kind === 'insight' && similarity(eps.get(id).text, tx) >= cfg.guard.sim);
         if (twin) reinforce(twin, t, 'repeated insight');
-        stored.repetitive.push({ field: 'insight', sim: gr.sim }); continue;
+        stored.repetitive.push({ field: 'insight', sim: gr.sim }); return;
       }
       const ep = add({ id: `I${fnv(`${t}|${tx}`)}`, t, kind: 'insight', origin: 'reflected', imp: Math.max(4, Math.min(10, Math.round(+ins?.importance || 6))), text: tx, src: ['reflect'] });
-      if (ep) stored.insights.push(ep.id);
-    }
+      if (ep) { stored.insights.push(ep.id); ref.episodes.push({ field: 'insights', index: i, id: ep.id }); }
+    });
     if (typeof r.day_summary === 'string' && r.day_summary.trim()) setDayText(lday, r.day_summary, 'reflection');
     for (const c of g.completions || []) recordCompletion(c.title, t, stored.journal);
     if (typeof r.story === 'string' && r.story.trim()) { // kept only as an archived version, never as identity
@@ -946,7 +1065,108 @@ export function createMemory(deps = {}) {
       if (gs.ok) { append('memory-autobio', { r: 'story', id: `S${fnv(`${t}|${r.story}`)}`, t: +t.toFixed(3), text: clip(r.story, 900), src: 'reflect' }); storyCount++; }
       else stored.repetitive.push({ field: 'story', sim: gs.sim });
     }
-    return { rewritten: { ...r, story: undefined }, rejected: g.rejected, proposals: g.proposals, stored };
+    return { rewritten: { ...r, story: undefined }, rejected: g.rejected, unverified: g.unverified, proposals: g.proposals, stored };
+  }
+
+  // ------------------------------------------------------------------ chapter revisions (append-only; the latest is used)
+  function writeRevision(key, rev) {
+    const orig = chapters.get(key); if (!orig) return null;
+    const v = (orig.revisions || 0) + 1;
+    const r = { r: 'revision', of: key, kind: orig.kind, key: orig.key, v, t: +S.now.toFixed(3), ...rev };
+    append('memory-autobio', r);
+    applyRevisionRecord(r);
+    previews.delete(key);
+    return r;
+  }
+  function applyRevisionRecord(r) {
+    const orig = chapters.get(r.of); if (!orig) return;
+    chapters.set(r.of, { ...orig, title: r.title ?? orig.title, text: r.text ?? orig.text, src: r.src || orig.src, llm: r.llm ?? orig.llm, revisions: r.v, revisedBy: r.method || null,
+      original: orig.original ?? { title: orig.title, text: orig.text, src: orig.src } });
+  }
+
+  // ------------------------------------------------------------------ repair: gate v1 false positives (idempotent, append-only)
+  /**
+   * Gate v1 hedged common nouns ("I think May 2023: Ramen, Savings, and Quiet Moments"), turned "Hana Florist" into
+   * "Hana" and merged "Omar Takahashi's mother" into Omar. Its own records (grounding.recent) say exactly what it
+   * changed, so the edits are reverted where they can be reverted exactly (count-checked), re-checked with gate v2,
+   * and appended as revisions; where they can't, an extractive interim revision is appended and the chapter is
+   * re-queued for the normal budgeted writer. Nothing is deleted: v1's records and stats go to the archive.
+   */
+  function repairGateV1() {
+    if (S.repairs.gateV1) return S.repairs.gateV1;
+    const recs = (S.grounding.recent || []).filter((r) => !r.by); // v1 records carry no 'by'
+    const rep = { t: +S.now.toFixed(3), chapters: { restored: [], requeued: [] }, episodes: [], rels: [], retracted: 0, v1: pickKeys(S.grounding, ['checked', 'rejected', 'rewritten']) };
+    if (!recs.length) { S.repairs.gateV1 = { ...rep, note: 'no gate v1 records' }; return S.repairs.gateV1; }
+    const unhedge = (text, span) => {
+      let done = false;
+      const out = sentences(text).map((sen) => { if (!done && /^I think /.test(sen) && sen.includes(span)) { done = true; const x = sen.slice(8); return x.charAt(0).toUpperCase() + x.slice(1); } return sen; }).join(' ');
+      return done ? out : null;
+    };
+    const revert = (text, rs) => { // → restored text or null when an edit can't be undone exactly
+      let out = text;
+      const byFix = new Map();
+      for (const r of rs.filter((x) => x.action === 'corrected' && x.to)) byFix.set(`${r.to}→${r.text}`, (byFix.get(`${r.to}→${r.text}`) || 0) + 1);
+      for (const [k, n] of byFix) {
+        const [to, from] = k.split('→');
+        const rest = from.startsWith(to) ? from.slice(to.length) : null;
+        const rx = new RegExp(`\\b${esc(to)}\\b${rest ? `(?!${esc(rest)})` : ''}`, 'g');
+        const hits = (out.match(rx) || []).length;
+        if (hits !== n) return null;
+        out = out.replace(rx, from);
+      }
+      for (const r of rs.filter((x) => x.action === 'hedged')) { if (!/^I think /m.test(out) && !out.includes('I think ')) continue; const u = unhedge(out, r.text); if (u !== null) out = u; }
+      return out;
+    };
+    // chapters (v1 checked them at t = to · 24)
+    for (const ch of [...chapters.values()].filter((c) => ['month', 'year'].includes(c.kind) && c.src === 'llm')) {
+      const rs = recs.filter((r) => r.purpose === 'chapter' && Math.abs(r.t - ch.to * 24) < 0.01);
+      if (!rs.length) continue;
+      const k = `${ch.kind}:${ch.key}`;
+      let title = ch.title, ok = true;
+      if (/^I think /.test(title)) { const x = title.slice(8); title = x.charAt(0).toUpperCase() + x.slice(1); }
+      const text = revert(ch.text, rs.filter((r) => r.field === 'summary'));
+      const tps = (ch.llm?.turning_points || []).map((tp) => { const r2 = rs.filter((r) => r.field === 'turning_points' && tp.includes(r.text)); if (!r2.length) return tp; const u = revert(tp, r2); if (u === null) ok = false; return u ?? tp; });
+      if (text === null || !ok) {
+        const ex = extractive({ kind: ch.kind, key: ch.key, from: ch.from, to: ch.to });
+        writeRevision(k, { title: ex.title, text: ex.text, src: 'extract', method: 'gate v1 damage could not be reverted exactly: extractive until the chapter is rewritten' });
+        S.chapters.pending.push({ k: `${k}#rev`, kind: ch.kind, key: ch.key, from: ch.from, to: ch.to, queuedT: +S.now.toFixed(3), deadlineT: +(S.now + cfg.chapters.backfillWaitH).toFixed(3), tries: 0, revisionOf: k });
+        rep.chapters.requeued.push(k);
+        continue;
+      }
+      const v2 = check({ summary: text, turning_points: tps }, { t: ch.to * 24, day: ch.to, purpose: 'chapter', window: [(ch.from - 1) * 24 + 5, ch.to * 24 + 5] }, { quiet: true });
+      writeRevision(k, { title, text: v2.rewritten.summary, src: 'llm', llm: { ...(ch.llm || {}), turning_points: v2.rewritten.turning_points, rejected: v2.rejected.length }, method: `gate v1 edits reverted from its own records (${rs.length}); re-checked by gate v2: ${v2.rejected.length} certain issue(s)` });
+      rep.chapters.restored.push(k);
+    }
+    // journals and insights
+    for (const g of groupBy(recs.filter((r) => r.purpose === 'reflect' && ['journal', 'insights'].includes(r.field)), (r) => `${r.t}|${r.field}`)) {
+      const r0 = g[0], kind = r0.field === 'journal' ? 'journal' : 'insight';
+      const ep = [...eps.values()].find((e) => e.kind === kind && Math.abs(e.t - r0.t) < 0.05 && g.every((r) => !r.to || latestText(e.id).includes(r.to)));
+      if (!ep) continue;
+      const text = revert(latestText(ep.id), g);
+      if (text && reviseEpisode(ep.id, text, `gate v1 false positive reverted (${g.map((r) => r.reason).join('; ')})`, S.now)) rep.episodes.push(ep.id);
+    }
+    // people[] merges (v1 renamed "X's mother" to X): memory doesn't own rels — report what the rel book shows now
+    for (const r of recs.filter((x) => x.field === 'people' && x.action === 'corrected')) {
+      const rels = mindView().rels || {};
+      const rel = Object.values(rels).find((x) => norm(x.name) === norm(r.to || ''));
+      const relWord = (new RegExp(`['’]s\\s+(${REL_RX})\\b`, 'i').exec(r.text) || [])[1];
+      const trace = !!(rel && relWord && new RegExp(`\\b(${relWord}|${relWord === 'mother' ? 'mom|mum' : relWord})\\b`, 'i').test(`${rel.how || ''} ${rel.notes || ''}`));
+      rep.rels.push({ t: r.t, from: r.text, mergedInto: r.to, key: rel?.key || null, traceNow: !!trace, how: rel?.how || null, notes: rel?.notes || null });
+      emit({ type: 'memoryRepair', t: S.now, perceived: false, causes: [{ cond: 'gateV1', value: r.text }], effects: { mergedInto: r.to, key: rel?.key || null, traceNow: !!trace },
+        text: `gate v1 merged "${r.text}" into ${r.to}`, line: `[memory] repair: the ${D.longDate(D.lifeDayOf(r.t))} reflection's people entry "${r.text}" was merged into ${r.to}'s record by gate v1; ${trace ? `${r.to}'s record still mentions it (how: "${rel.how}", notes: "${rel.notes}") — for the social module to review` : 'no trace of it remains in the record (later reflections rewrote it); nothing to change'}` });
+    }
+    // v1's verdicts: archived; the counters restart with only the ones v2 would also make
+    append('memory-archive', { r: 'out', what: 'grounding-v1', t: +S.now.toFixed(3), item: { stats: rep.v1, recent: recs, proposals: S.grounding.proposals }, why: 'gate v1 false positives (common nouns, places as people, relatives merged)' });
+    archiveLines++;
+    const kept = recs.filter((r) => r.kind !== 'person' && r.kind !== 'place'); // v1 person/place verdicts are all superseded (v2 never rewrites those on a guess)
+    rep.retracted = recs.length - kept.length;
+    const fresh0 = freshGrounding();
+    S.grounding = { ...fresh0, checked: S.grounding.checked || 0, rejected: kept.length, outputsInvented: new Set(kept.map((r) => `${r.t}|${r.purpose}`)).size, rewritten: new Set(kept.map((r) => `${r.t}|${r.purpose}`)).size,
+      recent: kept.map((r) => ({ ...r, by: 'rule', confidence: 1, verdict: 'invented' })), v1: { ...rep.v1, retracted: rep.retracted, archivedAt: rep.t } };
+    S.repairs.gateV1 = rep;
+    emit({ type: 'memoryRepair', t: S.now, perceived: false, causes: [{ cond: 'gateV1' }], effects: { restored: rep.chapters.restored.length, requeued: rep.chapters.requeued.length, episodes: rep.episodes.length, retracted: rep.retracted },
+      text: 'gate v1 repair', line: `[memory] repair: gate v1 false positives — ${rep.chapters.restored.length} chapters restored as revisions, ${rep.chapters.requeued.length} re-queued, ${rep.episodes.length} journals revised, ${rep.retracted} verdicts retracted (originals kept)` });
+    return rep;
   }
 
   // ------------------------------------------------------------------ nightly consolidation
@@ -1034,8 +1254,8 @@ export function createMemory(deps = {}) {
     // old "story so far" versions: archived (distinct texts), never used as identity again
     for (const s of parsed?.stories || []) if (!autobioIds.has(s.id)) { append('memory-autobio', { r: 'story', ...s }); autobioIds.add(s.id); storyCount++; }
     // completions he wrote about, in order: the first is a fact, the rest are contradictions the gate will catch
-    const finRx = /\b(?:finished(?: reading)?|finally (?:finished|closed|turned the last page of)|turned the last page of|closed the last page of)\s+(?:the last page of\s+)?(?:(?:Murakami|Haruki Murakami)['’]s\s+)?["“]?([A-Z][\w'’]*(?:\s+[A-Z][\w'’]*){0,3})["”]?/;
-    for (const id of byTime) { const e = eps.get(id); if (e.kind !== 'journal') continue; const m = finRx.exec(e.text); if (m) recordCompletion(m[1], e.t, e.id); }
+    const finRx = /(?<![-‑\w])(?:finished(?: reading)?|finally (?:finished|closed|turned the last page of)|turned the last page of|closed the last page of)\s+(?:the last page of\s+)?(?:(?:Murakami|Haruki Murakami)['’]s\s+)?["“]?([A-Z][\w'’]*(?:\s+[A-Z][\w'’]*){0,3})["”]?/;
+    for (const id of byTime) { const e = eps.get(id); if (e.kind !== 'journal') continue; const m = finRx.exec(e.text); if (m && !/^(Murakami|Haruki Murakami|Haruki)$/i.test(m[1].trim())) recordCompletion(m[1], e.t, e.id); } // an author is not a title
     // life chapters at turning points
     for (const id of byTime) { const e = eps.get(id); if (e.kind === 'event' && e.imp >= 8 && !chapters.has(`life:${S.lifeOpen ? D.dateOfDay(S.lifeOpen.from).ymd : '2023-04-03'}..${D.dateOfDay(D.lifeDayOf(e.t)).ymd}`)) {
       // the scooter line is logged late (day 1337) but says it was bought on Day 238: honour the date it states
@@ -1068,6 +1288,7 @@ export function createMemory(deps = {}) {
     for (const c of readJsonl('memory-autobio')) {
       if (c.r === 'chapter') { if (c.kind === 'day') days.set(c.day, c); else chapters.set(`${c.kind}:${c.key}`, c); autobioIds.add(`${c.kind}:${c.key}`); }
       else if (c.r === 'story') { autobioIds.add(c.id); storyCount++; }
+      else if (c.r === 'revision') applyRevisionRecord(c);
     }
     for (const [id, d] of Object.entries(S.hot || {})) if (eps.has(id)) { hot.set(id, { S: d[0], la: d[1], n: d[2] }); cold.delete(id); }
     if (ctx?.t != null) S.now = Math.max(S.now || 0, ctx.t);
@@ -1081,6 +1302,8 @@ export function createMemory(deps = {}) {
         updateCore(S.now);
       }
     }
+    // the gate v1 repair (idempotent: runs once, appends revisions, deletes nothing)
+    try { repairGateV1(); } catch (e) { S.repairs.gateV1Error = String(e?.message || e).slice(0, 200); }
   }
   function serialize() {
     const h = {};
@@ -1095,7 +1318,7 @@ export function createMemory(deps = {}) {
     const asleep = ctx.activity?.kind === 'sleep' || ctx.activity?.state === 'sleeping';
     if (S.consolidation.lastNight < night && ((asleep && h >= 1 && h < 5) || (h >= 4.5 && h < 5))) consolidate(ctx); // deep sleep, after the bedtime reflection
     else if (night - S.consolidation.lastNight >= 2 && S.consolidation.lastNight > 0) consolidate({ ...ctx, closeToday: false }); // he never slept: still close the days
-    if (Math.floor(ctx.t) !== Math.floor(ctx.t - (ctx.dt || 0.033))) pumpChapters(ctx.t);
+    if (Math.floor(ctx.t) !== Math.floor(ctx.t - (ctx.dt || 0.033))) { pumpChapters(ctx.t); pumpGround(ctx.t); }
   }
   function perception(ctx) {
     const s = S.recall.surfaced;
@@ -1149,7 +1372,7 @@ export function createMemory(deps = {}) {
       chapters: ch, pendingChapters: S.chapters.pending, chapterStats: { written: S.chapters.written, llm: S.chapters.llm, fallback: S.chapters.fallback },
       core: { text: coreText(t), revisions: S.core.rev, candidates: S.core.cand }, lately: S.lately,
       semantic: Object.values(S.semantic).sort((a, b) => b.confidence - a.confidence).slice(0, 60),
-      grounding: { ...S.grounding, recent: S.grounding.recent.slice(-50) },
+      grounding: { ...S.grounding, recent: S.grounding.recent.slice(-50), inventedShare: S.grounding.checked ? +(S.grounding.outputsInvented / S.grounding.checked).toFixed(4) : 0, queue: S.groundQueue.length, cacheSize: Object.keys(S.groundCache).length, repairs: S.repairs },
       repetition: S.guard.stats, backfill: S.backfill, stats: S.stats,
     };
   }
@@ -1157,12 +1380,12 @@ export function createMemory(deps = {}) {
   const mod = {
     name: 'memory', load, serialize, tick, onEvent, perception, promptCard, options, begin, end, observe,
     // public API
-    add, retrieve, recent, between, search, memoriesCard, cueRecall, consolidate, selfContext, closePeriod, check, addReflection, guard, backfill,
+    add, retrieve, recent, between, search, memoriesCard, cueRecall, consolidate, selfContext, closePeriod, check, checkAsync, addReflection, guard, backfill, repairGateV1,
     facts: (about) => Object.values(S.semantic).filter((f) => !about || f.about.some((a) => norm(a) === norm(about))),
     coreSelf: () => coreText(S.now), lately: () => S.lately?.text || '', chapter: (kind, key) => (kind === 'day' ? days.get(D.dayOfYmd(key)) : chapters.get(`${kind}:${key}`)) || null,
     episode: (id) => (eps.has(id) ? { ...eps.get(id), retold: retold.get(id) || [], dyn: dynOf(id), archived: !hot.has(id) } : null),
     get size() { return { episodes: eps.size, hot: hot.size, archived: eps.size - hot.size, archiveRecords: archiveLines }; },
-    _debug: { eps, hot, cold, days, chapters, state: () => S, cueIdx },
+    _debug: { eps, hot, cold, days, chapters, state: () => S, cueIdx, groundingSources: () => groundingSources() },
   };
   S = fresh();
   return mod;
@@ -1170,6 +1393,10 @@ export function createMemory(deps = {}) {
 
 // ------------------------------------------------------------------ helpers
 const WEAK = new Set(['weather', 'season', 'tod']);
+const REL_RX = 'mother|mom|mum|father|dad|sister|brother|wife|husband|son|daughter|boss|friend|landlord|landlady|grandmother|grandfather|aunt|uncle|cousin|partner|niece|nephew|children|family|parents';
+function freshGrounding() { return { checked: 0, outputsInvented: 0, rejected: 0, rewritten: 0, unverified: 0, byConfidence: {}, byKind: {}, recent: [], unverifiedRecent: [], proposals: [], cacheHits: 0, llmCalls: 0, llmVerdicts: 0, llmInvalid: 0, llmFailed: 0, refused: 0 }; }
+function groupBy(xs, f) { const m = new Map(); for (const x of xs) { const k = f(x); (m.get(k) || m.set(k, []).get(k)).push(x); } return [...m.values()]; }
+function esc(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 const BODY_TYPES = new Set(['activityStart', 'activityEnd', 'arrived', 'paid', 'earned', 'rode', 'boarded', 'alighted', 'chatStart', 'chatEnd', 'read', 'rent', 'visit', 'say', 'moved', 'tick']);
 const EVENT_IMP = { illness: 7, injury: 8, ambulance: 9, hospital: 9, accident: 8, festival: 6, news: 4, letter: 6, call: 5, purchase: 6, priceChange: 3, jobChange: 9, move: 9, birthday: 7, holiday: 5, typhoon: 7 };
 function compactFacts(f) {

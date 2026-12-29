@@ -150,7 +150,7 @@ function makeLlm() {
 
 /** A canned fake LLM (like scripts/mind-sim.mjs --dry), with a little latency. It answers every prompt shape the Mind
  *  and the life send (plan, decide, reflect + think_over, catch-up, opener, reply + plans, NPC lines, NPC diary lines,
- *  memory chapters) from the prompt itself, so the shapes and the JSON schemas are exercised end to end. Seeded. */
+ *  memory chapters, grounding verdicts) from the prompt itself, so the shapes and the JSON schemas are exercised end to end. Seeded. */
 function makeFake() {
   let calls = 0, seed = 0x9e3779b9;
   const rnd = () => { seed = (Math.imul(seed ^ (seed >>> 15), 2246822507) + 0x6d2b79f5) >>> 0; return seed / 4294967296; };
@@ -212,6 +212,13 @@ function makeFake() {
         }
       } else if (t === 'npcOpener') json = { say: pick(['Hey, got a minute?', 'Takeshi! Coffee tomorrow at 10?', 'Did you hear? The fish shop is closing early this week.']) };
       else if (t === 'npcLife') json = { note: 'A steady day at work; I was tired by the end.', mood: 'tired', mood_shift: -0.05, takeshi_feeling_shift: 0, tell: null };
+      else if (t.startsWith('check these spans')) {
+        // the grounding gate's adjudication: one verdict per numbered span, from the prompt itself. A span with an
+        // offered fix that is a known place gets it (a misspelling); everything else stays 'unverifiable' (no rewrite)
+        const spans = [...u.matchAll(/^(\d+)\. "(.+?)" \((\w+)\) in: .*?(?:possible fix: "([^"]+)")?$/gm)];
+        json = { verdicts: spans.map((m) => (m[3] === 'place' && m[4] ? { n: +m[1], span: m[2], kind: 'place', verdict: 'misnamed', fix: m[4], refersTo: null, evidence: m[4], reason: 'a misspelt place', confidence: 0.9 }
+          : { n: +m[1], span: m[2], kind: m[3], verdict: 'unverifiable', fix: null, refersTo: null, evidence: null, reason: 'dry run', confidence: 0.4 })) };
+      }
       else if (t === 'chapter') json = { title: 'A quiet stretch', summary: 'I worked my shifts at the counter and kept to my small routines. Some days were long, some were short. I cooked a little more at home, walked by the river when the weather allowed, and talked with the people I work with. Nothing dramatic happened, and that was its own kind of comfort for me in this town.', turning_points: [], people: [], places: [] };
       else json = { say: pick(['Oh, hi! Yeah, it never stops today.', 'Ha, same old. You?', 'See you around!']) };
       return { ok: true, content: JSON.stringify(json), json, model: 'dry', key: 'fake' };

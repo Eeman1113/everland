@@ -1,303 +1,516 @@
-// The grounding gate (PERSISTENT_LIFE_PLAN §9.4): nothing invented.
-// Every LLM output (reflection JSON, catch-up summary, chapter, speech) is parsed into claims, and each claim is checked
-// against the world: the people registry, the places, the money ledger, what actually happened, goal progress computed
-// from world facts, and dates. Unknown → rewritten as uncertainty ("I think …"); wrong amounts → the ledger's value;
-// misnamed people → the person he knows; contradictions (finishing the same book again) → dropped. The gate never
-// creates people or places: it returns `proposeNewPerson` records for the social module's create().
+// The grounding gate v2 (PERSISTENT_LIFE_PLAN §9.4): nothing invented, and never make correct text wrong.
+//
+// A hybrid:
+//  1. A deterministic pass. It extracts candidate claims with high recall but gives only CERTAIN verdicts, which are
+//     the only ones it may act on by itself:
+//       · exact matches: registry people (names, aliases, registry relations such as "Omar Takahashi's mother"),
+//         places, buildings, shops, stops and districts. Places are matched first, so "Hana Florist" is never a person;
+//       · ledger arithmetic for an amount with an explicit period ("¥8,280 this week");
+//       · dated contradictions: a book finished again (the first finish is a dated fact);
+//       · computed facts: his age, how long he has lived in Everland, a day number in the future;
+//       · structural: a people[] entry not in the registry cannot create a person (→ proposeNewPerson), and a
+//         people[] entry whose key names someone else keeps that person's name.
+//     Everything else (an unknown capitalised name, a stranger who shares a given name with a friend, a misspelt
+//     place, an implicit amount, "talked with X" with no record, a past tense about tomorrow) becomes a CANDIDATE.
+//  2. LLM adjudication of the candidates: one batched call per checked output (buildRequest / parseVerdicts). The
+//     verdicts are validated hard: a fix must be an option the gate offered or a registry name of the same kind;
+//     confidence < 0.7 → recorded, not acted on.
+//  3. With no verdict (budget refused, model failed, not asked yet) a candidate is recorded as 'unverified' and the
+//     text is left exactly as written. No hedge, no rename.
 //
 //   const gate = createGrounding(sources, { name })
-//   gate.check(input, ctx) → { ok, accepted[], rewritten, rejected[], proposals[], changes }
+//   gate.check(input, ctx, verdictOf?) → { ok, accepted[], rewritten, rejected[], unverified[], candidates[], proposals[], completions[], changes }
+//   gate.buildRequest(candidates, ctx) → { messages, items } | null      gate.parseVerdicts(json, items) → Map(ckey → verdict)
 //
-// sources (all optional; each missing source makes its claims "unverified", never rejected):
-//   people()                → [{ name, aliases?: [], known?: bool }]   (known = someone he actually knows)
-//   places()                → [{ name, aliases?: [] }]
-//   ledger(fromT, toT)      → { earned, spent, rent?, net? } | null
-//   happened({ person, fromT, toT }) → true | false | null           (an interaction with that person in the window)
-//   finished(title)         → { t, day, id? } | null                  (a completion he already remembers)
-//   purchases(fromT, toT)   → [{ item, amount?, t }] | null
-//   owned()                 → [{ item, sinceT? }]
-//   goalProgress(text)      → number 0..100 | null                    (computed from world facts)
-//   met(name, sinceT?) → bool (he has talked with them, since sinceT),  age(t) → number | null,  livedSince() → game day he arrived (1)
-//   dayOf(t) → { day, ymd }, todayRange(t) → [fromT, toT], weekRange(t), monthRange(t)
-import { norm, nameSim, sentences, yenFmt } from './text.mjs';
+// sources (all optional):
+//   people() → [{ id?, name, aliases?, known?, talks?, info?, relation?, relativeOf? }]   places() → [{ name, aliases? }]
+//   relativeOf(ownerName, relation) → person | null        isCommon(word) → bool (a word he writes in lower case)
+//   ledger(fromT, toT) → { earned, spent, rent? }           happened({ person, fromT, toT }) → bool | null
+//   peopleMet(fromT, toT) → [names]                         finished(title) → { day, ymd } | null
+//   purchases(fromT, toT), owned(), goalProgress(text), met(name, sinceT), age(t), livedSince(),
+//   todayRange(t), weekRange(t), monthRange(t), personById(id) → { name } | null
+import { norm, nameSim, sentences, yenFmt, clip, fnv } from './text.mjs';
 import { duration } from './dates.mjs';
+
+export const KINDS = ['person', 'relative', 'place', 'building', 'thing', 'concept', 'title', 'money', 'event', 'completion'];
+export const VERDICTS = ['grounded', 'misnamed', 'invented', 'unverifiable'];
+export const MIN_CONFIDENCE = 0.7;
+/**
+ * What the adjudicator may decide, per kind of candidate. 'invented' means the claim CONTRADICTS a provided fact; a
+ * missing record is never a contradiction. Classes not listed here are never sent: they are recorded 'unverified'
+ * at once (private or unrecordable acts, absence of a record, ambiguous references).
+ *   act: 'fix' (replace the span with the single offered option) · 'hedge' (person not in the registry at all) · 'record'
+ */
+export const POLICY = {
+  'unknown-person': { invented: 'hedge' },
+  'typo': { misnamed: 'fix' },
+  'place-typo': { misnamed: 'fix' },
+  'unknown-place': { invented: 'record' },
+  'tense-tomorrow': { misnamed: 'fix' },
+  'purchase-unrecorded': { invented: 'record' },
+};
+const policyOf = (cls) => POLICY[String(cls || '').split(':')[0]] || null;
 
 const MONTHS = 'January February March April May June July August September October November December'.split(' ');
 const DAYS = 'Monday Tuesday Wednesday Thursday Friday Saturday Sunday Mon Tue Wed Thu Fri Sat Sun'.split(' ');
-const NOT_PEOPLE = new Set([...MONTHS, ...DAYS, 'I', 'Everland', 'Nagoya', 'Japan', 'Japanese', 'English', 'Murakami', 'Haruki', 'Norwegian', 'Wood', 'Tokyo', 'Osaka',
-  'God', 'Kami', 'Kita', 'Residential', 'Market', 'District', 'Sakura', 'Linear', 'Park', 'Tram', 'Kawa', 'River', 'Shrine', 'Beach', 'Square', 'Station', 'Ekimae',
-  'Shotengai', 'Shōtengai', 'Today', 'Tomorrow', 'Tonight', 'Yesterday', 'Lying', 'After', 'Before', 'Still', 'Maybe', 'Then', 'The', 'This', 'That', 'My', 'Our', 'It',
-  'A', 'An', 'And', 'But', 'So', 'Yo', 'Ne', 'Oh', 'Hey', 'Yeah', 'Thanks', 'Sure', 'Okay', 'OK', 'Morning', 'Evening', 'Night', 'Good', 'New', 'Year', 'Obon', 'Golden',
-  'Week', 'Christmas', 'Hanami', 'Rain', 'Sunday', 'Every', 'Each', 'When', 'While', 'Once', 'If', 'Even', 'Just', 'Now', 'Here', 'There', 'Not', 'No', 'Yes', 'What',
-  'Who', 'How', 'Why', 'Where', 'Mr', 'Mrs', 'Ms', 'Dr', 'Jazz', 'Vinyl', 'Ramen', 'Hoshi', 'Izakaya', 'Tsuki', 'Kissa', 'Komorebi', 'Pan', 'Mugi', 'Sakana', 'Umi',
-  'Kanji', 'Miso', 'Yuzu', 'Takoyaki', 'Yen', 'Tea', 'Coffee', 'Sato-san']);
-const TITLE = /^(Mr|Mrs|Ms|Dr)\.?$/;
-const PERSON_CTX = /\b(with|told|asked|from|thanked|helped|met|saw|called|texted|visited|and|for|to)\s+$/i;
-const SPEECH_AFTER = /^(?:\s+(?:said|says|sent|passed|gave|told|asked|smiled|laughed|nodded|handed|brought|called|texted|waved|replied|grinned)\b)/;
-const CULTURE = /\b(record|album|vinyl|jazz|song|track|tune|melody|hum\w*|novel|book|author|writer|trumpet|sax\w*|piano|playing on|listen\w* to)\b/i;
-const PERSON_AFTER = /^(?:['’]s\b|\s+(?:said|says|sent|passed|gave|told|asked|came|smiled|laughed|nodded|shivered|handed|brought|called|texted|wanted|was|is|has|had|seemed|looked)\b)/;
+// function words and calendar words that start or end a capitalised run but are never a name
+const NOT_NAME = new Set([...MONTHS, ...DAYS, 'I', 'Today', 'Tomorrow', 'Tonight', 'Yesterday', 'The', 'This', 'That', 'These', 'Those', 'My', 'Our', 'His', 'Her', 'Their', 'It',
+  'A', 'An', 'And', 'But', 'So', 'Or', 'Yo', 'Ne', 'Oh', 'Hey', 'Yeah', 'Thanks', 'Sure', 'Okay', 'OK', 'When', 'While', 'Once', 'If', 'Even', 'Just', 'Now', 'Here',
+  'There', 'Not', 'No', 'Yes', 'What', 'Who', 'How', 'Why', 'Where', 'After', 'Before', 'Still', 'Maybe', 'Then', 'Every', 'Each', 'Lying', 'Between', 'From', 'On', 'In',
+  'At', 'As', 'By', 'For', 'With', 'Without', 'During', 'Despite', 'Although', 'Though', 'Because', 'Since', 'Until', 'Some', 'Most', 'Many', 'All', 'Both', 'Another',
+  'One', 'Two', 'Three', 'Japanese', 'English', 'Everland', 'Nagoya', 'Japan', 'Tokyo', 'Osaka', 'God', 'New', 'Year', 'Obon', 'Golden', 'Week', 'Christmas', 'Hanami']);
+// the real world: authors and musicians on records and books are not people in his life
+const CULTURE = /\b(record|album|vinyl|jazz|song|track|tune|melody|hum\w*|novel|book|pages?|prose|kanji|author|writer|trumpet|sax\w*|piano|playing on|listen\w* to|read(?:ing)?)\b/i;
+const REAL_WORLD = new Set(['Murakami', 'Haruki', 'Miles', 'Davis', 'Coltrane', 'Monk', 'Basie', 'Ellington', 'Natsume', 'Soseki', 'Kawabata', 'Mishima', 'Ozu', 'Kurosawa']);
+// compact fallback list of common nouns (his own corpus supplies the rest through isCommon)
+const COMMON = new Set(('rituals ritual broth savings saving reflections reflection budget rest steam public general quiet nights night moments moment rain ramen routine '
+  + 'rhythm rhythms kitchen counter shift shifts work labor labour days day week weeks month months year life chapter memories memory comfort calm peace pride hope '
+  + 'napkins napkin triangles tea coffee noodles bowls bowl soup miso yuzu fish market river park beach shrine tram station home bed sleep dreams dream gold light '
+  + 'sunset sunrise sky clouds cloud wind storm snow heat cold winter spring summer autumn fall morning evening afternoon money yen fund scooter bike book pages '
+  + 'grind pause pauses anchors anchor steps habits habit patience balance focus fatigue hunger health recovery change changes friends friend family town street '
+  + 'streets shop shops cafe café library hospital museum university campus tea lounge reading notes note stretch season seasons hours hour time small things '
+  + 'simple pleasures laughter warmth kindness silence solitude stillness motion cycle cycles routines labors rains storms').split(' '));
+const STRONG_BEFORE = /\b(with|told|asked|thanked|helped|met|called|texted|visited|invited|joined|hugged|messaged|phoned|greeted|waved at|saw)\s+$/i;
+const SPEECH_AFTER = /^\s+(?:said|says|sent|passed|gave|told|asked|smiled|laughed|nodded|handed|brought|called|texted|waved|replied|grinned|came by|stopped by|dropped by|offered|promised|invited|joked|whispered|sighed|shrugged|winked|frowned|cried)\b/;
+const REL_WORDS = 'mother|mom|mum|father|dad|sister|brother|wife|husband|son|daughter|boss|friend|landlord|landlady|grandmother|grandma|grandfather|grandpa|aunt|uncle|cousin|partner|girlfriend|boyfriend|niece|nephew|kids|kid|children|family|parents|neighbour|neighbor|colleague|coworker|co-worker';
+const REL_NORM = { mom: 'mother', mum: 'mother', dad: 'father', grandma: 'grandmother', grandpa: 'grandfather', kid: 'child', kids: 'children', neighbor: 'neighbour', coworker: 'colleague', 'co-worker': 'colleague' };
+const DURABLE = /^(scooter|bike|bicycle|moped|phone|radio|record player|turntable|guitar|camera|tv|television|fridge|kotatsu|futon|watch|laptop|car|helmet)$/i;
+const TEXT_FIELDS = new Set(['journal', 'day_summary', 'story', 'tomorrow', 'summary', 'thought', 'say', 'focus', 'lately', 'text', 'notes']);
+const NO_SCAN = new Set(['title']);
+const BUY_RX = /\b(?:bought|purchased|paid for)\s+(?:my|a|an|the|our)\s+(?:new\s+)?([a-z][a-z-]{2,20}(?:\s(?!for\b|at\b|from\b|today\b|with\b|and\b|this\b|last\b)[a-z-]{3,20})?)(?:\s+for\s+¥\s?([\d,]+))?/i; // a title names a period: never scanned for claims
 
 export function createGrounding(sources = {}, { name = 'Takeshi Moriyama' } = {}) {
   const S = sources;
   const self = norm(name), selfGiven = self.split(' ')[0];
 
-  // ------------------------------------------------------------ registry views (recomputed per check: cheap)
+  // ------------------------------------------------------------ world views (rebuilt per check: cheap)
   function registry() {
     const list = (safe(() => S.people?.()) || []).filter((p) => p?.name);
-    const byFull = new Map(), byGiven = new Map(), byFamily = new Map(), alias = new Map();
+    const byFull = new Map(), byGiven = new Map(), byFamily = new Map(), alias = new Map(), byId = new Map();
     for (const p of list) {
-      const n = norm(p.name); byFull.set(n, p);
-      const parts = n.split(/\s+/);
-      if (parts[0]) (byGiven.get(parts[0]) || byGiven.set(parts[0], []).get(parts[0])).push(p);
-      if (parts.length > 1) (byFamily.get(parts.at(-1)) || byFamily.set(parts.at(-1), []).get(parts.at(-1))).push(p);
-      for (const a of p.aliases || []) alias.set(norm(a), p);
+      const n = norm(p.name); if (!byFull.has(n)) byFull.set(n, p);
+      if (p.id) byId.set(p.id, p);
+      const parts = n.replace(/^(mr|mrs|ms|dr)\.?\s+/, '').split(/\s+/);
+      if (!/^(mr|mrs|ms|dr)\.?\s/.test(n) && parts[0]) (byGiven.get(parts[0]) || byGiven.set(parts[0], []).get(parts[0])).push(p);
+      if (parts.length > 1 || /^(mr|mrs|ms|dr)\.?\s/.test(n)) (byFamily.get(parts.at(-1)) || byFamily.set(parts.at(-1), []).get(parts.at(-1))).push(p);
+      for (const a of p.aliases || []) if (a) alias.set(norm(a), p);
     }
-    return { list, byFull, byGiven, byFamily, alias };
+    const version = fnv(list.map((p) => `${p.id || ''}:${norm(p.name)}:${(p.aliases || []).map(norm).join('/')}:${p.known ? 1 : 0}`).sort().join('|'));
+    return { list, byFull, byGiven, byFamily, alias, byId, version };
   }
-  function placeSet() {
-    const s = new Set();
-    for (const p of safe(() => S.places?.()) || []) { if (p?.name) s.add(norm(p.name)); for (const a of p?.aliases || []) s.add(norm(a)); }
-    return s;
+  function placeIndex() {
+    const names = new Map(); // norm name → display name
+    for (const p of safe(() => S.places?.()) || []) {
+      if (!p?.name) continue;
+      const vs = [p.name, ...(p.aliases || [])];
+      for (const v of vs) {
+        names.set(norm(v), p.name);
+        if (/[_-]/.test(v)) names.set(norm(v.replace(/[_-]+/g, ' ')), p.name); // Constitution_of_India → "Constitution of India"
+      }
+    }
+    // longest first, as regexes over normalised text
+    const list = [...names.keys()].filter((n) => n.length >= 3).sort((a, b) => b.length - a.length);
+    const firsts = new Set([...names.keys()].filter((x) => x.includes(' ')).map((x) => x.split(' ')[0]).filter((w) => w.length > 3));
+    return { names, list, firsts };
   }
+  const isCommon = (w) => { const n = norm(w); return COMMON.has(n) || COMMON.has(n.replace(/s$/, '')) || !!safe(() => S.isCommon?.(n)); };
 
-  /** Resolve a mentioned name → { status: 'ok'|'misnamed'|'stranger'|'unknown', person?, fix? } */
-  function resolvePerson(raw, reg, ctx) {
-    const n = norm(raw).replace(/^(mr|mrs|ms|dr)\.?\s+/, '').replace(/-(san|chan|kun|sama|sensei)$/, '').replace(/['’]s$/, '');
-    const titled = /^(mr|mrs|ms|dr)\.?\s/i.test(raw);
-    if (!n || n === self || n === selfGiven) return { status: 'self' };
-    const parts = n.split(/\s+/);
-    const known = (p) => p.known !== false;
+  /** Resolve a name → { status: 'ok'|'stranger-samegiven'|'typo'|'stranger'|'unknown'|'self', person?, options? } (never a guess). */
+  function resolvePerson(raw, reg, ctx = {}) {
+    const titled = /^(mr|mrs|ms|dr)\.?\s/i.test(raw), honor = /-(san|chan|kun|sama|sensei)$/i.test(raw);
+    const n = norm(raw).replace(/-(san|chan|kun|sama|sensei)$/, '').replace(/['’]s$/, '');
+    const bare = n.replace(/^(mr|mrs|ms|dr)\.?\s+/, '');
+    if (!bare || bare === self || bare === selfGiven) return { status: 'self' };
     const present = new Set((ctx.present || []).map(norm));
-    const salience = (p) => (p.talks || 0) + (present.has(norm(p.name)) ? 1000 : 0) + (p.known ? 50 : 0);
+    const sal = (p) => (p.talks || 0) + (present.has(norm(p.name)) ? 1000 : 0) + (p.known ? 50 : 0);
     if (reg.alias.has(n)) return { status: 'ok', person: reg.alias.get(n) };
-    if (parts.length >= 2) {
-      const exact = reg.byFull.get(n);
-      // someone he knows, someone here, or someone he met this past month (a stranger he met long ago, sharing a
-      // given name with a person he sees every day, is a mix-up: "Omar Hayashi" for Omar Takahashi)
-      if (exact && (known(exact) || present.has(n) || safe(() => S.met?.(exact.name, (ctx.t ?? 0) - 24 * 30)))) return { status: 'ok', person: exact };
-      // a full name: a typo or a mix-up with someone he knows (same given name, or a close spelling)
-      const g = parts[0];
-      const sameGiven = (reg.byGiven.get(g) || []).filter((p) => p.known && norm(p.name) !== n).sort((a, b) => salience(b) - salience(a));
-      if (sameGiven.length) return { status: 'misnamed', person: sameGiven[0], fix: sameGiven[0].name };
-      let best = null, bs = 0;
-      for (const p of reg.list) { if (!p.known) continue; const s = nameSim(n, p.name); if (s > bs) { bs = s; best = p; } }
-      if (best && bs >= 0.8) return { status: 'misnamed', person: best, fix: best.name };
-      if (exact) return { status: 'stranger', person: exact };        // a real townsperson he hasn't met: not invented
-      return { status: 'unknown' };
+    const exact = reg.byFull.get(n) || (titled ? null : reg.byFull.get(bare));
+    const parts = bare.split(/\s+/);
+    if (exact) {
+      if (exact.known !== false || present.has(norm(exact.name)) || safe(() => S.met?.(exact.name, (ctx.t ?? 0) - 24 * 30))) return { status: 'ok', person: exact };
+      // a real townsperson he hasn't met lately, sharing a given name with someone he sees every day: ask
+      const same = parts.length > 1 ? (reg.byGiven.get(parts[0]) || []).filter((p) => p.known && norm(p.name) !== norm(exact.name)).sort((a, b) => sal(b) - sal(a)) : [];
+      if (same.length) return { status: 'stranger-samegiven', person: exact, options: same.slice(0, 2).map((p) => p.name) };
+      return { status: 'stranger', person: exact };
     }
-    // a single name: a given name (Omar), or a family name with a title (Mrs. Sato)
-    const cands = titled ? (reg.byFamily.get(n) || []) : [...(reg.byGiven.get(n) || []), ...(reg.byFamily.get(n) || [])];
-    if (cands.length) {
-      const k = cands.filter(known).sort((a, b) => salience(b) - salience(a));
-      return { status: 'ok', person: k[0] || cands[0], ambiguous: cands.length > 1 };
+    if (parts.length === 1) {
+      const cands = [...(reg.byGiven.get(bare) || []), ...(reg.byFamily.get(bare) || [])]; // "Tanaka" may be Mr. Tanaka or Kazuo Tanaka: a valid (ambiguous) reference
+      if (cands.length) { const k = cands.filter((p) => p.known).sort((a, b) => sal(b) - sal(a)); return { status: 'ok', person: k[0] || cands[0], ambiguous: cands.length > 1 }; }
     }
+    const near = reg.list.filter((p) => nameSim(bare, norm(p.name).replace(/^(mr|mrs|ms|dr)\.?\s+/, '')) >= 0.8).sort((a, b) => sal(b) - sal(a));
+    if (near.length === 1) return { status: 'typo', options: [near[0].name], person: near[0] };
+    if (near.length > 1) return { status: 'ambiguous', options: near.slice(0, 3).map((p) => p.name) }; // several people it could be: never a rewrite
     return { status: 'unknown' };
   }
+  function relativeOf(owner, rel) {
+    const r = REL_NORM[rel.toLowerCase()] || rel.toLowerCase();
+    return safe(() => S.relativeOf?.(owner, r)) || null;
+  }
 
-  /** Candidate person mentions in a text: capitalised words in person-like positions. */
-  function mentions(text, reg) {
-    const out = [];
-    const rx = /\b((?:Mr|Mrs|Ms|Dr)\.?\s+)?([A-Z][a-zōū]+(?:-[a-z]+)?)(?:\s+([A-Z][a-zōū]+))?\b/g;
-    let m;
-    while ((m = rx.exec(text))) {
-      const [all, title, a, b] = m;
-      const startIdx = m.index, before = text.slice(Math.max(0, startIdx - 24), startIdx), after = text.slice(startIdx + all.length, startIdx + all.length + 12);
-      const sentenceStart = /(^|[.!?…]\s+|["“]\s*)$/.test(text.slice(0, startIdx));
-      const words = [a, b].filter(Boolean);
-      // strip non-person words at either end ("Today Omar" → "Omar"; "Omar Saturday" → "Omar")
-      while (words.length && NOT_PEOPLE.has(words[0])) words.shift();
-      while (words.length && NOT_PEOPLE.has(words.at(-1))) words.pop();
-      if (!words.length) continue;
-      const nm = words.join(' ');
-      if (!title && words.length === 1 && NOT_PEOPLE.has(nm)) continue;
-      const inReg = reg.byFull.has(norm(nm)) || reg.byGiven.has(norm(words[0])) || reg.alias.has(norm(nm)) || (words.length === 1 && reg.byFamily.has(norm(nm)) && title);
-      const ctxual = PERSON_CTX.test(before) || PERSON_AFTER.test(after) || !!title;
-      const isPlace = placeWords.has(norm(nm)) || placeWords.has(norm(words[0])) || placeFirst.has(norm(words[0])) || fuzzyPlace(nm);
-      if (isPlace && !inReg) continue;
-      if (!inReg && !ctxual) continue;
-      if (!inReg && sentenceStart && !SPEECH_AFTER.test(after)) continue;
-      if (!inReg && /ing$/.test(words[0])) continue;
-      if (!inReg && CULTURE.test(text)) continue; // a musician or an author on a record or a book: the real world, not his circle
-      out.push({ raw: (title || '') + nm, index: startIdx + (title ? 0 : all.indexOf(words[0])), len: ((title || '') + nm).length, title: !!title });
+  // ------------------------------------------------------------ per sentence
+  /** Spans of known places in a sentence (normalised offsets equal raw offsets: norm keeps length for ASCII, and we search case-insensitively on the raw). */
+  function placeSpans(sen, P) {
+    const out = [], low = sameLen(sen);
+    if (low.length !== sen.length) return placeSpansSlow(sen, P);
+    for (const n of P.list) {
+      let i = -1;
+      while ((i = low.indexOf(n, i + 1)) !== -1) {
+        const a = i, b = i + n.length;
+        if ((a > 0 && /[a-z0-9]/.test(low[a - 1])) || (b < low.length && /[a-z0-9]/.test(low[b]))) continue;
+        if (out.some(([x, y]) => a < y && b > x)) continue;
+        if (!/[A-Z]/.test(sen.slice(a, b)) && !n.includes(' ')) continue; // a one-word place name must be written as a name
+        out.push([a, b, P.names.get(n)]);
+      }
     }
     return out;
   }
-  let placeWords = new Set(), placeFirst = new Set();
-  function fuzzyPlace(p) { const n = norm(p); if (n.length < 5) return null; let best = null, bs = 0; for (const x of [...placeWords, ...placeFirst]) { if (Math.abs(x.length - n.length) > 3) continue; const v = nameSim(n, x); if (v > bs) { bs = v; best = x; } } return bs >= 0.82 ? best : null; }
-
-  // ------------------------------------------------------------ text checks
-  function checkText(text, field, ctx, acc) {
-    if (typeof text !== 'string' || !text.trim()) return text;
-    const reg = acc.reg, places = acc.places;
-    const t = ctx.t ?? 0;
+  function placeSpansSlow(sen, P) { // non-ASCII widths: fall back to regex on the raw text
     const out = [];
+    for (const n of P.list) {
+      const rx = new RegExp(`(?<![\\p{L}\\p{N}])${P.names.get(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'giu');
+      let m; while ((m = rx.exec(sen))) { const a = m.index, b = a + m[0].length; if (!out.some(([x, y]) => a < y && b > x)) out.push([a, b, P.names.get(n)]); }
+    }
+    return out;
+  }
+  /** A misspelling of exactly one known place (very close to it, nothing else close, same word count): certain enough
+   *  for a rule fix ("Izakaza Tsuki" → Izakaya Tsuki, "Raman Hoshi" → Ramen Hoshi). Anything less clear goes to the model. */
+  function certainPlaceTypo(span, P) {
+    if (globalThis.process?.env?.GROUND_RULE_TYPOS === '0') return null; // tests that exercise the model path with typos
+    const n = norm(span); if (n.length < 6) return null;
+    const w = n.split(/\s+/).length;
+    const sims = P.list.filter((x) => Math.abs(x.length - n.length) <= 3 && x.split(/\s+/).length === w).map((x) => [x, nameSim(n, x)]).sort((a, b) => b[1] - a[1]);
+    if (!sims.length || sims[0][1] < 0.85 || sims[0][0] === n) return null;
+    if (sims[1] && sims[1][1] >= 0.75) return null;
+    return P.names.get(sims[0][0]) || null;
+  }
+  function fuzzyPlace(span, P) {
+    const n = norm(span); if (n.length < 5) return null;
+    let best = null, bs = 0;
+    for (const x of P.list) { if (Math.abs(x.length - n.length) > 3) continue; const v = nameSim(n, x); if (v > bs) { bs = v; best = x; } }
+    return bs >= 0.82 ? P.names.get(best) : null;
+  }
+
+  function checkText(text, field, ctx, acc) {
+    if (typeof text !== 'string' || !text.trim() || NO_SCAN.has(field)) return text;
+    const reg = acc.reg, P = acc.places, t = ctx.t ?? 0, speech = ctx.purpose === 'speech';
+    const out = [];
+    let si = 0;
     for (let sen of sentences(text)) {
-      let drop = false, hedge = false;
-      // people
-      for (const mn of mentions(sen, reg).sort((a, b) => b.index - a.index)) {
-        const r = resolvePerson(mn.raw, reg, ctx);
-        const claim = { kind: 'person', field, text: mn.raw };
-        if (r.status === 'ok' || r.status === 'self') acc.accepted.push({ ...claim, person: r.person?.name });
-        else if (r.status === 'stranger') acc.accepted.push({ ...claim, person: r.person.name, note: 'a townsperson he has not met' });
-        else if (r.status === 'misnamed') {
-          sen = sen.slice(0, mn.index) + r.fix + sen.slice(mn.index + mn.len);
-          acc.rejected.push({ ...claim, reason: `misnamed: no "${mn.raw}" he knows; he means ${r.fix}`, action: 'corrected', to: r.fix });
-        } else {
-          acc.rejected.push({ ...claim, reason: `unknown person "${mn.raw}" (not in the registry)`, action: ctx.purpose === 'speech' ? 'kept' : 'hedged' });
-          acc.proposals.push({ proposeNewPerson: { name: mn.raw, field, evidence: sen.slice(0, 200), t, purpose: ctx.purpose || 'reflect', cause: `mentioned in ${ctx.purpose || 'reflection'}` } });
-          if (ctx.purpose !== 'speech') hedge = true;
+      const sIdx = si++;
+      let drop = false, hedge = false, cutFin = false, cutBuy = false;
+      const edits = []; // [start, end, replacement] on the sentence as scanned
+      const masks = placeSpans(sen, P);
+      for (const [, , pn] of masks) acc.accepted.push({ kind: 'place', field, text: pn, by: 'rule' });
+      const masked = (a, b) => masks.some(([x, y]) => a < y && b > x);
+      const cand = (c) => {
+        const key = `${c.kind}|${norm(c.span)}|${c.cls}`;
+        const rec = { kind: c.kind, field, text: c.span, cls: c.cls, key, sentence: clip(sen, 240), options: c.options || [], hint: c.hint || '', facts: c.facts || [], ...(c.nocache ? { nocache: true } : {}) };
+        const pol = policyOf(c.cls);
+        if (!pol) { acc.unverified.push({ ...rec, reason: c.why || 'not adjudicable from the record' }); return null; } // never asked, never changed
+        const v = acc.verdictOf ? acc.verdictOf({ ...rec, span: c.span }) : null;
+        const ok = v && validVerdict(v, rec);
+        if (!ok || v.verdict === 'unverifiable' || v.verdict === 'grounded' || v.confidence < MIN_CONFIDENCE || !pol[v.verdict]) {
+          if (v?.verdict === 'grounded' && ok) acc.accepted.push({ ...rec, by: 'llm', confidence: v.confidence, refersTo: v.refersTo || null });
+          else acc.unverified.push({ ...rec, ...(v ? { verdict: v.verdict, confidence: v.confidence, reason: v.reason, by: 'llm' } : {}) });
+          if (!v) acc.candidates.push({ ...rec, n: acc.candidates.length + 1, fixable: !!c.options?.length });
+          return null;
+        }
+        const act = pol[v.verdict];
+        acc.rejected.push({ ...rec, verdict: v.verdict, reason: v.reason || `${v.verdict} (${c.cls})`, evidence: v.evidence, action: act === 'fix' ? 'corrected' : act === 'hedge' && !speech ? 'hedged' : 'kept', to: v.fix || undefined, by: 'llm', confidence: v.confidence, cached: !!v.cached });
+        return { ...v, act };
+      };
+
+      // relational references: "Omar Takahashi's mother", "Lena's sister"
+      const relRx = new RegExp(`\\b((?:Mr|Mrs|Ms|Dr)\\.?\\s+)?([A-Z][\\p{L}'’-]+(?:\\s+[A-Z][\\p{L}'’-]+)?)['’]s\\s+(${REL_WORDS})\\b`, 'gu');
+      let rm;
+      const relOwners = [];
+      while ((rm = relRx.exec(sen))) {
+        const ownerRaw = (rm[1] || '') + rm[2], start = rm.index, end = start + rm[0].length;
+        if (masked(start, end)) continue;
+        relOwners.push([start, start + ownerRaw.length]);
+        const owner = resolvePerson(ownerRaw, reg, ctx);
+        const who = owner.person?.name || ownerRaw;
+        const rel = relativeOf(who, rm[3]);
+        if (rel) acc.accepted.push({ kind: 'relative', field, text: rm[0], person: rel.name, refersTo: rel.id || null, relativeOf: who, by: 'rule' });
+        else if (owner.status === 'ok' || owner.status === 'self') acc.accepted.push({ kind: 'relative', field, text: rm[0], relativeOf: who, note: `a relative of ${who} (not in the registry)`, by: 'rule' });
+        // an unknown owner is judged as a person below
+      }
+
+      // people: capitalised runs outside places, in person-like positions
+      const rx = /\b((?:Mr|Mrs|Ms|Dr)\.?\s+)?([A-Z][a-zōūāēī]+(?:-(?:san|chan|kun|sama|sensei))?)(?:\s+([A-Z][a-zōūāēī]+(?:-(?:san|chan|kun|sama|sensei))?))?(?:\s+([A-Z][a-zōūāēī]+))?\b/g;
+      let m;
+      while ((m = rx.exec(sen))) {
+        const [all, title] = m;
+        let words = [m[2], m[3], m[4]].filter(Boolean);
+        const start = m.index;
+        if (masked(start, start + all.length)) continue;
+        while (words.length && NOT_NAME.has(words[0])) words.shift();
+        while (words.length && NOT_NAME.has(words.at(-1))) words.pop();
+        if (!words.length) continue;
+        const nm = (title || '') + words.join(' ');
+        const off = title ? start : start + all.indexOf(words[0]);
+        const end = off + nm.length;
+        if (masked(off, end)) continue;
+        const r = resolvePerson(nm, reg, ctx);
+        if (r.status === 'self') continue;
+        if (r.status === 'ok') { acc.accepted.push({ kind: 'person', field, text: nm, person: r.person.name, by: 'rule' }); continue; }
+        if (r.status === 'stranger') { acc.accepted.push({ kind: 'person', field, text: nm, person: r.person.name, note: 'a townsperson he has not met', by: 'rule' }); continue; }
+        // not certain: only spans with person evidence become candidates
+        const before = sen.slice(Math.max(0, off - 24), off), after = sen.slice(end, end + 18);
+        const sentenceStart = /(^|[.!?…:;]\s*|["“(]\s*)$/.test(sen.slice(0, off));
+        const evidence = !!title || /-(san|chan|kun|sama|sensei)$/.test(nm) || STRONG_BEFORE.test(before) || SPEECH_AFTER.test(after)
+          || (/^['’]s\s+[a-z]/.test(after) && !relOwners.some(([a]) => a === off)) || relOwners.some(([a]) => a === off);
+        if (r.status === 'unknown') {
+          if (!evidence) continue;
+          if (words.some((w) => REAL_WORLD.has(w)) && !title) continue;     // a writer or a musician: the real world
+          if (words.every(isCommon)) continue;                                // "Quiet Moments", "Broth"
+          if (sentenceStart && !SPEECH_AFTER.test(after) && !title) continue;
+          if (CULTURE.test(sen) && words.length > 1) continue;                 // "listened to Miles Davis"
+          if (P.firsts.has(norm(words[0])) && !title) continue;                // the first word of a known place ("Kissa …")
+        }
+        if (r.status === 'unknown' && fuzzyPlace(nm, P) && !title) { // a misspelt place, not a person
+          const fz = fuzzyPlace(nm, P), sure = certainPlaceTypo(nm, P);
+          if (sure) { edits.push([off, end, sure]); acc.rejected.push({ kind: 'place', field, text: nm, cls: `place-typo:${norm(sure)}`, verdict: 'misnamed', reason: `misspelt place "${nm}" → ${sure} (the only place that close)`, action: 'corrected', to: sure, by: 'rule', confidence: 1 }); continue; }
+          const v = cand({ kind: 'place', span: nm, cls: `place-typo:${norm(fz)}`, options: [fz], hint: 'see the facts', facts: [`${fz} is a place in town; no place is called "${nm}"`] });
+          if (v?.act === 'fix' && v.fix) edits.push([off, end, v.fix]);
+          continue;
+        }
+        const c = r.status === 'stranger-samegiven' ? { kind: 'person', span: nm, cls: `ambiguous-reference:${norm(r.options[0])}`, why: `a real townsperson (also the given name of ${r.options.join(', ')}): an ambiguous reference, left as written` }
+          : r.status === 'ambiguous' ? { kind: 'person', span: nm, cls: 'ambiguous-typo', why: `could be ${r.options.join(' or ')}: never rewritten` }
+            : r.status === 'typo' ? { kind: 'person', span: nm, cls: `typo:${norm(r.options[0])}`, options: r.options, hint: 'see the facts', facts: [`${r.options[0]} is in the registry${r.person?.id ? ` (id ${r.person.id})` : ''}; nobody is called "${nm}"`, `${r.options[0]} is the only registry name close to "${nm}"`] }
+              : { kind: 'person', span: nm, cls: 'unknown-person', options: [], hint: 'see the facts', facts: [`no one named "${nm}" among the ${reg.list.length} people in the registry`] };
+        const v = cand(c);
+        if (!v) continue;
+        if (v.act === 'fix' && v.fix) edits.push([off, end, v.fix]);
+        else if (v.act === 'hedge' && !speech) {
+          hedge = true;
+          acc.proposals.push({ proposeNewPerson: { name: nm, field, evidence: clip(sen, 200), t, purpose: ctx.purpose || 'reflect', cause: `named in ${ctx.purpose || 'reflection'}; judged not a known person (confidence ${v.confidence})` } });
         }
       }
-      // money: earned / spent / saved amounts against the ledger
-      const moneyRx = /\b(earned|made|spent|paid out|saved|added|put aside|set aside)\b([^.¥]{0,40}?)¥\s?([\d,]+)/gi;
-      let mm; const fixes = [];
+
+      // places named after at/to/from that are not known (and not people)
+      const pl = /\b(?:at|to|from|inside|near|visited)\s+(?:the\s+)?([A-Z][\w'’-]+(?:\s+[A-Z][\w'’-]+){1,3})/g;
+      let pm;
+      while (!CULTURE.test(sen) && (pm = pl.exec(sen))) {
+        const p = pm[1], a = pm.index + pm[0].length - p.length, b = a + p.length;
+        if (masked(a, b) || edits.some(([x, y]) => a < y && b > x)) continue;
+        if (resolvePerson(p.replace(/['’]s$/, ''), reg, ctx).status !== 'unknown' || p.split(/\s+/).every(isCommon)) continue;
+        if (NOT_NAME.has(p.split(' ')[0])) continue;
+        const fz = fuzzyPlace(p, P), sure = certainPlaceTypo(p, P);
+        if (sure) { edits.push([a, b, sure]); acc.rejected.push({ kind: 'place', field, text: p, cls: `place-typo:${norm(sure)}`, verdict: 'misnamed', reason: `misspelt place "${p}" → ${sure} (the only place that close)`, action: 'corrected', to: sure, by: 'rule', confidence: 1 }); continue; }
+        const v = cand(fz ? { kind: 'place', span: p, cls: `place-typo:${norm(fz)}`, options: [fz], hint: 'see the facts', facts: [`${fz} is a place in town; no place is called "${p}"`] }
+          : { kind: 'place', span: p, cls: 'unknown-place', options: [], hint: 'see the facts', facts: [`no place called "${p}" among the ${P.names.size} known places in town`] });
+        if (v?.act === 'fix' && v.fix) edits.push([a, b, v.fix]); // an unknown place is recorded, never hedged
+      }
+
+      // money
+      // the verb must govern the amount: only qualifiers may stand between them ("earned a modest ¥8,279", not "made the shift feel shared, I added ¥1,000")
+      const moneyRx = /\b(earned|made|spent|paid out|saved|added|put aside|set aside|took home)((?:\s+(?:a|an|about|around|only|just|another|nearly|almost|over|under|roughly|exactly|the|modest|meagre|meager|total|of|extra|full|whole|good|solid|mere|cool|tidy|decent|little|bit|more|less|than))*)\s*¥\s?([\d,]+)/gi;
+      let mm;
       while ((mm = moneyRx.exec(sen))) {
-        const verb = mm[1].toLowerCase(), claimed = +mm[3].replace(/,/g, '');
-        const period = /\bthis week\b/i.test(sen) ? 'week' : /\bthis month\b/i.test(sen) ? 'month' : /\b(so far|in total|altogether)\b/i.test(sen) ? null : 'day';
-        if (!period) { acc.accepted.push({ kind: 'amount', field, text: mm[0], note: 'unverified (no period)' }); continue; }
+        const verb = mm[1].toLowerCase(), claimed = +mm[3].replace(/,/g, ''), kind = /earn|made|took home/.test(verb) ? 'earned' : /spent|paid/.test(verb) ? 'spent' : 'saved';
+        const explicit = periodOf(sen, mm.index, mm.index + mm[0].length);
+        const period = explicit || (/\b(so far|in total|altogether|over the years)\b/i.test(sen) ? null : ['reflect', 'catchup', 'story'].includes(ctx.purpose) ? 'day' : null);
+        if (!period) { acc.accepted.push({ kind: 'money', field, text: mm[0], note: 'no period: not checkable', by: 'rule' }); continue; }
         const range = period === 'week' ? safe(() => S.weekRange?.(t)) : period === 'month' ? safe(() => S.monthRange?.(t)) : (ctx.window || safe(() => S.todayRange?.(t)));
         const led = range ? safe(() => S.ledger?.(range[0], range[1])) : null;
-        if (!led) { acc.accepted.push({ kind: 'amount', field, text: mm[0], note: 'unverified (no ledger)' }); continue; }
-        const kind = /earn|made/.test(verb) ? 'earned' : /spent|paid/.test(verb) ? 'spent' : 'saved';
-        const actual = kind === 'saved' ? (led.net ?? (led.earned - led.spent - (led.rent || 0))) : led[kind];
+        if (!led) { acc.accepted.push({ kind: 'money', field, text: mm[0], note: 'no ledger', by: 'rule' }); continue; }
+        const actual = kind === 'saved' ? led.earned - led.spent - (led.rent || 0) : led[kind];
         if (!Number.isFinite(actual)) continue;
-        const claim = { kind: 'amount', field, text: mm[0], claimed, actual, period };
-        if (kind === 'saved') {
-          if (actual >= claimed * 0.9) acc.accepted.push(claim);
-          else { acc.rejected.push({ ...claim, reason: `saved ${yenFmt(claimed)} but the ledger nets ${yenFmt(actual)} for the ${period}`, action: 'dropped' }); drop = true; }
-        } else if (Math.abs(actual - claimed) > Math.max(100, actual * 0.05)) {
-          fixes.push([mm.index + mm[0].lastIndexOf('¥'), mm[0].length - mm[0].lastIndexOf('¥'), yenFmt(actual)]);
-          acc.rejected.push({ ...claim, reason: `${kind} ${yenFmt(claimed)} ${period === 'day' ? 'today' : `this ${period}`}, the ledger says ${yenFmt(actual)}`, action: 'corrected', to: yenFmt(actual) });
-        } else acc.accepted.push(claim);
+        const iY = mm.index + mm[0].lastIndexOf('¥'), eY = mm.index + mm[0].length;
+        const off = Math.abs(actual - claimed) > Math.max(100, Math.abs(actual) * 0.05);
+        if (kind !== 'saved' && !off) { acc.accepted.push({ kind: 'money', field, text: mm[0], claimed, actual, period, by: 'rule' }); continue; }
+        if (kind !== 'saved' && explicit) { // ledger arithmetic on an explicit period: certain
+          edits.push([iY, eY, yenFmt(actual)]);
+          acc.rejected.push({ kind: 'money', field, text: mm[0], claimed, actual, period, verdict: 'invented', reason: `${kind} ${yenFmt(claimed)} ${period === 'day' ? 'today' : `this ${period}`}, the ledger says ${yenFmt(actual)}`, action: 'corrected', to: yenFmt(actual), by: 'rule', confidence: 1 });
+          continue;
+        }
+        if (kind === 'saved' && actual >= claimed * 0.9) { acc.accepted.push({ kind: 'money', field, text: mm[0], claimed, actual, period, by: 'rule' }); continue; }
+        // implicit periods and private savings ("added ¥1,000 to the scooter jar") cannot contradict the ledger: recorded only
+        cand({ kind: 'money', span: mm[0], cls: `money-${kind}-${period}`, why: kind === 'saved' ? 'a private transfer to his savings is not in the ledger at all' : `no explicit period (the ledger that ${period}: ${yenFmt(actual)})`, nocache: true });
       }
-      for (const [i, len, v] of fixes.sort((a, b) => b[0] - a[0])) sen = sen.slice(0, i) + v + sen.slice(i + len);
-      // completions: finishing a book (or anything titled) he already finished
-      const fin = /\b(?:finished(?: reading)?|finally (?:finished|closed|turned the last page of)|turned the last page of|closed the last page of|got to the end of)\s+(?:the last page of\s+)?(?:(?:Murakami|Haruki Murakami)['’]s\s+)?["“]?([A-Z][\w'’]*(?:\s+[A-Z][\w'’]*){0,4})["”]?/.exec(sen);
+
+      // a book finished again: the first finish is a dated fact (certain)
+      const finRx = /(?<![-‑\w])(?:finished(?: reading)?|finally (?:finished|closed|turned the last page of)|turned the last page of|closed the last page of|got to the end of)\s+(?:the last page of\s+)?(?:(?:Murakami|Haruki Murakami)['’]s\s+)?["“]?([A-Z][\w'’]*(?:\s+[A-Z][\w'’]*){0,4})["”]?/;
+      const fin = finRx.exec(sen);
       if (fin) {
         const title = fin[1].trim(), prev = safe(() => S.finished?.(title));
-        const claim = { kind: 'completion', field, text: fin[0], title };
-        if (prev && (prev.day ?? -1) < (ctx.day ?? Infinity)) { acc.rejected.push({ ...claim, reason: `already finished "${title}" on ${prev.ymd || `day ${prev.day}`}`, action: 'dropped' }); drop = true; }
-        else { acc.accepted.push(claim); acc.completions.push({ title, field }); }
+        if (title.split(/\s+/).every((w) => REAL_WORLD.has(w))) { // "finished Murakami": an author, not a title — which book is unknown
+          if (prev) cand({ kind: 'completion', span: fin[0], cls: 'completion-author', why: `a book by ${title} was finished before (${prev.ymd || `day ${prev.day}`}); this may be another`, nocache: true });
+        } else if (prev && (prev.day ?? -1) < (ctx.day ?? Infinity)) {
+          acc.rejected.push({ kind: 'completion', field, text: fin[0], title, verdict: 'invented', reason: `already finished "${title}" on ${prev.ymd || `day ${prev.day}`}`, action: 'dropped', by: 'rule', confidence: 1 });
+          cutFin = true; // the clause goes after the other edits; the rest of the sentence stays
+        } else { acc.accepted.push({ kind: 'completion', field, text: fin[0], title, by: 'rule' }); acc.completions.push({ title, field }); }
       }
+
       // purchases of durable things
-      const buy = /\b(?:bought|purchased|paid for)\s+(?:my|a|an|the|our)\s+(?:new\s+)?([a-z][a-z-]{2,20}(?:\s(?!for\b|at\b|from\b|today\b|with\b|and\b|this\b|last\b)[a-z-]{3,20})?)(?:\s+for\s+¥\s?([\d,]+))?/i.exec(sen);
-      if (buy && DURABLE.test(buy[1])) {
+      const buy = BUY_RX.exec(sen);
+      if (buy && DURABLE.test(buy[1]) && !drop) {
         const item = buy[1].toLowerCase(), range = ctx.window || safe(() => S.todayRange?.(t));
         const bought = range ? safe(() => S.purchases?.(range[0], range[1])) : null;
-        const owned = safe(() => S.owned?.()) || [];
-        const claim = { kind: 'purchase', field, text: buy[0], item };
-        const hit = (bought || []).find((p) => norm(p.item).includes(norm(item)) || norm(item).includes(norm(p.item)));
-        const own = owned.find((o) => norm(o.item).includes(item) || item.includes(norm(o.item)));
-        if (hit || (own && range && own.sinceT >= range[0] - 0.5)) acc.accepted.push(claim);
-        else if (bought == null && !own) acc.accepted.push({ ...claim, note: 'unverified (no purchase record)' });
-        else { acc.rejected.push({ ...claim, reason: own ? `already owned ${item} since ${own.since || 'before'}; not bought now` : `no purchase of ${item} in the ledger`, action: 'dropped' }); drop = true; }
+        const own = (safe(() => S.owned?.()) || []).find((o) => norm(o.item).includes(item) || item.includes(norm(o.item)));
+        const hit = (bought || []).find((p) => norm(p.item).includes(item) || item.includes(norm(p.item)));
+        if (hit || (own && range && own.sinceT >= range[0] - 0.5)) acc.accepted.push({ kind: 'event', field, text: buy[0], by: 'rule' });
+        else if (own && /\b(today|this morning|this afternoon|tonight|just now)\b/i.test(sen)) {
+          acc.rejected.push({ kind: 'event', field, text: buy[0], verdict: 'invented', reason: `owned ${item} since ${own.since || 'before'}; not bought today`, action: 'dropped', by: 'rule', confidence: 1 });
+          cutBuy = true;
+        } else if (own) cand({ kind: 'event', span: buy[0], cls: 'purchase-unrecorded', options: [], hint: 'see the facts', facts: [`he has owned the ${item} since ${own.since || 'before'}`], nocache: true });
+        else if (bought) cand({ kind: 'event', span: buy[0], cls: 'purchase-absent', why: 'no purchase recorded; absence of a record is not a contradiction', nocache: true });
       }
-      // interactions: "talked with X", "X sent the receipt"
+
+      // interactions with no record; a past tense about tomorrow
       const iA = /\b(talked|spoke|chatted|caught up|had (?:a )?(?:quick )?(?:coffee|lunch|dinner|tea|a drink|a chat)|shared (?:a )?(?:quick )?(?:coffee|lunch|meal|latte|tea))\s+with\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)/.exec(sen);
-      const iB = iA ? null : /\b([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s+(?:sent|passed|gave|handed|brought)\s+(?:me\s+)?(?:the|a|my)\b/.exec(sen);
-      const inter = iA || iB, who = iA ? iA[2] : iB ? iB[1] : null;
       const PAST = { talked: 'talk', spoke: 'speak', chatted: 'chat', caught: 'catch' };
-      if (iA && /\btomorrow\b/i.test(sen) && PAST[iA[1].split(' ')[0]]) {
-        sen = sen.replace(iA[1], (v) => `will ${PAST[v.split(' ')[0]]}${v.includes(' ') ? ' up' : ''}`);
-        acc.rejected.push({ kind: 'event', field, text: iA[0], reason: 'past tense about tomorrow: a plan, not an event', action: 'corrected' });
-      } else if (inter && !drop && !NOT_PEOPLE.has(who)) {
-        const r = resolvePerson(who, reg, ctx);
+      if (iA && !drop && /\btomorrow\b/i.test(sen) && PAST[iA[1].split(' ')[0]]) {
+        const fix = `will ${PAST[iA[1].split(' ')[0]]}${iA[1].includes(' ') ? ' up' : ''}`;
+        const v = cand({ kind: 'event', span: iA[1], cls: 'tense-tomorrow', options: [fix], hint: 'see the facts', facts: [`the same sentence says "tomorrow": "${iA[1]}" may be a plan ("${fix}")`] });
+        if (v?.act === 'fix' && v.fix) edits.push([iA.index, iA.index + iA[1].length, v.fix]);
+      } else if (iA && !drop) {
+        const r = resolvePerson(iA[2], reg, ctx);
         if (r.person) {
           const win = ctx.window || safe(() => S.todayRange?.(t));
           const did = win ? safe(() => S.happened?.({ person: r.person.name, fromT: win[0], toT: win[1] })) : null;
-          const claim = { kind: 'event', field, text: inter[0], person: r.person.name };
-          if (did === false) { acc.rejected.push({ ...claim, reason: `no interaction with ${r.person.name} in that time`, action: 'hedged' }); hedge = true; }
-          else acc.accepted.push(did ? claim : { ...claim, note: 'unverified' });
+          if (did === false) {
+            // no record of it is not a contradiction (small chats at work go unrecorded; old periods are incomplete)
+            cand({ kind: 'event', span: iA[0], cls: 'no-interaction', why: `no conversation with ${r.person.name} recorded that day (absence, not a contradiction)`, nocache: true });
+          } else acc.accepted.push({ kind: 'event', field, text: iA[0], by: 'rule', note: did ? undefined : 'unverified' });
         }
       }
-      // durations and age: computed from dates, never asserted
-      const ageM = /\b(I am|I'm|at)\s+(\d{2})\b(?!\s*(?:min|h|yen|%|years? ago|:))/.exec(sen) || /\b((?:I am|I'm) [A-Z][a-z]+,)\s*(\d{2})\b/.exec(sen) || /\b(a)\s+(\d{2})-year-old\b/.exec(sen);
+
+      // computed facts: age, how long in Everland, future day numbers
       const age = safe(() => S.age?.(t));
+      const ageM = /\b(I am|I'm|at)\s+(\d{2})\b(?!\s*(?:min|h|yen|%|years? ago|:))/.exec(sen) || /\b((?:I am|I'm) [A-Z][a-z]+,)\s*(\d{2})\b/.exec(sen) || /\b(a)\s+(\d{2})-year-old\b/.exec(sen);
       if (ageM && Number.isFinite(age) && +ageM[2] >= 40 && +ageM[2] <= 99 && +ageM[2] !== age) {
-        sen = sen.replace(ageM[0], ageM[0].replace(ageM[2], String(age)));
-        acc.rejected.push({ kind: 'age', field, text: ageM[0], reason: `age is ${age}, not ${ageM[2]}`, action: 'corrected', to: String(age) });
+        const i = ageM.index + ageM[0].lastIndexOf(ageM[2]); edits.push([i, i + ageM[2].length, String(age)]);
+        acc.rejected.push({ kind: 'concept', field, text: ageM[0], verdict: 'invented', reason: `age is ${age}, not ${ageM[2]} (from his birth date)`, action: 'corrected', to: String(age), by: 'rule', confidence: 1 });
       }
       const durM = /\b(?:after|for|in|of)\s+(a|one|two|three|four|five|\d+)\s+(year|month|week)s?\s+(?:(?:here|in Everland|of (?:living )?(?:here|in Everland)|at (?:Ramen Hoshi|the counter))|(?:of recovery,?\s+I now))/i.exec(sen);
       const since = safe(() => S.livedSince?.());
       if (durM && Number.isFinite(since) && Number.isFinite(ctx.day)) {
-        const real = duration(since, ctx.day);
-        const n = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5 }[durM[1].toLowerCase()] ?? +durM[1];
-        const unitDays = { year: 365, month: 30, week: 7 }[durM[2].toLowerCase()];
-        const lived = ctx.day - since;
-        if (/recovery/i.test(durM[0])) {
-          sen = sen.replace(durM[0], durM[0].replace(/,?\s+I now$/i, `, I came here ${real} ago, and now I`));
-          acc.rejected.push({ kind: 'duration', field, text: durM[0], reason: `stale duration: he has lived in Everland ${real}`, action: 'corrected' });
-        } else if (Math.abs(n * unitDays - lived) > Math.max(unitDays, lived * 0.25)) {
-          sen = sen.replace(durM[0], durM[0].replace(new RegExp(`${durM[1]}\\s+${durM[2]}s?`, 'i'), real));
-          acc.rejected.push({ kind: 'duration', field, text: durM[0], reason: `lived in Everland ${real}, not ${durM[1]} ${durM[2]}(s)`, action: 'corrected', to: real });
-        } else acc.accepted.push({ kind: 'duration', field, text: durM[0] });
+        const real = duration(since, ctx.day), lived = ctx.day - since;
+        const n = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5 }[durM[1].toLowerCase()] ?? +durM[1], unitDays = { year: 365, month: 30, week: 7 }[durM[2].toLowerCase()];
+        // "after a year of recovery, I now …" is his background (the year before Everland), true at any date: no claim
+        if (/recovery/i.test(durM[0])) { acc.accepted.push({ kind: 'concept', field, text: durM[0], by: 'rule', note: 'background, not a duration in Everland' }); } else if (Math.abs(n * unitDays - lived) > Math.max(unitDays, lived * 0.25)) {
+          const i = durM.index + durM[0].search(new RegExp(`${durM[1]}\\s+${durM[2]}`, 'i')), len = durM[0].match(new RegExp(`${durM[1]}\\s+${durM[2]}s?`, 'i'))[0].length;
+          edits.push([i, i + len, real]);
+          acc.rejected.push({ kind: 'concept', field, text: durM[0], verdict: 'invented', reason: `lived in Everland ${real}, not ${durM[1]} ${durM[2]}(s)`, action: 'corrected', to: real, by: 'rule', confidence: 1 });
+        }
       }
       const dayM = /\bday\s+(\d{2,5})\b/i.exec(sen);
-      if (dayM && Number.isFinite(ctx.day) && +dayM[1] > ctx.day) { acc.rejected.push({ kind: 'date', field, text: dayM[0], reason: `day ${dayM[1]} has not happened yet`, action: 'dropped' }); drop = true; }
-      // places he names with "at/to X" must exist
-      const pl = /\b(?:at|to|from|inside|near)\s+(?:the\s+)?([A-Z][\w'’-]+(?:\s+[A-Z][\w'’-]+){0,3})/g;
-      let pm;
-      while (!CULTURE.test(sen) && (pm = pl.exec(sen))) {
-        const p = pm[1], np = norm(p);
-        if (!p.includes(' ') && !fuzzyPlace(p) && !places.has(np)) continue; // a bare given name is a person, checked above
-        if (places.has(np) || [...places].some((x) => x.includes(np) || (np.includes(x) && x.length > 3))) { acc.accepted.push({ kind: 'place', field, text: p }); continue; }
-        if (resolvePerson(p.replace(/['’]s$/, ''), reg, ctx).person || NOT_PEOPLE.has(p.split(' ')[0])) continue;
-        const fz = fuzzyPlace(p);
-        if (fz) { const canon = (safe(() => S.places?.()) || []).find((x) => norm(x.name) === fz)?.name || fz; sen = sen.replace(p, canon); acc.rejected.push({ kind: 'place', field, text: p, reason: `misspelt place "${p}" → ${canon}`, action: 'corrected', to: canon }); continue; }
-        acc.rejected.push({ kind: 'place', field, text: p, reason: `unknown place "${p}"`, action: 'hedged' }); hedge = true;
+      const gameDay = Math.floor(t / 24) + 1; // day numbers are game days (00:00), not evening days
+      if (dayM && Number.isFinite(t) && t > 0 && +dayM[1] > gameDay) { acc.rejected.push({ kind: 'concept', field, text: dayM[0], verdict: 'invented', reason: `day ${dayM[1]} has not happened yet`, action: 'dropped', by: 'rule', confidence: 1 }); drop = true; }
+
+      if (drop) { acc.changes++; continue; }
+      // apply the edits right to left (they never overlap: later ones that overlap are skipped)
+      const applied = [];
+      for (const e of edits.sort((a, b) => b[0] - a[0])) { if (applied.some(([x, y]) => e[0] < y && e[1] > x)) continue; applied.push(e); sen = sen.slice(0, e[0]) + e[2] + sen.slice(e[1]); }
+      for (const [flag, re] of [[cutFin, finRx], [cutBuy, BUY_RX]]) {
+        if (!flag) continue;
+        const mx = re.exec(sen); if (!mx) continue;
+        const cut = cutClause(sen, mx.index, mx.index + mx[0].length);
+        if (cut === null) { drop = true; break; } sen = cut;
       }
-      if (drop) continue;
+      if (drop) { acc.changes++; continue; }
       if (hedge && !/^(I think|Maybe|Perhaps|I guess)\b/i.test(sen)) {
         const w0 = (sen.match(/^[A-Za-z'’-]+/) || [''])[0];
-        const proper = /^I\b/.test(sen) || reg.byGiven.has(norm(w0)) || reg.byFamily.has(norm(w0)) || places.has(norm(w0)) || (NOT_PEOPLE.has(w0) && !COMMON_START.has(w0)) || mentions(sen, reg).some((m) => m.index === 0);
-        sen = `I think ${proper ? sen : sen.charAt(0).toLowerCase() + sen.slice(1)}`;
+        const keepCase = /^I\b/.test(sen) || resolvePerson(w0, reg, ctx).status === 'ok' || P.names.has(norm(w0)) || P.firsts.has(norm(w0)) || (/^[A-Z]/.test(w0) && !isCommon(w0) && !NOT_NAME.has(w0));
+        sen = `I think ${keepCase ? sen : sen.charAt(0).toLowerCase() + sen.slice(1)}`;
       }
+      void sIdx;
       out.push(sen);
     }
     const res = out.join(' ');
-    if (res !== text) acc.changes++;
-    return res;
+    if (res !== text.replace(/\s+/g, ' ').trim() && res !== text) acc.changes++;
+    return res === text.replace(/\s+/g, ' ').trim() ? text : res;
   }
 
+  /** A verdict the gate may act on: an allowed verdict for the class, the single offered fix, and evidence from the facts. */
+  function validVerdict(v, c) {
+    if (!v || !VERDICTS.includes(v.verdict) || !Number.isFinite(v.confidence)) return false;
+    if (v.verdict === 'grounded' || v.verdict === 'unverifiable') return true;
+    const pol = policyOf(c.cls);
+    if (!pol || !pol[v.verdict]) return false;
+    if (v.verdict === 'misnamed' && !(v.fix && (c.options || []).length === 1 && v.fix === c.options[0])) return false;
+    return v.validated === true || hasEvidence(v.evidence, c); // checked against the numbered facts when the verdict arrived
+  }
+  /** Evidence must cite the candidate's own facts: a fact id (F3) or a quote from those facts or the sentence. */
+  function hasEvidence(ev, c) {
+    const e = String(ev || '').trim(); if (e.length < 3) return false;
+    if (c.factIds?.some((id) => new RegExp(`\\b${id}\\b`).test(e))) return true;
+    const hay = norm([...(c.facts || []), c.sentence || ''].join(' | ')), q = norm(e).replace(/^["“'‘]|["”'’]$/g, '');
+    return q.length >= 4 && (hay.includes(q) || q.split(/["“”]/).some((part) => part.trim().length >= 4 && hay.includes(part.trim())));
+  }
+  let lastReg = null, lastPlaces = null;
+
   /**
-   * check(input, ctx): input = a string, or an LLM JSON object (reflection / catch-up / chapter / speech).
-   * ctx = { t, day, purpose: 'reflect'|'catchup'|'story'|'chapter'|'speech'|..., present?: [names], window?: [fromT, toT] }
+   * check(input, ctx, verdictOf?): input = a string or an LLM JSON object. ctx = { t, day, purpose, present?, window? }.
+   * verdictOf(candidate) → verdict | null (from the cache, or the adjudication call); none → deterministic only.
    */
-  function check(input, ctx = {}) {
-    placeWords = placeSet(); placeFirst = new Set([...placeWords].filter((x) => x.includes(' ')).map((x) => x.split(' ')[0]).filter((w) => w.length > 3));
-    const acc = { reg: registry(), places: placeWords, accepted: [], rejected: [], proposals: [], completions: [], changes: 0 };
+  function check(input, ctx = {}, verdictOf = null) {
+    const reg = registry(), places = placeIndex();
+    lastReg = reg; lastPlaces = places;
+    const acc = { reg, places, verdictOf, accepted: [], rejected: [], unverified: [], candidates: [], proposals: [], completions: [], changes: 0 };
     let rewritten;
-    if (typeof input === 'string') rewritten = checkText(input, ctx.purpose || 'text', ctx, acc);
+    if (typeof input === 'string') rewritten = checkText(input, ctx.purpose === 'speech' ? 'say' : ctx.purpose || 'text', ctx, acc);
     else if (input && typeof input === 'object') {
       rewritten = Array.isArray(input) ? [] : {};
       for (const [k, v] of Object.entries(input)) {
         if (typeof v === 'string' && TEXT_FIELDS.has(k)) rewritten[k] = checkText(v, k, ctx, acc);
-        else if (k === 'insights' || k === 'moments' || k === 'turning_points') rewritten[k] = (Array.isArray(v) ? v : []).map((x) => typeof x === 'string' ? checkText(x, k, ctx, acc) : x && typeof x === 'object' ? { ...x, text: checkText(String(x.text ?? ''), k, ctx, acc) } : x).filter((x) => (typeof x === 'string' ? x : x?.text)?.trim?.());
-        else if (k === 'beliefs') rewritten[k] = (Array.isArray(v) ? v : []).map((b) => typeof b === 'string' ? checkText(b, k, ctx, acc) : b).filter((b) => typeof b !== 'string' || b.trim());
+        else if (k === 'insights' || k === 'moments' || k === 'turning_points') rewritten[k] = (Array.isArray(v) ? v : []).map((x) => (typeof x === 'string' ? checkText(x, k, ctx, acc) : x && typeof x === 'object' ? { ...x, text: checkText(String(x.text ?? ''), k, ctx, acc) } : x)).filter((x) => (typeof x === 'string' ? x : x?.text)?.trim?.());
+        else if (k === 'beliefs') rewritten[k] = (Array.isArray(v) ? v : []).map((b) => (typeof b === 'string' ? checkText(b, k, ctx, acc) : b)).filter((b) => typeof b !== 'string' || b.trim());
         else if (k === 'people') rewritten[k] = checkPeople(v, ctx, acc);
         else if (k === 'goals') rewritten[k] = checkGoals(v, ctx, acc);
         else rewritten[k] = v;
       }
     } else rewritten = input;
-    return { ok: acc.rejected.length === 0, accepted: acc.accepted, rewritten, rejected: acc.rejected, proposals: dedupeProposals(acc.proposals), completions: acc.completions, changes: acc.changes };
+    return { ok: acc.rejected.length === 0, accepted: acc.accepted, rewritten, rejected: acc.rejected, unverified: acc.unverified, candidates: acc.candidates, proposals: dedupeProposals(acc.proposals), completions: acc.completions, changes: acc.changes, registryVersion: reg.version };
   }
 
   function checkPeople(list, ctx, acc) {
     const out = [];
     for (const p of Array.isArray(list) ? list : []) {
       if (!p || typeof p !== 'object') continue;
-      const nm = String(p.name || p.key || '').replace(/^p:/, '').trim();
+      const nm = String(p.name || '').trim() || String(p.key || '').replace(/^p:/, '').trim();
       if (!nm) continue;
-      const r = resolvePerson(nm, acc.reg, ctx);
       const claim = { kind: 'person', field: 'people', text: nm };
-      if (r.status === 'ok' || r.status === 'stranger') { acc.accepted.push({ ...claim, person: r.person.name }); out.push({ ...p, name: r.person.name, notes: typeof p.notes === 'string' ? checkText(p.notes, 'people.notes', ctx, acc) : p.notes }); }
-      else if (r.status === 'misnamed') { acc.rejected.push({ ...claim, reason: `misnamed: ${nm} → ${r.fix}`, action: 'corrected', to: r.fix }); out.push({ ...p, name: r.fix, key: undefined }); acc.changes++; }
-      else if (r.status === 'self') continue;
-      else {
-        acc.rejected.push({ ...claim, reason: `unknown person "${nm}": not created by a reflection`, action: 'removed' });
-        acc.proposals.push({ proposeNewPerson: { name: nm, how: p.how || null, notes: p.notes || null, field: 'people', t: ctx.t, purpose: ctx.purpose || 'reflect', cause: `named in ${ctx.purpose || 'reflection'} people[]` } });
-        acc.changes++;
+      // relational entries: "Omar Takahashi's mother" — the registry relative, or kept as a relative (never merged into Omar)
+      const rel = new RegExp(`^(.+?)['’]s\\s+(${REL_WORDS})$`, 'i').exec(nm);
+      if (rel) {
+        const owner = resolvePerson(rel[1], acc.reg, ctx), who = owner.person?.name || rel[1];
+        const r = relativeOf(who, rel[2]);
+        if (r) { acc.accepted.push({ ...claim, kind: 'relative', person: r.name, refersTo: r.id || null, relativeOf: who, by: 'rule' }); out.push({ ...p, name: r.name, key: r.id && /^(n\d+|p:)/.test(r.id) ? r.id : undefined, relativeOf: who }); if (r.name !== nm) acc.changes++; }
+        else { acc.accepted.push({ ...claim, kind: 'relative', relativeOf: who, note: `a relative of ${who} (not in the registry)`, by: 'rule' }); out.push({ ...p, key: p.key && acc.reg.byId.get(p.key)?.name && norm(acc.reg.byId.get(p.key).name) !== norm(nm) ? undefined : p.key, relativeOf: who }); }
+        continue;
       }
+      // a key that names someone in the registry: the key is the identity (keep that person's name)
+      const byKey = p.key ? (acc.reg.byId.get(p.key) || safe(() => S.personById?.(p.key))) : null;
+      const r = resolvePerson(nm, acc.reg, ctx);
+      if (r.status === 'self') continue;
+      if (byKey && r.person && norm(r.person.name) !== norm(byKey.name)) {
+        // key and name disagree: neither wins on a guess; drop the key so nothing is merged into the wrong person
+        acc.unverified.push({ ...claim, cls: 'key-name-mismatch', note: `key ${p.key} is ${byKey.name}` });
+        out.push({ ...p, key: undefined, name: r.person.name }); continue;
+      }
+      if (byKey && r.status !== 'ok' && r.status !== 'stranger' && norm(byKey.name) !== norm(nm)) {
+        acc.rejected.push({ ...claim, verdict: 'misnamed', reason: `the key ${p.key} is ${byKey.name}`, action: 'corrected', to: byKey.name, by: 'rule', confidence: 1 });
+        out.push({ ...p, name: byKey.name }); acc.changes++; continue;
+      }
+      if (r.status === 'ok' || r.status === 'stranger' || r.status === 'stranger-samegiven') {
+        acc.accepted.push({ ...claim, person: r.person.name, by: 'rule' });
+        out.push({ ...p, name: r.person.name, notes: typeof p.notes === 'string' ? checkText(p.notes, 'notes', ctx, acc) : p.notes });
+        continue;
+      }
+      // not in the registry: a reflection cannot create a person (structural, certain)
+      const tItem = r.status === 'typo' ? { kind: 'person', text: nm, span: nm, cls: `typo:${norm(r.options[0])}`, key: `person|${norm(nm)}|typo:${norm(r.options[0])}`, options: r.options, sentence: `${nm}: ${p.how || ''}`, facts: [`${r.options[0]} is in the registry; nobody is called "${nm}"`] } : null;
+      const v = tItem && acc.verdictOf ? acc.verdictOf(tItem) : null;
+      if (v && validVerdict(v, tItem) && v.verdict === 'misnamed' && v.confidence >= MIN_CONFIDENCE) {
+        acc.rejected.push({ ...claim, verdict: 'misnamed', reason: `misspelt: ${nm} → ${v.fix}`, action: 'corrected', to: v.fix, by: 'llm', confidence: v.confidence });
+        out.push({ ...p, name: v.fix, key: undefined }); acc.changes++; continue;
+      }
+      if (tItem && !v) acc.candidates.push({ ...tItem, field: 'people', hint: 'see the facts', n: acc.candidates.length + 1 });
+      acc.rejected.push({ ...claim, verdict: 'invented', reason: `"${nm}" is not in the registry: a reflection cannot create a person`, action: 'removed', by: 'rule', confidence: 1 });
+      acc.proposals.push({ proposeNewPerson: { name: nm, how: p.how || null, notes: p.notes || null, field: 'people', t: ctx.t, purpose: ctx.purpose || 'reflect', cause: `named in ${ctx.purpose || 'reflection'} people[]` } });
+      acc.changes++;
     }
     return out;
   }
@@ -310,22 +523,20 @@ export function createGrounding(sources = {}, { name = 'Takeshi Moriyama' } = {}
       const text = String(g.text ?? g.goal ?? '');
       const computed = safe(() => S.goalProgress?.(text));
       if (Number.isFinite(computed)) {
-        if (Number.isFinite(+g.progress) && Math.abs(+g.progress - computed) >= 5) { acc.rejected.push({ kind: 'goal', field: 'goals', text, claimed: +g.progress, actual: computed, reason: `progress is ${Math.round(computed)}% from world facts`, action: 'corrected' }); acc.changes++; }
+        if (Number.isFinite(+g.progress) && Math.abs(+g.progress - computed) >= 5) { acc.rejected.push({ kind: 'money', field: 'goals', text, claimed: +g.progress, actual: computed, verdict: 'invented', reason: `progress is ${Math.round(computed)}% from world facts`, action: 'corrected', by: 'rule', confidence: 1 }); acc.changes++; }
         g.progress = Math.round(computed);
-        if (computed < 100 && /^(done|completed?|achieved|finished|reached)$/i.test(String(g.status || ''))) { acc.rejected.push({ kind: 'goal', field: 'goals', text, reason: `marked done at ${Math.round(computed)}%`, action: 'corrected' }); g.status = 'active'; acc.changes++; }
+        if (computed < 100 && /^(done|completed?|achieved|finished|reached)$/i.test(String(g.status || ''))) { acc.rejected.push({ kind: 'event', field: 'goals', text, verdict: 'invented', reason: `marked done at ${Math.round(computed)}%`, action: 'corrected', by: 'rule', confidence: 1 }); g.status = 'active'; acc.changes++; }
       }
-      // "finish <title>" marked done again
       const fin = /\b(?:[Ff]inish|[Rr]ead)\s+(?:reading\s+)?(?:(?:Murakami)['’]s\s+)?["“]?([A-Z][\w'’]*(?:\s+[A-Z][\w'’]*){0,4})/.exec(text);
       if (fin && /^(done|completed?|finished)$/i.test(String(g.status || ''))) {
         const prev = safe(() => S.finished?.(fin[1]));
-        if (prev && (prev.day ?? -1) < (ctx.day ?? Infinity)) { acc.rejected.push({ kind: 'goal', field: 'goals', text, reason: `"${fin[1]}" was already finished on ${prev.ymd || `day ${prev.day}`}`, action: 'removed' }); acc.changes++; continue; }
+        if (prev && (prev.day ?? -1) < (ctx.day ?? Infinity)) { acc.rejected.push({ kind: 'completion', field: 'goals', text, verdict: 'invented', reason: `"${fin[1]}" was already finished on ${prev.ymd || `day ${prev.day}`}`, action: 'removed', by: 'rule', confidence: 1 }); acc.changes++; continue; }
         acc.completions.push({ title: fin[1], field: 'goals' });
       }
-      // a purchase goal marked done needs a purchase
       const buy = /\b(?:buy|save (?:up )?for|get)\s+(?:a\s+|an\s+|the\s+|my\s+)?([a-z][a-z-]{2,20})/i.exec(text);
       if (buy && DURABLE.test(buy[1]) && /^(done|completed?|achieved|finished|reached)$/i.test(String(g.status || ''))) {
         const owned = (safe(() => S.owned?.()) || []).some((o) => norm(o.item).includes(buy[1].toLowerCase()));
-        if (!owned) { acc.rejected.push({ kind: 'goal', field: 'goals', text, reason: `no ${buy[1]} was bought`, action: 'corrected' }); g.status = 'active'; acc.changes++; }
+        if (!owned) { acc.rejected.push({ kind: 'event', field: 'goals', text, verdict: 'invented', reason: `no ${buy[1]} was bought`, action: 'corrected', by: 'rule', confidence: 1 }); g.status = 'active'; acc.changes++; }
       }
       if (typeof g.next === 'string') g.next = checkText(g.next, 'goals.next', ctx, acc);
       out.push(g);
@@ -333,13 +544,81 @@ export function createGrounding(sources = {}, { name = 'Takeshi Moriyama' } = {}
     return out;
   }
 
-  return { check, resolvePerson: (n, ctx = {}) => resolvePerson(n, registry(), ctx) };
+  // ------------------------------------------------------------ LLM adjudication: one batched call per output
+  /** → { messages, items: [{ n, key, kind, span, cls, options, facts, factIds }] } for at most `max` candidates, or null. */
+  function buildRequest(candidates, ctx = {}, { max = 10 } = {}) {
+    const items = [], seen = new Set();
+    for (const c of candidates) { if (!policyOf(c.cls) || seen.has(c.key) || items.length >= max) continue; seen.add(c.key); items.push({ ...c, n: items.length + 1 }); }
+    if (!items.length) return null;
+    const reg = lastReg || registry();
+    // numbered facts: each candidate's own facts, plus the registry people its words touch
+    const facts = [], idOf = new Map();
+    const fact = (f) => { if (!idOf.has(f)) { idOf.set(f, `F${facts.length + 1}`); facts.push(f); } return idOf.get(f); };
+    for (const it of items) {
+      const toks = new Set(norm(it.text).split(/[^a-z0-9]+/).filter((w) => w.length > 2));
+      const ppl = it.kind === 'person' ? reg.list.filter((p) => norm(p.name).replace(/^(mr|mrs|ms|dr)\.?\s+/, '').split(/\s+/).some((w) => toks.has(w))).slice(0, 4)
+        .map((p) => `${p.name} is in the registry${p.id ? ` (id ${p.id}${p.info ? `, ${clip(p.info, 40)}` : ''})` : p.info ? ` (${clip(p.info, 40)})` : ''}${p.known === false ? ', a townsperson he does not know' : ''}`) : [];
+      it.factIds = [...(it.facts || []), ...ppl].map(fact);
+      it.facts = [...(it.facts || []), ...ppl];
+    }
+    const lines = items.map((c) => `${c.n}. "${c.text}" (${c.kind}) in: “${clip(c.sentence, 200)}” — facts: ${c.factIds.join(', ') || 'none'}${c.options?.length ? ` — the only possible fix: "${c.options[0]}"` : ''}`);
+    return {
+      items,
+      messages: [
+        { role: 'system', content: 'You check a short text written by one person against the facts of his world. Judge each numbered span using ONLY the numbered facts. A missing record is never proof: when nothing contradicts a span, it is "unverifiable". Reply with one JSON object only.' },
+        { role: 'user', content: `## Facts\nWho he is: ${name}, counter staff at Ramen Hoshi in the town of Everland.\n${facts.map((f, i) => `F${i + 1}: ${f}`).join('\n')}\n\n## Spans\n${lines.join('\n')}\n\n## Task: check these spans\nVerdicts:\n- "grounded": the span is real, or not a claim at all (an ordinary word, a concept, a title).\n- "misnamed": a real person or place written wrongly; only with the possible fix given, and only when a fact shows it.\n- "invented": the span CONTRADICTS a fact (e.g. nobody by that name exists in the registry, he already owned the thing). Not knowing, or a private act no record would hold (saving money into a jar, a thought, a small chat), is never "invented".\n- "unverifiable": nothing in the facts settles it.\nFor "misnamed" and "invented", "evidence" must quote or name the fact (e.g. "F2").\nJSON: {"verdicts": [{"n": number, "span": string, "kind": string, "verdict": string, "fix": string or null, "refersTo": string or null (a registry id), "evidence": string or null (the fact id or quote), "reason": string (≤ 12 words), "confidence": number 0-1}]}` },
+      ],
+    };
+  }
+  /** Validate the model's JSON hard. → Map(candidate key → verdict). Anything not allowed for its class becomes unverifiable. */
+  function parseVerdicts(json, items) {
+    const out = new Map();
+    const arr = Array.isArray(json?.verdicts) ? json.verdicts : Array.isArray(json) ? json : [];
+    for (const v of arr) {
+      if (!v || typeof v !== 'object') continue;
+      const it = items.find((x) => x.n === +v.n) || items.find((x) => norm(x.text) === norm(String(v.span || '')));
+      if (!it || out.has(it.key)) continue;
+      let verdict = String(v.verdict || '').toLowerCase();
+      const conf = Math.max(0, Math.min(1, +v.confidence));
+      if (!VERDICTS.includes(verdict) || !Number.isFinite(conf)) continue;
+      const kind = KINDS.includes(String(v.kind || '').toLowerCase()) ? String(v.kind).toLowerCase() : it.kind;
+      const crossKind = (it.kind === 'person' && ['place', 'building'].includes(kind)) || (it.kind === 'place' && ['person', 'relative'].includes(kind));
+      const fix = typeof v.fix === 'string' && v.fix.trim() ? v.fix.trim() : null;
+      const rec = { verdict, kind, fix: verdict === 'misnamed' ? fix : null, refersTo: typeof v.refersTo === 'string' ? v.refersTo.slice(0, 60) : null, evidence: typeof v.evidence === 'string' ? clip(v.evidence, 160) : null, reason: clip(String(v.reason || ''), 120), confidence: +conf.toFixed(2) };
+      // the overrides: a verdict the class does not allow, a cross-kind fix, or no cited fact → 'unverifiable' (recorded, nothing changes)
+      if ((verdict === 'misnamed' || verdict === 'invented') && (crossKind || !validVerdict(rec, it))) { rec.override = `${verdict} → unverifiable (${crossKind ? 'cross-kind' : !policyOf(it.cls)?.[verdict] ? `not allowed for ${String(it.cls).split(':')[0]}` : rec.fix && rec.fix !== it.options?.[0] ? 'fix not offered' : 'no evidence from the facts'})`; rec.verdict = verdict = 'unverifiable'; rec.fix = null; }
+      rec.validated = true;
+      out.set(it.key, rec);
+    }
+    return out;
+  }
+
+  return { check, buildRequest, parseVerdicts, resolvePerson: (n, ctx = {}) => resolvePerson(n, registry(), ctx), registryVersion: () => registry().version };
 }
 
-const COMMON_START = new Set(['Today', 'Tomorrow', 'Tonight', 'Yesterday', 'Lying', 'After', 'Before', 'Still', 'Maybe', 'Then', 'The', 'This', 'That', 'My', 'Our', 'It', 'A', 'An', 'And', 'But', 'So', 'When', 'While', 'Once', 'If', 'Even', 'Just', 'Now', 'Here', 'There', 'Every', 'Each', 'Not', 'No', 'Yes']);
-const TEXT_FIELDS = new Set(['journal', 'day_summary', 'story', 'tomorrow', 'summary', 'thought', 'say', 'focus', 'title', 'lately', 'text']);
-const DURABLE = /^(scooter|bike|bicycle|moped|phone|radio|record player|turntable|records?|vinyl|guitar|camera|tv|television|fridge|kotatsu|futon|watch|laptop|car|umbrella|jacket|coat|shoes|helmet)$/i;
-
+/** The period an amount belongs to: a period word right after it ("earned ¥7,728 today"), else the nearest one before it. */
+function periodOf(sen, a, b) {
+  const words = [...sen.matchAll(/\b(this week|this month|today|tonight)\b/gi)].map((m) => ({ i: m.index, p: /week/i.test(m[1]) ? 'week' : /month/i.test(m[1]) ? 'month' : 'day' }));
+  const after = words.find((w) => w.i >= b && w.i - b <= 15);
+  if (after) return after.p;
+  const before = words.filter((w) => w.i < a).at(-1);
+  return before ? before.p : null;
+}
+/** Remove the clause that holds [a, b) ("… and finally closed Norwegian Wood") → the rest, or null when nothing would remain. */
+function cutClause(sen, a, b) {
+  const head = sen.slice(0, a), tail = sen.slice(b);
+  const conj = /(,?\s+(?:and|but|then|so)\s+|,\s+|;\s+)(?:\w+\s+){0,3}$/.exec(head);
+  const tailStop = /^[^,;.!?]*/.exec(tail)[0];
+  if (conj && head.slice(0, conj.index).trim().length > 15) return (head.slice(0, conj.index) + tail.slice(tailStop.length)).replace(/\s+([,.!?;])/g, '$1').trim().replace(/[,;]$/, '.') || null;
+  const nextConj = /^([^,;.!?]*?)(,?\s+(?:and|but|then|so)\s+|;\s+)/.exec(tail);
+  if (nextConj && tail.slice(nextConj[0].length).trim().length > 15) {
+    const rest = tail.slice(nextConj[0].length);
+    return (head.replace(/\b(I|I've|I'd)\s+(?:\w+\s+){0,2}$/i, '$1 ').trim() + ' ' + rest).replace(/\s+/g, ' ').trim();
+  }
+  return null;
+}
+/** Lower case, diacritics off, dashes and quotes unified — one character for one character (offsets stay valid). */
+function sameLen(s) { return [...s].map((ch) => { const c = ch.normalize('NFKD').replace(/[\u0300-\u036f]/g, ''); const x = c.length === 1 ? c : ch; return x.replace(/[‐‑‒–—]/g, '-').replace(/[‘’ʼ]/g, "'").replace(/[“”]/g, '"').toLowerCase(); }).join(''); }
 function dedupeProposals(list) {
   const seen = new Set(), out = [];
   for (const p of list) { const k = norm(p.proposeNewPerson.name); if (seen.has(k)) continue; seen.add(k); out.push(p); }
