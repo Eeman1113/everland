@@ -924,6 +924,8 @@ export function createMemory(deps = {}) {
       owned: () => (mindView().possessions || []).map((p) => ({ item: `${p.id || ''} ${p.name || ''}`.trim(), sinceT: +p.since, since: Number.isFinite(+p.since) ? D.longDate(D.lifeDayOf(+p.since)) : null })),
       goalProgress: (text) => { for (const n of ['goals', 'economy', 'household']) { const m = hub.get?.(n); const v = m && safe(() => m.goalProgress?.(text)); if (Number.isFinite(v)) return v; } return null; },
       age: ageAt,
+      // a possession's repairs (home: its history records every fix and who did it) — claims of a repair are checked here
+      repairs: (item) => { const h = hub.get?.('home'); return h ? safe(() => h.repairRecord?.(item)) : null; },
       livedSince: () => 1,
       todayRange: (t) => { const d = D.lifeDayOf(t); return [(d - 1) * 24 + 5, Math.max(t, d * 24 + 5)]; },
       weekRange: (t) => { const [s, e] = D.weekRange(D.lifeDayOf(t)); return [(s - 1) * 24 + 5, e * 24 + 5]; },

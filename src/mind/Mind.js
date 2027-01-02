@@ -1523,7 +1523,7 @@ export class Mind {
       const mine = (s0) => {
         let s1 = s0; if (!s1) return s1;
         if (L) {
-          try { const g = L.check(s1, { purpose: 'speech', t: this._clock().gameTime }); if (typeof g?.rewritten === 'string' && g.rewritten.trim()) s1 = speech(g.rewritten) || s1; } catch { /* keep */ }
+          try { const g = L.check(s1, { purpose: 'speech', t: this._clock().gameTime, with: npc.name }); if (typeof g?.rewritten === 'string' && g.rewritten.trim()) s1 = speech(g.rewritten) || s1; } catch { /* keep */ }
           try { if (/\byo\b/i.test(s1) && !L.sayYo(company, `${id}|${Math.round(c.gameTime * 60)}|${turn}`)) s1 = s1.replace(/[,\s]*\byo\b[.!]?/gi, (m) => (/[.!]$/.test(m) ? m.slice(-1) : '')).replace(/\s+([.!?])/g, '$1').trim() || s1; } catch { /* keep */ }
         }
         turn++;

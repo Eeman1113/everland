@@ -24,7 +24,7 @@ process.env.GROUND_RULE_TYPOS = '0'; // most of this file exercises the model pa
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRATCH = '/private/tmp/claude-501/-Users-eemanmajumder-code-shit-everland/13650f66-433e-4e56-9dbe-40b8213bbb62/scratchpad/';
 const GATE = path.join(SCRATCH, 'gate');
-const LIVE = fs.existsSync(path.join(SCRATCH, 'live', 'state.json')) ? path.join(SCRATCH, 'live') : GATE; // the CONTRACT test-data copy, else the 2026-12-29 gate snapshot
+const LIVE = process.env.LIFE_TEST_DATA || (fs.existsSync(path.join(SCRATCH, 'live', 'state.json')) ? path.join(SCRATCH, 'live') : GATE); // LIFE_TEST_DATA=<dir with state.json + log.txt> overrides; the CONTRACT test-data copy, else the 2026-12-29 gate snapshot
 const LOG = path.join(LIVE, 'log.txt'), STATE = path.join(LIVE, 'state.json');
 const town = JSON.parse(fs.readFileSync(path.join(HERE, '..', '..', 'town.json'), 'utf8'));
 let pass = 0, fail = 0;

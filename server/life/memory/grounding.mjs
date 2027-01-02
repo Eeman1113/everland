@@ -29,6 +29,8 @@
 //   peopleMet(fromT, toT) → [names]                         finished(title) → { day, ymd } | null
 //   purchases(fromT, toT), owned(), goalProgress(text), met(name, sinceT), age(t), livedSince(),
 //   todayRange(t), weekRange(t), monthRange(t), personById(id) → { name } | null
+//   repairs(item) → { id, name, broken: { what, since } | null, lastBreakT, fixes: [{ t, what, by (person id), fixed }] } | null
+//                   (the possession's own history: every repair or help it has had goes through it)
 import { norm, nameSim, sentences, yenFmt, clip, fnv } from './text.mjs';
 import { duration } from './dates.mjs';
 
@@ -77,6 +79,16 @@ const REL_NORM = { mom: 'mother', mum: 'mother', dad: 'father', grandma: 'grandm
 const DURABLE = /^(scooter|bike|bicycle|moped|phone|radio|record player|turntable|guitar|camera|tv|television|fridge|kotatsu|futon|watch|laptop|car|helmet)$/i;
 const TEXT_FIELDS = new Set(['journal', 'day_summary', 'story', 'tomorrow', 'summary', 'thought', 'say', 'focus', 'lately', 'text', 'notes']);
 const NO_SCAN = new Set(['title']);
+// claims that a possession was repaired: "Omar fixed my scooter (chain)", "thanks again for fixing the scooter", "I
+// tightened the scooter chain", "the scooter's fixed / back on the road" (checked against the possession's history)
+const FIXABLE = '(?:(?:my|the|his|your|that)\\s+)?(?:(?:old|broken|busted|poor|beat-up|rusty)\\s+)?(scooter(?:\'s)?(?:\\s+(?:chain|engine|tyre|tire|brakes?))?|chain|moped|bike)';
+const FIX_VERB = '(?:fixed|repaired|mended|patched(?: up)?|sorted(?: out)?|tightened|adjusted|got (?:it|\\w+) (?:working|running)|brought (?:back )?(?:to life)?)';
+const FIX_BY_RX = new RegExp(`\\b([A-Z][a-zōūāēī]+(?:\\s[A-Z][a-zōūāēī]+)?|I|he|she|they|we|you)(?:\\s+(?:has|had|have)|['’]s|['’]ve)?\\s+(?:been\\s+)?(?:finally\\s+|already\\s+|just\\s+)?(${FIX_VERB}|fixing|repairing|walked)\\s+${FIXABLE}(?:\\s+chain)?\\b`);
+const FIX_AND_RX = new RegExp(`\\b([A-Z][a-zōūāēī]+)\\b[^.!?]{0,60}?\\b(?:and|then|who)\\s+(?:finally\\s+|also\\s+)?(${FIX_VERB})\\s+${FIXABLE}\\b`);
+const FIX_THANKS_RX = new RegExp(`\\b(?:thanks?|thank you|grateful)(?:\\s+again)?\\s+for\\s+(?:[^.!?]{0,40}?\\s+and\\s+)?(?:fixing|repairing|mending|patching|sorting(?: out)?|tightening|having my back with|helping (?:me )?with|(?:the|that) help with)\\s+${FIXABLE}\\b`, 'i');
+const FIX_STATE_RX = new RegExp(`\\b${FIXABLE}(?:\\s+(?:is|was|got|has been)|['’]s)?\\s*(?:finally\\s+|now\\s+)?(fixed|repaired|working again|running again|back on the road|sorted|good as new)\\b|\\bwith\\s+the\\s+scooter\\s+back on the road\\b|\\bthe\\s+scooter\\s+(?:that\\s+)?([A-Z][a-z]+)\\s+fixed\\b`, 'i');
+const NOT_BEFORE_RX = /\b(will|going to|gonna|'ll|plan(?:s|ning)? to|want(?:s|ed)? to|offer(?:ed|s)? to|promised to|hope|hopefully|maybe|if|needs? to|should|could|would|can|might|not|never|didn't|hasn't|haven't|wasn't|isn't)\s+(?:\w+\s+){0,3}$/i;
+const NOT_AFTER_RX = /^[^.!?]{0,20}\b(tomorrow|soon|later|next week|yet|someday|one day)\b/i;
 const BUY_RX = /\b(?:bought|purchased|paid for)\s+(?:my|a|an|the|our)\s+(?:new\s+)?([a-z][a-z-]{2,20}(?:\s(?!for\b|at\b|from\b|today\b|with\b|and\b|this\b|last\b)[a-z-]{3,20})?)(?:\s+for\s+¥\s?([\d,]+))?/i; // a title names a period: never scanned for claims
 
 export function createGrounding(sources = {}, { name = 'Takeshi Moriyama' } = {}) {
@@ -190,6 +202,37 @@ export function createGrounding(sources = {}, { name = 'Takeshi Moriyama' } = {}
     return bs >= 0.82 ? P.names.get(best) : null;
   }
 
+  /** A claim in the sentence that a possession was repaired, judged against its history. → null (no claim) |
+   *  { ok, span, note } | { invented, span, index, reason, fix, facts }. Certain only while the thing is broken now and
+   *  no fix is recorded since it broke (a missing record of an older repair is never a contradiction). */
+  function repairClaim(sen, ctx, reg) {
+    let m = FIX_THANKS_RX.exec(sen), fixer = null, kind = 'thanks';
+    if (m) fixer = ctx.with ? String(ctx.with) : null;
+    else if ((m = FIX_BY_RX.exec(sen))) { kind = 'by'; fixer = m[1]; if (/^(he|she|they|you)$/i.test(fixer)) fixer = ctx.with ? String(ctx.with) : null; if (/^(I|we)$/.test(fixer)) fixer = 'I'; if (m[2] === 'walked' && !/chain|scooter/i.test(m[0])) return null; }
+    else if ((m = FIX_AND_RX.exec(sen)) && resolvePerson(m[1], reg, ctx).person) { kind = 'and'; fixer = m[1]; const k = m[0].search(/\b(?:and|then|who)\s+(?:finally\s+|also\s+)?(?:fixed|repaired|mended|patched|sorted|tightened|adjusted|got|brought)\b/); m = Object.assign([m[0].slice(k)], { index: m.index + k }); }
+    else if ((m = FIX_STATE_RX.exec(sen))) kind = 'state';
+    if (!m) return null;
+    // plans, offers, hopes, negations and conditionals are not claims that it happened
+    if (NOT_BEFORE_RX.test(sen.slice(Math.max(0, m.index - 40), m.index)) || NOT_AFTER_RX.test(sen.slice(m.index + m[0].length))) return null;
+    const rec = safe(() => S.repairs?.('scooter'));
+    if (!rec) return null;
+    const span = m[0];
+    const facts = [];
+    if (rec.broken) facts.push(`${rec.name} has been broken (${rec.broken.what}) since game day ${Math.floor(rec.broken.since / 24) + 1}`);
+    const fixedSince = (rec.fixes || []).filter((f) => f.fixed && (!rec.lastBreakT || f.t >= rec.lastBreakT));
+    let person = null;
+    if (fixer && fixer !== 'I') { const r = resolvePerson(fixer, reg, ctx); person = r.person || null; if (r.status === 'self') fixer = 'I'; }
+    const byName = (f) => { if (fixer === 'I') return f.by === 'takeshi'; if (!person) return true; const p = safe(() => S.personById?.(f.by)); return !!p && norm(p.name) === norm(person.name); };
+    if (!rec.broken) {
+      const anyBy = (rec.fixes || []).some((f) => f.fixed && byName(f));
+      return { ok: true, span, note: anyBy || !person ? 'a repair on record' : 'not broken now; an older repair may be unrecorded' };
+    }
+    if (fixedSince.some(byName)) return { ok: true, span, note: 'a repair on record' };
+    const who = fixer === 'I' ? 'he' : person?.name || (fixer && !/^(he|she|they|you)$/i.test(fixer) ? fixer : 'anyone');
+    return { invented: true, span, index: m.index, kind, subject: kind === 'by' && fixer !== 'I' ? m[1] : null, facts, reason: `${rec.name} is still broken (${rec.broken.what}, since game day ${Math.floor(rec.broken.since / 24) + 1}); no repair by ${who} is recorded`,
+      fix: ctx.purpose === 'speech' ? `The scooter's still broken, though.` : 'The scooter is still broken.' };
+  }
+
   function checkText(text, field, ctx, acc) {
     if (typeof text !== 'string' || !text.trim() || NO_SCAN.has(field)) return text;
     const reg = acc.reg, P = acc.places, t = ctx.t ?? 0, speech = ctx.purpose === 'speech';
@@ -197,7 +240,7 @@ export function createGrounding(sources = {}, { name = 'Takeshi Moriyama' } = {}
     let si = 0;
     for (let sen of sentences(text)) {
       const sIdx = si++;
-      let drop = false, hedge = false, cutFin = false, cutBuy = false;
+      let drop = false, hedge = false, cutFin = false, cutBuy = false, replaceSen = null;
       const edits = []; // [start, end, replacement] on the sentence as scanned
       const masks = placeSpans(sen, P);
       for (const [, , pn] of masks) acc.accepted.push({ kind: 'place', field, text: pn, by: 'rule' });
@@ -358,6 +401,22 @@ export function createGrounding(sources = {}, { name = 'Takeshi Moriyama' } = {}
         else if (bought) cand({ kind: 'event', span: buy[0], cls: 'purchase-absent', why: 'no purchase recorded; absence of a record is not a contradiction', nocache: true });
       }
 
+      // a repair that never happened: checked against the possession's history (home keeps every fix and who did it)
+      const rep = !drop && !/\?\s*$/.test(sen) ? repairClaim(sen, ctx, reg) : null;
+      if (rep?.invented) {
+        acc.rejected.push({ kind: 'event', field, text: rep.span, cls: 'repair-claim', verdict: 'invented', reason: rep.reason, action: 'corrected', to: rep.fix, by: 'rule', confidence: 1, facts: rep.facts });
+        // keep the rest of the sentence only where that is safe: "thanks for the melon [and fixing the chain]" and
+        // "Omar [fixed the chain and] shared the melon"; anything else: the sentence gives way to the fact
+        const and = rep.kind === 'thanks' ? rep.span.search(/\s+and\s+(?:fixing|repairing|mending|patching|sorting|tightening|having|helping|the|that)\b/i) : -1;
+        const after = sen.slice(rep.index + rep.span.length);
+        const andVerb = rep.kind === 'by' && rep.subject ? /^\s+and\s+((?:\w+ed|shared|brought|gave|made|took|said|sat|ate|drank|came)\b[^]*)$/i.exec(after) : null;
+        const kept = and > 0 ? (sen.slice(0, rep.index + and) + after).replace(/\s+([,.!?;])/g, '$1').trim()
+          : andVerb ? `${sen.slice(0, rep.index)}${rep.subject} ${andVerb[1]}`.trim()
+            : rep.kind === 'thanks' && rep.index > 0 && /^[\s,.!…]*$/.test(after) ? sen.slice(0, rep.index).replace(/[\s,]+$/, '').replace(/\s+(again)$/i, '') || null
+              : null;
+        replaceSen = kept && /[A-Za-z]{3}/.test(kept) && !FIX_THANKS_RX.test(kept) && !FIX_BY_RX.test(kept) && !FIX_AND_RX.test(kept) ? `${kept.replace(/[.!…,]*$/, '.')} ${rep.fix}` : rep.fix;
+      } else if (rep?.ok) acc.accepted.push({ kind: 'event', field, text: rep.span, by: 'rule', note: rep.note });
+
       // interactions with no record; a past tense about tomorrow
       const iA = /\b(talked|spoke|chatted|caught up|had (?:a )?(?:quick )?(?:coffee|lunch|dinner|tea|a drink|a chat)|shared (?:a )?(?:quick )?(?:coffee|lunch|meal|latte|tea))\s+with\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)/.exec(sen);
       const PAST = { talked: 'talk', spoke: 'speak', chatted: 'chat', caught: 'catch' };
@@ -401,6 +460,7 @@ export function createGrounding(sources = {}, { name = 'Takeshi Moriyama' } = {}
       if (dayM && Number.isFinite(t) && t > 0 && +dayM[1] > gameDay) { acc.rejected.push({ kind: 'concept', field, text: dayM[0], verdict: 'invented', reason: `day ${dayM[1]} has not happened yet`, action: 'dropped', by: 'rule', confidence: 1 }); drop = true; }
 
       if (drop) { acc.changes++; continue; }
+      if (replaceSen) { acc.changes++; out.push(replaceSen); continue; }
       // apply the edits right to left (they never overlap: later ones that overlap are skipped)
       const applied = [];
       for (const e of edits.sort((a, b) => b[0] - a[0])) { if (applied.some(([x, y]) => e[0] < y && e[1] > x)) continue; applied.push(e); sen = sen.slice(0, e[0]) + e[2] + sen.slice(e[1]); }
