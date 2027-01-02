@@ -141,7 +141,7 @@ function renderRegionDetail(b) {
   const sorted = [...conds].sort((a, c) => (c.onsetT ?? c.startT ?? 0) - (a.onsetT ?? a.startT ?? 0));
   if (sorted.length) h += `<h4>Conditions here (${sorted.length}, newest first)</h4>`;
   for (const c of sorted.slice(0, 8)) {
-    let ser = condSeries(b, c.id).filter((p) => p.y != null && (c.onsetT == null || p.x >= Math.floor((c.onsetT ?? c.startT) / 24) + 1) && (c.endT == null || p.x <= Math.floor(c.endT / 24) + 2));
+    let ser = condSeries(b, c.id).filter((p) => p.y != null && (c.onsetT == null || p.x >= Math.floor((c.onsetT ?? c.startT) / 24) + 1) && (c.endT == null || p.x <= Math.floor(c.endT / 24) + 1) && p.y <= (c.peak ?? 1) + 0.02); // the day samples name the kind, not the case: keep its own days, never above its own peak
     let modelled = false;
     if (ser.length < 2 && Number.isFinite(c.onsetT ?? c.startT) && Number.isFinite(c.peak)) { // older than the daily samples: its shape from onset, peak and healing
       const d0 = (c.onsetT ?? c.startT) / 24 + 1, d1 = Number.isFinite(c.endT) ? c.endT / 24 + 1 : b.t / 24 + 1;
