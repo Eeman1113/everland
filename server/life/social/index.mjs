@@ -17,6 +17,7 @@ import { INNER, ENTITIES, REL_ALIASES } from './canon.mjs';
 import { historyFromLog } from './history.mjs';
 import { seedInner, seedMiddle, dailyLives, whereabouts, THREADS, seedSchedule, LIVES } from './lives.mjs';
 import { seedTie, addHours, shiftFeeling, dailyTie, seedNN, dailyNN, trustOf, TIES } from './ties.mjs';
+import { extractActions, runAction, actionFromPlan, ACTIONS } from './actions.mjs';
 import { extractCommitments, tickCommitments, dueList, heAt, applyLLMPlans, llmCommitmentMessages, PLANS_SCHEMA, COMMIT, finish, whenText, makeCommitment } from './commitments.mjs';
 import { ACCEPT_RX, REFUSE_RX } from './lexicon.mjs';
 import { wantsToTalk, dailyContacts, tickPhone, resolveRing, endActiveCall, placeCall, sendMessage, scheduleCall, per, CONTACT } from './contact.mjs';
@@ -47,10 +48,12 @@ export function createSocial(deps = {}) {
   const overrides = new Map(); let overridesAt = -1;
 
   const S = {
-    rng, cal, town, events,
+    rng, cal, town, events, hub,
     places: town.places || [],
     placeById: new Map((town.places || []).map((p) => [p.id, p])),
     get st() { return st; }, get reg() { return reg; },
+    runAction: (c, jev, now) => runAction(S, c, jev, now),
+    planAction: (p, chat, ctx) => { try { return actionFromPlan(S, p, chat, ctx); } catch { return null; } },
     now: () => ctxNow?.t ?? st?.lastT ?? 0,
     emit(ev) {
       if (S.silent) return null;
@@ -393,7 +396,9 @@ export function createSocial(deps = {}) {
       }
     }
     const res = extractCommitments(S, { with: pid, lines, t: now, ev: c.ev, initiator: c.initiator }, ctx || { t: now });
-    st.lastChat = { with: pid, t: r2(now), initiator: c.initiator, intent: c.intent || null, made: res.made.map((x) => x.id), confirmed: res.confirmed.map((x) => x.id), proposals: res.proposals };
+    // what was said becomes something that happens (actions.mjs: a friend's look at the scooter, Kazuo's van, "I'll ring Kazuo")
+    let acts = []; try { acts = extractActions(S, { with: pid, lines, t: now, ev: c.ev }, ctx || { t: now }); } catch { acts = []; }
+    st.lastChat = { with: pid, t: r2(now), initiator: c.initiator, intent: c.intent || null, made: res.made.map((x) => x.id), confirmed: res.confirmed.map((x) => x.id), proposals: res.proposals, actions: acts.map((a) => `${a.type}: ${a.status}`) };
   }
   const overlap = (a, b) => { const w = String(b).toLowerCase().match(/[a-z]{5,}/g) || []; return w.filter((x) => a.includes(x)).length >= 2; };
 
@@ -577,7 +582,7 @@ export function createSocial(deps = {}) {
       return {
         t: st.lastT, seededAt: st.seededAt, people, inner: st.inner, middle: st.middle, ties, nn: st.nn,
         commitments: { open: cs.open, recent: cs.recent, stats: s, followThrough: resolved ? r2((s.kept || 0) / resolved) : null, seededPast: cs.seededPast },
-        phone: st.phone, news: st.news, network: st.network,
+        phone: st.phone, news: st.news, network: st.network, actions: st.actions || { recent: [], stats: {} }, actionTypes: Object.keys(ACTIONS),
         contact: { ...st.stats, npcShare: st.stats.chats ? r2(st.stats.npcInitiated / st.stats.chats) : null },
         renames: st.renames, entities: ENTITIES, relMap: st.evidence.relMap, mentions: st.evidence.mentions, llm: st.llm,
       };

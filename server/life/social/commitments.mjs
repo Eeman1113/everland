@@ -203,7 +203,8 @@ export function applyLLMPlans(S, plans, chat, ctx) {
   const all = chat.lines.map((l) => l.text).join('\n');
   for (const p of plans.slice(0, 3)) {
     if (!p || p.agreed !== true || typeof p.quote !== 'string' || p.quote.length < 6 || !all.includes(p.quote)) continue;
-    const act = actOf(`${p.what || ''} ${p.quote}`); if (!act) continue;
+    const act = actOf(`${p.what || ''} ${p.quote}`);
+    if (!act) { S.planAction?.(p, chat, ctx); continue; }   // not an outing: maybe an action (actions.mjs), else nothing
     const when = resolveWhen(S, `${p.when || ''} ${p.quote}`, chat.t ?? ctx.t, pid);
     if (S.st.commitments.open.some((c) => c.who.includes(pid) && sameAct(c.what, act.key) && Math.abs(c.when.t - when.t) <= 30)) continue;
     const lines = [{ me: true, text: `${p.where || ''}` }, ...chat.lines];
@@ -316,6 +317,7 @@ function keep(S, c, now) {
     S.relDelta(pid, COMMIT.feelings.keptHis, `${c.label} with ${S.reg.first(pid)} happened`, jev);
     S.remember(pid, { t: now, kind: 'joint', what: `${c.label} together at ${c.where.name}`, feel: 1, ev: jev });
   }
+  if (c.action) S.runAction?.(c, jev, now);   // a plan that was an action (actions.mjs): its effect, caused by the meeting
   const absent = Object.keys(c.npc).filter((pid) => !others.includes(pid));
   finish(S, c, 'kept', `${others.length > 1 || absent.length ? `${others.length + 1} came${absent.length ? `; ${absent.map((p) => `${S.reg.first(p)} couldn't (${c.npc[p].reason})`).join(', ')}` : ''}` : 'both came'}${late(c, now) ? ' (he was a little late)' : ''}`, now, [jev]);
 }
