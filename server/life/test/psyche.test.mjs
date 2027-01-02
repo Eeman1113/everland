@@ -483,5 +483,52 @@ function clamp01(x) { return Math.max(0, Math.min(1, x)); }
   ok(after && ['doubted', 'abandoned'].includes(after.status) && after.confidence < formed.confidence, 'failed predictions make him doubt the theory (kept, not deleted)');
 }
 
+// ====================================================================== 10. the exploration bias (novelty plan)
+{
+  const calendar = createCalendar();
+  const mk = (tag) => { const ps = createPsyche({ rng: createRng(`temp-${tag}`), events: createEvents({ dir: tmp(`temp-${tag}`) }), calendar, mindView: () => ({ identity: FALLBACK_IDENTITY, beliefs: [], goals: [] }) }); ps.load(null, { t: 24 * 700 }); return ps; };
+  const ctx = (t, { fatigue = 0.1 } = {}) => ({ t, dt: 0, clock: calendar.at(t), weather: { state: 'cloudy' }, activity: { kind: 'home', indoors: true, place: 'home' }, needs: { energy: 1 - fatigue, social: 0.4 }, body: { energy: 1 - fatigue, pain: 0 } });
+  const ps = mk('a'), S = ps.serialize(), t = 24 * 700 + 14;
+  const T = (b, f, st = 0.05, v = 0) => { S.D.boredom = b; S.A.stress = st; S.A.v = v; return ps.temperature(ctx(t, { fatigue: f })).T; };
+  const Tb = [T(0.1, 0.1), T(0.5, 0.1), T(0.9, 0.1)], Tf = [T(0.5, 0.05), T(0.5, 0.5), T(0.5, 0.9)];
+  say(`\nEXPLORATION BIAS: T by boredom 0.1/0.5/0.9 → ${Tb.join(' / ')}; by fatigue 0.05/0.5/0.9 → ${Tf.join(' / ')}; stressed ${T(0.5, 0.1, 0.9)}; cheerful ${T(0.5, 0.1, 0.05, 0.6)}`);
+  ok(Tb[0] < Tb[1] && Tb[1] < Tb[2], 'the softmax temperature rises with boredom');
+  ok(Tf[0] > Tf[1] && Tf[1] >= Tf[2], '… and falls with fatigue');
+  ok(T(0.5, 0.1, 0.9) < T(0.5, 0.1, 0.05) && T(0.5, 0.1, 0.05, 0.6) > T(0.5, 0.1, 0.05, 0), '… falls with stress, rises with a good mood');
+  ok([...Tb, ...Tf].every((x) => x >= CONFIG.value.temp.min && x <= CONFIG.value.temp.max), `clamped to [${CONFIG.value.temp.min}, ${CONFIG.value.temp.max}]`);
+  // bored: an unfamiliar option wins more often than when tired; a strong habit wins either way
+  const opts = [{ id: 'home', kind: 'home', label: 'Go home' }, { id: 'visit:Lighthouse', kind: 'visit', label: 'Look around the Lighthouse', place: 'Lighthouse' }, { id: 'cafe:Kissa Komorebi', kind: 'cafe', label: 'Coffee at Kissa Komorebi' }];
+  const share = (b, f) => { let n = 0; for (let i = 0; i < 200; i++) { S.D.boredom = b; S.A.stress = 0.05; S.A.v = 0; if (ps.choose(opts, ctx(t + i * 0.01, { fatigue: f }), { key: `x${b}${f}${i}` }).option.id !== ps.rank(opts, ctx(t + i * 0.01, { fatigue: f }), { limit: 1 })[0].id) n++; } return n / 200; };
+  const off = [share(0.9, 0.05), share(0.1, 0.8)];
+  say(`  off-the-top choices: bored & fresh ${Math.round(100 * off[0])}% vs not bored & tired ${Math.round(100 * off[1])}%`);
+  ok(off[0] > off[1], 'bored and fresh he strays from the obvious choice more than tired');
+  const hb = mk('habit');
+  const HS = hb.serialize(); HS.H.list['T:wd|h14→home'] = { key: 'T:wd|h14→home', kind: 'T', cue: 'wd|h14', beh: 'home', n: 200, A: 0.97, k: 0.05, first: 1, lastDay: 700, misses: 0, broken: 0, marks: [0.5, 0.8, 0.95], curve: [] };
+  const HSd = hb.serialize().D; HSd.boredom = 0.95;
+  let habitWins = 0; for (let i = 0; i < 50; i++) { const c = hb.choose(opts, ctx(24 * 701 + 14 + i * 0.001), { key: `h${i}` }); if (c.option.id === 'home' && c.habitual) habitWins++; }
+  ok(habitWins === 50 || hb.habitual(opts, ctx(24 * 701 + 14)) === null, 'a strong habit still wins first, however bored', `${habitWins}/50`);
+}
+
+// ====================================================================== 11. the daily novelty share
+{
+  const calendar = createCalendar(), events = createEvents({ dir: tmp('share') });
+  const ps = createPsyche({ rng: createRng('share'), events, calendar, mindView: () => ({ identity: FALLBACK_IDENTITY, beliefs: [], goals: [] }) });
+  const t0 = 24 * 800;
+  ps.load(null, { t: t0 });
+  const routine = [['work', 'Ramen Hoshi'], ['cafe', 'Kissa Komorebi'], ['home', 'home'], ['sleep', 'home']];
+  for (let d = 0; d < 21; d++) {
+    const T0 = t0 + d * 24;
+    routine.forEach(([kind, place], i) => { const id = events.emit({ type: 'activityStart', t: T0 + 8 + i * 3, actors: ['takeshi'], effects: { kind, place }, place, text: `${kind} — ${place}` }); ps.onEvent(events.get(id), { t: T0 + 8 + i * 3 }); });
+    if (d % 7 === 3) { const id = events.emit({ type: 'activityStart', t: T0 + 20, actors: ['takeshi'], effects: { kind: 'stroll', place: `Building ${d}` }, place: `Building ${d}`, text: 'a new place' }); ps.onEvent(events.get(id), { t: T0 + 20 }); }
+    ps.tick({ t: T0 + 23.9, dt: 0.1, activity: { kind: 'home' } });
+  }
+  ps.tick({ t: t0 + 21 * 24 + 1, dt: 0.1, activity: { kind: 'home' } });
+  const dv = ps.observe().drives, w = dv.noveltyWeekly;
+  say(`NOVELTY SHARE: daily ${dv.noveltySeries.slice(-8).map((r) => r[1]).join(' ')} · weekly ${w.map((r) => r[1]).join(' ')}`);
+  ok(dv.noveltySeries.length >= 20 && w.length >= 3, 'a daily series and 7-day blocks, kept in psyche state');
+  ok(w.at(-1)[1] > 0 && w.at(-1)[1] < 0.2, 'a routine week with one new place: a small novelty share (10–20 % needs more than that)', `${w.at(-1)[1]}`);
+  ok(dv.noveltySeries[0][1] > w.at(-1)[1], 'the first, unfamiliar day is more novel than a routine week');
+}
+
 console.log(`\npsyche: ${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

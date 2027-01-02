@@ -65,6 +65,8 @@ export function migrate(old) {
   if (s.schema < 2) s.schema = 2;
   if (!s.BW) s.BW = BW.seedBeliefWeights();
   else BW.migrateBeliefWeights(s.BW);
+  // familiarity tokens keyed through the shared place normaliser (core/placekey.mjs), once (D.keyV)
+  if (s.D) DR.rekeyDrives(s.D);
   return s;
 }
 
@@ -317,6 +319,7 @@ export function createPsyche(deps = {}) {
   // ------------------------------------------------------------------ seeding
   function seed(ctx) {
     const mind = mindOf(ctx);
+    DR.setWorkPlace(mind.job?.place || mind.self?.job?.place);
     const id = mind.identity || {};
     const t = num(ctx?.t, num(mind.lastT, 0));
     const beliefs = Array.isArray(mind.beliefs) ? mind.beliefs : [];
@@ -332,11 +335,11 @@ export function createPsyche(deps = {}) {
     // monotony" in 16 % of his private thoughts during conversations → a standing, moderate boredom.
     const D = DR.seedDrives({ t, social: num(ctx?.needs?.social, 0.5), boredom: 0.55, meaning: meaningS });
     // familiarity from his history: the places in his routine, the people he knows, the everyday event types
-    for (const pid of Object.keys(mind.places || {})) { DR.seedFamiliar(D, `place:${pid.includes(':') ? pid.split(':').slice(1).join(':') : pid}`, 12, t); }
+    for (const pid of Object.keys(mind.places || {})) { DR.seedFamiliar(D, `place:${DR.placeKey(pid.includes(':') ? pid.split(':').slice(1).join(':') : pid)}`, 12, t); }
     for (const b of mind.plan?.blocks || []) if (b?.do) {
       const [k, ...rest] = String(b.do).split(':');
-      DR.seedFamiliar(D, `act:${k}@${rest.join(':') || (k === 'work' ? (mind.self?.job?.place || 'Ramen Hoshi') : k === 'home' || k === 'sleep' ? 'home' : '-')}`, 30, t);
-      if (rest.length) DR.seedFamiliar(D, `place:${rest.join(':')}`, 30, t);
+      DR.seedFamiliar(D, DR.actKey(k, rest.join(':') || (k === 'work' ? (mind.self?.job?.place || 'Ramen Hoshi') : k === 'home' || k === 'sleep' ? 'home' : '')), 30, t);
+      if (rest.length) DR.seedFamiliar(D, `place:${DR.placeKey(rest.join(':'))}`, 30, t);
     }
     for (const r of Object.values(mind.rels || {})) if (r?.name) DR.seedFamiliar(D, DR.personTokenFor(r.name), Math.min(30, 2 + num(r.talks)), t);
     for (const ty of ['activityStart', 'activityEnd', 'arrived', 'paid', 'earned', 'rode', 'boarded', 'alighted', 'chatStart', 'chatEnd', 'said', 'read', 'habit', 'money'])
@@ -487,9 +490,9 @@ export function createPsyche(deps = {}) {
       S.meta.chat = null;
     } else if (type === 'activityStart') {
       const beh = f.optionId || (typeof f.effects?.id === 'string' ? f.effects.id : null) || (f.kind ? `${f.kind}${f.place && f.kind !== 'work' && f.kind !== 'home' ? `:${f.place}` : ''}` : null);
-      const tok = `act:${f.kind || kindOf({ id: beh })}@${f.place || '-'}`;
+      const tok = DR.actKey(f.kind || kindOf({ id: beh }), f.place);
       const fam = DR.experience(S.D, tok, t);
-      if (f.place) DR.experience(S.D, `place:${f.place}`, t, { novelty: false });   // one relief per experience (the act token)
+      if (f.place) DR.experience(S.D, `place:${DR.placeKey(f.place)}`, t, { novelty: false });   // one relief per experience (the act token)
       if (fam < 0.35) evid('O', 1, ev.id);
       if (beh) performHabit(beh, t, env, ev.id);
       if (f.kind === 'work') for (const k in S.H.list) if (S.H.list[k].kind === 'R') HB.perform(S.H, rng, { beh: S.H.list[k].beh, t, kinds: ['R'] });
@@ -499,7 +502,7 @@ export function createPsyche(deps = {}) {
       S.meta.act = null;
     } else if (type === 'read') {
       const p = f.project?.name || f.place || f.text;
-      if (p) { const fam = DR.experience(S.D, `place:${clip(p, 40)}`, t); if (fam < 0.35) evid('O', 0.5, ev.id); }
+      if (p) { const fam = DR.experience(S.D, `place:${clip(DR.placeKey(p), 40)}`, t); if (fam < 0.35) evid('O', 0.5, ev.id); }
       DR.satisfy(S.D, 'competence', 0.02);
     } else if (type === 'paid') {
       dm().spend += num(f.amount);
@@ -510,7 +513,10 @@ export function createPsyche(deps = {}) {
       if (/kept|met|honou?red|fulfilled/i.test(type)) evid('C', self ? 1 : 0.3, ev.id);
       else if (/missed|broken|failed/i.test(type) && self) evid('C', -2, ev.id);
     } else if (/^(conflict|argument|quarrel)/i.test(type)) evid('A', -1.5, ev.id);
-    for (const a of actors) if (type !== 'chatStart' && type !== 'said') DR.experience(S.D, DR.personTokenFor(a), t, { novelty: type !== 'chatEnd' });
+    // hidden rules: only people in something he perceived become part of his experience (an NPC's private diary line or a
+    // plan between two others is not); word that someone has a cold (perceived 'partial') is news to him, not something he
+    // did, so it never counts in the day's novelty share. Registry ids ('p:mrs. sato') are already person keys
+    if (ev.perceived !== false) for (const a of actors) if (type !== 'chatStart' && type !== 'said') DR.experience(S.D, String(a).startsWith('p:') ? String(a).toLowerCase() : DR.personTokenFor(a), t, { novelty: type !== 'chatEnd', share: ev.perceived !== 'partial' });
     beliefEvidence(ev, type === 'chatEnd' ? F(evA) : f, t);
     // 3. appraisal → affect
     // hidden rules: what he did not perceive cannot move him; someone else's illness moves him only through sympathy
@@ -608,6 +614,7 @@ export function createPsyche(deps = {}) {
     CONFIG,
 
     load(saved, ctx) {
+      DR.setWorkPlace(mindOf(ctx).job?.place);
       if (saved && typeof saved === 'object' && saved.schema) {
         S = migrate(saved);
         for (const a of S.meta.toArchive || []) { archive({ ...a, t: r3(S.meta.lastT) }); emit({ type: 'psyche:archived', t: S.meta.lastT, causes: [{ cond: 'invalidPrefItem', value: String(a.item?.field) }], effects: { item: a.item?.id ?? null }, perceived: false, text: a.why }); }
@@ -680,6 +687,8 @@ export function createPsyche(deps = {}) {
 
     // -------------------------------------------------------------- drives & valuation
     drives() { return DR.drivesView(S.D); },
+    /** How familiar a token is to him now (0 new … 1 routine): 'place:<placeKey>', 'act:<kind>@<place>', 'p:<name>'. */
+    familiarity(tok, t) { return r3(DR.familiarity(S.D, tok, num(t, S.meta.lastT))); },
     valueOf(option, ctx) { return DR.valueOf(option, ctx || {}, psyCtx(ctx || { t: S.meta.lastT })); },
     rank(options, ctx, { limit = 8 } = {}) {
       const p = psyCtx(ctx || { t: S.meta.lastT });
@@ -692,7 +701,7 @@ export function createPsyche(deps = {}) {
       const hab = mod.habitual(options, ctx);
       if (hab) { tallyChoice(options, hab.option, p.bcond, key); return { option: hab.option, value: null, habitual: true, A: hab.A, why: ['habit'] }; }
       const all = options.map((o) => ({ option: o, ...DR.valueOf(o, ctx || {}, p) }));
-      const T = CONFIG.value.temperature;
+      const T = temperatureOf(p);
       const u0 = rng.u('psyche', 'choose', name(), Math.round(num(ctx?.t, S.meta.lastT) * 60), key);
       // the same draw with and without what he believes: when they differ, the belief changed the decision
       const pick = (val) => {
@@ -711,6 +720,10 @@ export function createPsyche(deps = {}) {
       tallyChoice(options, r.option, p.bcond, key);
       return { option: r.option, value: r.value, habitual: false, why: r.why, margin: r3(a.ranked[0].value - (a.ranked[1]?.value ?? 0)) };
     },
+
+    /** The System-1 softmax temperature right now (the exploration bias: boredom and a good mood widen it, fatigue and
+     *  stress narrow it). → { T, parts } */
+    temperature(ctx) { const p = psyCtx(ctx || { t: S.meta.lastT }); return { T: temperatureOf(p), boredom: r3(S.D.boredom), valence: r3(S.A.v), fatigue: r3(p.bcond.fatigue), stress: r3(S.A.stress) }; },
 
     // -------------------------------------------------------------- beliefs → decisions
     beliefWeights() { return { ...S.BW.W }; },
@@ -923,6 +936,13 @@ export function createPsyche(deps = {}) {
     observe() { return observer(); },
     constraints() { return {}; },
   };
+
+  /** T = base × (1 + b·boredom + v·max(0, valence) − f·fatigue − s·stress), clamped (CONFIG.value.temp). */
+  function temperatureOf(p) {
+    const V = CONFIG.value, C = V.temp;
+    const x = V.temperature * (1 + C.boredom * clamp(S.D.boredom) + C.valence * Math.max(0, S.A.v) - C.fatigue * clamp(num(p?.bcond?.fatigue)) - C.stress * clamp(S.A.stress));
+    return r4(clamp(x, C.min, C.max));
+  }
 
   // ------------------------------------------------------------------ perception & cards (first person, no numbers)
   function feelingWhy(m) {
@@ -1181,7 +1201,11 @@ export function createPsyche(deps = {}) {
       name: NAME, t: r3(t), day: dayOf(t),
       affect: { now: mod.mood(), target: { v: r3(tgt.tv), a: r3(tgt.ta), parts: rParts(tgt.parts) }, setPoint: { now: r3(tgt.sp), trait: S.A.sp.trait, burnout: S.A.sp.burnout, shifts: S.A.sp.shifts },
         impulses: S.A.impulses.slice(-20), concerns: S.A.concerns, timeline: S.A.timeline.slice(-72), daily: S.A.daily.slice(-120) },
-      drives: { now: DR.drivesView(S.D), repetitionSeries: S.D.repSeries.slice(-120), novel: S.D.novel.slice(-15) },
+      drives: { now: DR.drivesView(S.D), repetitionSeries: S.D.repSeries.slice(-120), novel: S.D.novel.slice(-15),
+        // the novelty share: [day, share, novel, seen] per day and per 7-day block (52 weeks); target band 10–20 %
+        noveltySeries: (S.D.novSeries || []).slice(-364), noveltyWeekly: DR.noveltyWeekly(S.D, 52),
+        noveltyToday: S.D.nd ? { day: S.D.nd.day, novel: S.D.nd.novel, seen: S.D.nd.seen.length, share: S.D.nd.seen.length ? r3(S.D.nd.novel / S.D.nd.seen.length) : null } : null,
+        temperature: temperatureOf(psyCtx({ t })) },
       habits: HB.habitsView(S.H, { min: 0.05 }).slice(0, 40).map((h) => ({ key: h.key, beh: h.beh, cue: h.cue, A: h.A, reps: r3(h.n), k: h.k, days95: h.days95, first: h.first, lastDay: h.lastDay, misses: h.misses, broken: h.broken, marks: h.marks, curve: h.curve, seeded: h.seeded || null })),
       personality: { v: S.Pz.v, sd: CONFIG.personality.sd, seed: S.Pz.seed, drift: S.Pz.drift, yearUsed: S.Pz.yearUsed, totalSD: Object.fromEntries(PZ.TRAITS.map((tr) => [tr, r4((S.Pz.v[tr] - S.Pz.seed.v[tr]) / CONFIG.personality.sd)])) },
       prefs: { items: S.R.items, proposals: S.R.proposals, candidates: Object.values(S.R.cand).sort((a, b) => b.n - a.n).slice(0, 10) },

@@ -85,6 +85,9 @@ export const CONFIG = {
     autonomyTauDays: 6, autonomyRest: 0.55,
     sigCap: 40,                   // tokens per day signature
     famCap: 600,                  // familiarity entries kept
+    // the daily novelty share (closeDay): the fraction of the day's distinct experience tokens (acts, places, people)
+    // that were first-ever or unfamiliar. Real weeks run ~80–90 % routine, so the /lifelog target band is 10–20 %.
+    novelBelow: 0.35, shareCap: 120, shareDays: 364,
   },
 
   // Option valuation weights (System 1 ranking before the LLM, or choosing without it).
@@ -95,7 +98,10 @@ export const CONFIG = {
     extraShift: 0.2,             // an extra shift: a wage and being needed (× conscientiousness), against tiredness
     costScale: 0.25,              // −cost / max(3000, wallet·1%) × this × frugality(C)
     outdoorRain: -0.25, outdoorTyphoon: -1.2,
-    temperature: 0.07,            // softmax temperature for System-1 choice
+    temperature: 0.07,            // softmax temperature for System-1 choice (the base of the exploration bias below)
+    // exploration bias: T = base × (1 + boredom·b + max(0, valence)·v − fatigue·f − stress·s), clamped to [min, max]:
+    // bored or in a good mood he strays from the obvious choice; tired or wound up he keeps to it
+    temp: { boredom: 1.2, valence: 0.6, fatigue: 0.8, stress: 0.8, min: 0.04, max: 0.16 },
     thinkMargin: 0.05,            // top-2 closer than this with real stakes → worth an LLM decision
   },
 

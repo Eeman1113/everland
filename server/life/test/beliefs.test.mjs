@@ -171,6 +171,9 @@ const run = (ps, t0, t1, opt) => { for (let t = t0; t <= t1 + 1e-9; t += 0.25) p
 function decisions(tag, beliefs, { pain = 0.6, n = 240 } = {}) {
   const X = mkPsyche(tag, { beliefs });
   X.ps.load(null, ctxOf(T0));
+  // his walks are as familiar as home (he takes them most days): the choice is about his ankle and what he believes, not
+  // about one option looking new (the act tokens are the ones the body's activityStart produces: core/placekey.mjs)
+  for (let i = 0; i < 12; i++) for (const [kind, place] of [['park', 'Sakura Linear Park'], ['river', 'the riverside'], ['stroll', 'Pokedex-RL']]) X.ps.onEvent({ type: 'activityStart', t: T0 + 0.1 + i * 0.1, kind, place, text: `${kind} — ${place}` }, ctxOf(T0 + 0.1 + i * 0.1));
   run(X.ps, T0, T0 + 1.5, {});
   const opts = [{ id: 'home', kind: 'home', label: 'Go home and rest', minutes: 10 }, { id: 'park:Sakura Linear Park', kind: 'park', label: 'Walk in Sakura Linear Park', minutes: 14 },
     { id: 'river', kind: 'river', label: 'Walk along the river', minutes: 16 }, { id: 'visit:Pokedex-RL', kind: 'visit', label: 'Look around "Pokedex-RL"', minutes: 12 }];

@@ -12,6 +12,7 @@
 import { CONFIG } from './config.mjs';
 import { clamp, num, relax, r3, r4, ringPush, keywords, jaccard, kindOf, clip } from './util.mjs';
 import { beliefPart } from './beliefs.mjs';
+import { actKey, placeKey, rekeyToken } from '../core/placekey.mjs';
 
 export function seedDrives({ t, social = 0.5, boredom = 0.5, meaning = 0.6 }) {
   return {
@@ -23,8 +24,50 @@ export function seedDrives({ t, social = 0.5, boredom = 0.5, meaning = 0.6 }) {
     rep: 0.58,             // repetition index (forensics: plans overlap 0.54–0.62 with the previous day)
     repSeries: [],         // [day, rep]
     novel: [],             // recent novel experiences {t, tok, f}
+    nd: { day: Math.floor(t / 24) + 1, seen: [], novel: 0 },   // today's experience tokens (the novelty share)
+    novSeries: [],         // [day, share, novel, seen] — the daily novelty share, 52 weeks
+    keyV: 2,               // tokens keyed through core/placekey.mjs
     lastT: t,
   };
+}
+
+/** The daily novelty share counts what he did, where, and with whom — not event types, topics or himself. */
+const SHARE_TOK = /^(act|place|p):/;
+const SELF_TOK = /^p:takeshi( moriyama)?$/;
+function noteShare(D, tok, f, t) {
+  if (!SHARE_TOK.test(tok) || SELF_TOK.test(tok)) return;
+  const day = Math.floor(t / 24) + 1;
+  if (!D.nd || D.nd.day !== day) {
+    // an event of the new day before the tick that closes the old one: the old day's share is recorded first
+    if (D.nd && D.nd.day < day && D.nd.seen.length) pushShare(D, D.nd);
+    if (!D.nd || D.nd.day < day) D.nd = { day, seen: [], novel: 0 };
+    else return;   // a late event of a day already closed
+  }
+  if (D.nd.seen.includes(tok) || D.nd.seen.length >= CONFIG.drives.shareCap) return;
+  D.nd.seen.push(tok);
+  if (f < CONFIG.drives.novelBelow) D.nd.novel++;
+}
+
+function pushShare(D, nd) { ringPush(D.novSeries || (D.novSeries = []), [nd.day, r3(nd.novel / nd.seen.length), nd.novel, nd.seen.length], CONFIG.drives.shareDays); }
+
+/** Old saved familiarity keyed by raw names ('place:Kissa Komorebi', 'act:stroll@x'): re-keyed once through the shared
+ *  normaliser, exposures of tokens that now coincide merged (decayed to the later one). Idempotent (D.keyV). */
+export function rekeyDrives(D) {
+  if (!D || D.keyV === 2) return D;
+  const half = famHalfH(), fam = {};
+  for (const [k, v] of Object.entries(D.fam || {})) {
+    const nk = rekeyToken(k), e = fam[nk];
+    if (!e) { fam[nk] = [v[0], v[1]]; continue; }
+    const tl = Math.max(e[1], v[1]);
+    fam[nk] = [r3(e[0] * Math.pow(0.5, (tl - e[1]) / half) + v[0] * Math.pow(0.5, (tl - v[1]) / half)), tl];
+  }
+  D.fam = fam;
+  if (D.sig?.tok) D.sig.tok = [...new Set(D.sig.tok.map(rekeyToken))];
+  D.sigs = (D.sigs || []).map(([d, toks]) => [d, [...new Set(toks.map(rekeyToken))].sort()]);
+  if (!D.nd) D.nd = { day: D.sig?.day || 1, seen: [], novel: 0 };
+  if (!Array.isArray(D.novSeries)) D.novSeries = [];
+  D.keyV = 2;
+  return D;
 }
 
 const famHalfH = () => CONFIG.drives.familiarityHalfDays * 24;
@@ -39,12 +82,13 @@ export function familiarity(D, tok, t) {
 }
 
 /** Register an experience token (act:kind@place, place:X, p:person, topic:word). Returns its prior familiarity. */
-export function experience(D, tok, t, { novelty = true } = {}) {
+export function experience(D, tok, t, { novelty = true, share = true } = {}) {
   if (!tok) return 1;
   const f = familiarity(D, tok, t);
   const e = D.fam[tok];
   const n = e ? e[0] * Math.pow(0.5, Math.max(0, t - e[1]) / famHalfH()) : 0;
   D.fam[tok] = [r3(n + 1), r3(t)];
+  if (share) noteShare(D, tok, f, t);
   if (!D.sig.tok.includes(tok) && D.sig.tok.length < CONFIG.drives.sigCap) D.sig.tok.push(tok);
   if (novelty && f < 0.35 && !tok.startsWith('topic:')) {
     D.boredom = clamp(D.boredom - CONFIG.drives.noveltyRelief * (1 - f));
@@ -71,6 +115,24 @@ export function closeDay(D, day) {
     ringPush(D.repSeries, [today[0], D.rep], 400);
   }
   D.sig = { day, tok: [] };
+  // the novelty share of the day that closed: first-ever or unfamiliar (familiarity < novelBelow) among what he did
+  const nd = D.nd;
+  if (nd && nd.day < day && nd.seen.length) pushShare(D, nd);
+  if (!nd || nd.day < day) D.nd = { day, seen: [], novel: 0 };
+}
+
+/** Weekly novelty share (novel tokens / all tokens over each 7-day block, oldest first), from the daily series. */
+export function noveltyWeekly(D, weeks = 52) {
+  const s = D.novSeries || [], out = [];
+  if (!s.length) return out;
+  const last = s[s.length - 1][0];
+  for (let w = weeks - 1; w >= 0; w--) {
+    const to = last - 7 * w, from = to - 6;
+    let n = 0, m = 0, days = 0;
+    for (const r of s) if (r[0] >= from && r[0] <= to) { n += r[2]; m += r[3]; days++; }
+    if (days) out.push([from, r3(n / Math.max(1, m)), n, m, days]);
+  }
+  return out;
 }
 
 export function tickDrives(D, t, dt, env, P) {
@@ -140,11 +202,19 @@ export const AFFORD = {
 export const OUTDOOR = new Set(['park', 'river', 'garden', 'beach', 'shrine', 'square', 'bench', 'walk', 'yatai']);
 const SOCIAL_KINDS = new Set(['call', 'chat', 'visit:person', 'meet']);
 
+// kinds that happen where he stands: their id suffix names a person or a thing, never a place
+const NO_PLACE = new Set(['call', 'message', 'answer', 'medicine', 'callInSick', 'ambulance', 'shift', 'look', 'smoke', 'phone', 'paybill', 'pension']);
+// where the body does a plain option (abstract-body placeName): the same place its activityStart will name
+const KIND_PLACE = { home: 'home', sleep: 'home', rest: 'home', park: 'Sakura Linear Park', shrine: 'the shrine on the hill', garden: 'the koi garden', river: 'the riverside', square: 'the central square', beach: 'the beach', work: 'Ramen Hoshi' };
+/** The workplace the body names for 'work' (psyche sets it from his job at seeding). */
+export function setWorkPlace(name) { if (name) KIND_PLACE.work = String(name); }
 export function optionTokens(o) {
   const k = kindOf(o);
-  const place = o.place || (String(o.id || '').includes(':') ? String(o.id).split(':').slice(1).join(':') : '');
-  return { k, place, act: `act:${k}@${place || '-'}`, placeTok: place ? `place:${place}` : null };
+  const raw = o.place || o.life?.place || (!NO_PLACE.has(k) && String(o.id || '').includes(':') ? String(o.id).split(':').slice(1).join(':') : '') || (NO_PLACE.has(k) ? '' : KIND_PLACE[k] || '');
+  const place = placeKey(raw);
+  return { k, place, act: actKey(k, place), placeTok: place ? `place:${place}` : null };
 }
+export { placeKey, actKey };
 
 /**
  * valueOf(option, ctx, psy) → { id, value, parts, why[] }
