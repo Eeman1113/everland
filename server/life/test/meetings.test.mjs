@@ -233,6 +233,21 @@ const heFree = (W, t, c = null) => !busyAt(W.S, 'takeshi', t, c || W.S.st.commit
   ok(sorry >= 1, `someone who forgot sends word afterwards (${sorry} of 4: "I'm so sorry — I completely forgot about …")`);
 }
 
+// ---------------------------------------------------------------- rain: a walk goes indoors rather than off
+{
+  let moved = 0, off = 0, n = 0;
+  for (let k = 0; k < 6; k++) {
+    const W = world(`rain${k}`); const d = bothWork(W, 'n35', dayOf(W.t) + 1 + k); W.at(d, 12); W.goWork();
+    const c = W.talk('n35', [[true, "Let's take a walk by the river later?"], [false, 'Sure!']]).made[0];
+    if (!c) continue; n++;
+    W.S.weatherAt = () => 'rain';
+    W.advance(c.when.t - W.t - 0.5);
+    if (c.what === 'tea' && /instead of a walk/.test(c.label) && !c.outdoor) moved++;
+    else if (W.S.st.commitments.recent.some((x) => x.id === c.id && /rain/.test(x.reason || ''))) off++;
+  }
+  ok(n >= 4 && moved >= 1 && moved + off <= n, `in the rain a walk becomes tea indoors (${moved} of ${n}; ${off} called off, the rest kept the walk)`);
+}
+
 // ---------------------------------------------------------------- 6. pronouns in "I'll let you know" / "I'll tell him"
 {
   const W = world('pron'); W.at(dayOf(W.t) + 1, 12);

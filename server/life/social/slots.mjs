@@ -178,7 +178,8 @@ function fit(S, { who, durH, when, where, now, placeAt = null, skip = null, pos 
   // the reason is what kept it from the quarter hour before the one found (the constraint that decided it: "Lena works
   // until 21:00", not the first of several clashes at the time that was said)
   const prev = found - SLOTS.step >= lo ? clashAt(S, who, found - SLOTS.step, durH, at(found - SLOTS.step), now, { skip, pos }) : null;
-  const why = (found > when.t ? prev : null) || c0 || prev;
+  // (on the same day; a move to another day is explained by what was wrong with the time that was said)
+  const why = found > when.t && dayOf(found) === dayOf(when.t) ? prev || c0 : c0 || prev;
   return { t: found, where: at(found), clash: c0, moved: { fromT: when.t, why: why?.why || null, pid: why?.pid || null, kind: why?.kind || null, first: c0?.why || null } };
 }
 

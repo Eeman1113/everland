@@ -315,7 +315,17 @@ function decide(S, c, pid, now) {
     if (better && S.rng.draw(0.5, ...key('better'))) { decision = 'break'; reason = `a better offer (${S.reg.first(better.with)})`; notice = S.rng.draw(A * C, ...key('notice2')); causes.push(better.ev || { cond: 'betterOffer', with: better.with }); }
   }
   if (decision === 'honour' && c.outdoor && (S.weatherAt?.(t0) === 'rain' || S.weatherAt?.(t0) === 'storm')) {
-    if (S.rng.draw(0.6, ...key('rain'))) { decision = 'break'; reason = 'rain'; notice = true; causes.push({ cond: 'weather', value: 'rain' }); }
+    if (S.rng.draw(0.6, ...key('rain'))) {
+      // rain: a walk becomes tea indoors at the same hour when a place is open (and the one who decides says so), else off
+      const alt = defaultWhere(S, ACTIVITIES.find((a) => a.key === 'tea'), t0);
+      if (alt?.placeId && !closedAt(S, alt, t0) && !closedAt(S, alt, t1 - 0.01)) {
+        const from = c.where.name;
+        Object.assign(c, { what: 'tea', label: `tea instead of ${c.label}`, outdoor: false, where: { ...alt, from: 'rain' } });
+        c.history.push({ t: r2(now), change: 'indoors', from, to: alt.name, why: 'rain' });
+        extra = `rain: ${alt.name} instead of ${from}`; causes.push({ cond: 'weather', value: 'rain' });
+        if (p.contact?.line || p.contact?.phone) sendMessage(S, pid, c, `It's raining — tea at ${alt.name} instead, same time?`, now, causes);
+      } else { decision = 'break'; reason = 'rain'; notice = true; causes.push({ cond: 'weather', value: 'rain' }); }
+    }
   }
   if (decision === 'honour') {
     // a plan is easy to forget when it was vague, less when it was said twice, and hard to forget when they spent the
@@ -341,6 +351,7 @@ function decide(S, c, pid, now) {
     S.relDelta(pid, COMMIT.feelings.cancelledNotice, `${S.reg.first(pid)} cancelled ${c.label} (${reason})`, ev);
   }
 }
+function sendMessage(S, pid, c, text, now, causes) { try { S.sendMessage(pid, 'takeshi', text, 'plan change', now, causes.filter((x) => typeof x === 'string')); } catch { /* the plan stands either way */ } }
 function reschedule(S, c, pid, now, ev) {
   const when = { ...c.when, t: r2(c.when.t + 24), phrase: 'the next day, same time' };
   makeCommitment(S, { who: c.who, act: ACTIVITIES.find((a) => a.key === c.what), when, where: c.where, now, by: pid, quote: [`${S.reg.first(pid)}: let's do it tomorrow instead, it's raining`], origin: ev });
