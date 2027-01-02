@@ -396,7 +396,7 @@ function serveStatic(req, res) {
   if (!st.isFile()) return false;
   const ext = path.extname(file).toLowerCase();
   res.writeHead(200, { 'content-type': MIME[ext] || 'application/octet-stream', 'content-length': st.size,
-    'cache-control': ext === '.html' ? 'no-cache' : rel.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600' });
+    'cache-control': ext === '.html' || rel.startsWith('/lifelog/') ? 'no-cache' : rel.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600' }); // lifelog modules aren't hashed: always revalidate
   if (req.method === 'HEAD') return res.end(), true;
   fs.createReadStream(file).pipe(res);
   return true;
