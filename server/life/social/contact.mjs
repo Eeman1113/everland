@@ -183,12 +183,13 @@ export function tickPhone(S, ctx) {
   const now = ctx.t, ph = S.st.phone;
   while (ph.pending.length && ph.pending[0].t <= now) {
     const c = ph.pending.shift();
-    if (c.reply) { sendMessage(S, c.from, 'takeshi', c.text, 'reply', now, c.causes || []); continue; }
+    if (c.reply) { const m = sendMessage(S, c.from, 'takeshi', c.text, c.action ? 'check in' : 'reply', now, c.causes || []); if (c.action) S.contactHappened?.(c, m.ev, now); continue; }
     if (now - c.t > 2) { c.t = now; }
     const id = `call${dayOf(now)}-${++ph.seq}`;
     const ev = S.emit({ type: 'call', t: now, actors: [c.from, 'takeshi'], causes: c.causes, perceived: true, effects: { id, from: c.from, to: 'takeshi', intent: c.intent, status: 'ringing' }, text: `${S.reg.displayName(c.from)} is calling Takeshi (${c.intent})` });
     ph.ringing = { id, from: c.from, t: r2(now), intent: c.intent, topic: c.topic, urgent: c.urgent, ev };
     S.st.stats.callsIn++;
+    if (c.action) S.contactHappened?.(c, ev, now);   // a call someone promised in a conversation (actions.mjs)
   }
   const r = ph.ringing;
   if (r && now >= r.t + CONTACT.ringH) resolveRing(S, ctx, null);

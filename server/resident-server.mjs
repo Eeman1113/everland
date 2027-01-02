@@ -204,13 +204,14 @@ function makeFake() {
       } else if (t.startsWith('remember what I did')) json = { summary: 'Worked my shifts, went home, slept a lot.', moments: [], extra_spent: 800, people: [], where_now: 'home', needs: { hunger: 0.5, energy: 0.6, social: 0.5, fun: 0.4 }, thought: 'Where did the time go?' };
       else if (t.startsWith('say something')) json = { thought: 'say hi', say: pick(['Evening! Busy one today, huh?', 'Cold one today, yo.', 'Morning. Same as ever?']) };
       else if (t.startsWith('reply')) {
-        json = { thought: 'nice', say: pick(['Ha, true. I should get back to it though.', "Sounds good — let's do that.", 'Sure, see you then, yo.']), feeling_change: 0.2, learned: 'They like old records too.' };
+        // offers and claims from his real log (2026-12-29 … 2027-01-02), so the action registry and the gate are exercised
+        json = { thought: pick(['nice', 'nice', 'Omar brought me soup yesterday; kind of him.', 'My ankle throbs, but this helps.']), say: pick(['Ha, true. I should get back to it though.', "Sounds good — let's do that.", 'Sure, see you then, yo.', 'Thanks again for that melon, yo.', "I'll call you tonight, okay?", "Thanks, that'd be great."]), feeling_change: 0.2, learned: 'They like old records too.' };
         if (/"plans":/.test(u)) {
           const tr = (u.match(/## Talking with[^\n]*\n([\s\S]*?)\n\n## Task/) || [])[1] || '';
           const q = (tr.split('\n').map((l) => l.replace(/^[^:]+: /, '')).find((l) => /\b(tomorrow|tonight|at \d|o'clock|next|coffee|tea|takoyaki|drink|dinner|lunch)\b/i.test(l)) || '').trim();
           json.plans = q.length >= 6 ? [{ quote: q, what: (q.match(/coffee|tea|takoyaki|drink|dinner|lunch/i) || ['meet'])[0], when: (q.match(/tomorrow|tonight|at \d+|next \w+/i) || ['soon'])[0], where: null, agreed: true }] : [];
         }
-      } else if (t === 'npcOpener') json = { say: pick(['Hey, got a minute?', 'Takeshi! Coffee tomorrow at 10?', 'Did you hear? The fish shop is closing early this week.']) };
+      } else if (t === 'npcOpener') json = { say: pick(['Hey, got a minute?', 'Takeshi! Coffee tomorrow at 10?', 'Did you hear? The fish shop is closing early this week.', "Ankle still bad? I'll bring some easy udon soup after my shift.", "I'll call you tonight to see how the ankle is.", 'Let me walk you to the clinic tomorrow morning.']) };
       else if (t === 'npcLife') json = { note: 'A steady day at work; I was tired by the end.', mood: 'tired', mood_shift: -0.05, takeshi_feeling_shift: 0, tell: null };
       else if (t.startsWith('check these spans')) {
         // the grounding gate's adjudication: one verdict per numbered span, from the prompt itself. A span with an
@@ -220,7 +221,7 @@ function makeFake() {
           : { n: +m[1], span: m[2], kind: m[3], verdict: 'unverifiable', fix: null, refersTo: null, evidence: null, reason: 'dry run', confidence: 0.4 })) };
       }
       else if (t === 'chapter') json = { title: 'A quiet stretch', summary: 'I worked my shifts at the counter and kept to my small routines. Some days were long, some were short. I cooked a little more at home, walked by the river when the weather allowed, and talked with the people I work with. Nothing dramatic happened, and that was its own kind of comfort for me in this town.', turning_points: [], people: [], places: [] };
-      else json = { say: pick(['Oh, hi! Yeah, it never stops today.', 'Ha, same old. You?', 'See you around!']) };
+      else json = { say: pick(['Oh, hi! Yeah, it never stops today.', 'Ha, same old. You?', 'See you around!', "Sure! I'll drop off some mikan tomorrow evening.", "Here, take my umbrella, it's pouring.", "Rest up, and I'll let Mom know you're okay.", "I can help you carry the groceries after work.", 'Sounds good. My treat.', "Here's a bag of mikan for you, my aunt sent a box."]) };
       return { ok: true, content: JSON.stringify(json), json, model: 'dry', key: 'fake' };
     },
   };

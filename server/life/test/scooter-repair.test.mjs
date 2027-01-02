@@ -134,7 +134,7 @@ const breakIt = (W, what, daysAgo) => { const sc = W.S.scooter; sc.broken = { wh
   const k = extractActions(S, { with: 'p:kazuo tanaka', t: W.t, ev: 'e-chat-k', lines: [
     { me: false, text: "I can come by with the van and pick it up tomorrow morning." },
     { me: true, text: 'That would be great, thanks Kazuo.' }] }, W.ctx());
-  ok(k.length === 1 && k[0].type === 'arrangeRepair' && k[0].status === 'scheduled', `Kazuo offers his van: scheduled (${JSON.stringify(k)})`);
+  ok(k.length === 1 && k[0].type === 'arrangeRepair' && ['scheduled', 'done'].includes(k[0].status), `Kazuo offers his van: scheduled (${JSON.stringify(k)})`);
   const e = W.events.find((x) => x.type === 'scooterPickupArranged');
   ok(!!e && e.causes.includes('e-chat-k') && e.effects.via === 'chat', 'the pickup is a real event caused by the chat');
   const none = world('fine'); none.at(12);

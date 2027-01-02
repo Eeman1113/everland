@@ -17,7 +17,7 @@ import { INNER, ENTITIES, REL_ALIASES } from './canon.mjs';
 import { historyFromLog } from './history.mjs';
 import { seedInner, seedMiddle, dailyLives, whereabouts, THREADS, seedSchedule, LIVES } from './lives.mjs';
 import { seedTie, addHours, shiftFeeling, dailyTie, seedNN, dailyNN, trustOf, TIES } from './ties.mjs';
-import { extractActions, runAction, actionFromPlan, ACTIONS } from './actions.mjs';
+import { extractActions, runAction, actionFromPlan, ACTIONS, unattended, commitmentClosed, contactHappened, hisDeed, promisedCalls, tickActions, judgeClaims, observeActions, actionsState } from './actions.mjs';
 import { extractCommitments, tickCommitments, dueList, heAt, applyLLMPlans, llmCommitmentMessages, PLANS_SCHEMA, COMMIT, finish, whenText, makeCommitment } from './commitments.mjs';
 import { ACCEPT_RX, REFUSE_RX } from './lexicon.mjs';
 import { wantsToTalk, dailyContacts, tickPhone, resolveRing, endActiveCall, placeCall, sendMessage, scheduleCall, per, CONTACT } from './contact.mjs';
@@ -54,6 +54,11 @@ export function createSocial(deps = {}) {
     get st() { return st; }, get reg() { return reg; },
     runAction: (c, jev, now) => runAction(S, c, jev, now),
     planAction: (p, chat, ctx) => { try { return actionFromPlan(S, p, chat, ctx); } catch { return null; } },
+    unattended: (c, now) => { try { return unattended(S, c, now); } catch { return false; } },
+    onCommitmentClosed: (c, status, reason, now, causes) => { try { commitmentClosed(S, c, status, reason, now, causes); } catch { /* the record must never break a commitment */ } },
+    contactHappened: (pc, ev, now) => { try { contactHappened(S, pc, ev, now); } catch { /* idem */ } },
+    ctx: () => ctxNow,
+    wallet: () => { const w = mind()?.wallet; return Number.isFinite(w) ? w : Infinity; },
     now: () => ctxNow?.t ?? st?.lastT ?? 0,
     emit(ev) {
       if (S.silent) return null;
@@ -244,6 +249,7 @@ export function createSocial(deps = {}) {
     s.stats ||= {}; for (const k of ['npcInitiated', 'hisInitiated', 'callsIn', 'callsOut', 'msgsIn', 'msgsOut', 'chats']) s.stats[k] ||= 0; s.stats.byIntent ||= {};
     s.npcPlans ||= []; s.flags ||= {}; s.noticed ||= []; s.relDeltas ||= []; s.joint ||= []; s.network ||= [];
     s.takeshi ||= { workedDays: [], contagiousUntil: null }; s.llm ||= { asked: 0, ok: 0, fallback: 0 };
+    // schema 1 → 2 of the action record (actions.mjs): proposals, pending work, his intents, deeds; old records kept
     return s;
   }
 
@@ -396,10 +402,13 @@ export function createSocial(deps = {}) {
       }
     }
     const res = extractCommitments(S, { with: pid, lines, t: now, ev: c.ev, initiator: c.initiator }, ctx || { t: now });
-    // what was said becomes something that happens (actions.mjs: a friend's look at the scooter, Kazuo's van, "I'll ring Kazuo")
-    let acts = []; try { acts = extractActions(S, { with: pid, lines, t: now, ev: c.ev }, ctx || { t: now }); } catch { acts = []; }
+    // what was said becomes something that happens (actions.mjs: soup brought round, an umbrella lent, a call to check on
+    // him, a friend's look at the scooter, Kazuo's van, "my treat", "I'll let Mom know"); the outings above count too
+    let acts = []; try { acts = extractActions(S, { with: pid, lines, t: now, ev: c.ev, atWork: c.atWork, made: res.made, confirmed: res.confirmed }, ctx || { t: now }); } catch (e) { acts = []; actionError(e, 'extract'); }
     st.lastChat = { with: pid, t: r2(now), initiator: c.initiator, intent: c.intent || null, made: res.made.map((x) => x.id), confirmed: res.confirmed.map((x) => x.id), proposals: res.proposals, actions: acts.map((a) => `${a.type}: ${a.status}`) };
   }
+  /** An error in the action registry never breaks a conversation; it is counted for the observer (actions.errors). */
+  function actionError(e, where) { const A = actionsState(S); A.errors = (A.errors || 0) + 1; A.lastError = { where, t: r2(S.now()), msg: String(e?.stack || e?.message || e).slice(0, 300) }; }
   const overlap = (a, b) => { const w = String(b).toLowerCase().match(/[a-z]{5,}/g) || []; return w.filter((x) => a.includes(x)).length >= 2; };
 
   // ------------------------------------------------------------------ the module
@@ -411,6 +420,7 @@ export function createSocial(deps = {}) {
       ctxNow = ctx || null;
       if (saved && saved.schema) { st = migrate(saved); S.t0 = st.seededAt; buildRegistry(); }
       else seed(ctx);
+      actionsState(S);
       for (const pid of Object.keys(st.inner)) st.inner[pid].memory ||= { episodes: [] };
     },
     serialize() { st.registry = reg.persisted(); return st; },
@@ -429,6 +439,7 @@ export function createSocial(deps = {}) {
       if (nTarget > st.lastNight) { nightly(nTarget); st.lastNight = nTarget; }
       tickPhone(S, ctx);
       tickCommitments(S, ctx);
+      try { tickActions(S, ctx); } catch (e) { actionError(e, 'tick'); }   // the action record must never stop the people's day
       if (st.joint.length && st.joint[0].until < t - 1) st.joint = st.joint.filter((j) => j.until >= t - 1);
       st.noticed = st.noticed.filter((n) => t - n.t < cfg.noticedKeepH);
       refreshOverrides(t);
@@ -448,6 +459,7 @@ export function createSocial(deps = {}) {
           st.chat = { with: pid, t: r2(now), lines: [], initiator, intent: ev.intent || pend?.intent || null, topic: pend?.topic || null, commitment: pend?.commitment || null, bonenkai: pend?.bonenkai || null, atWork: ctx?.activity?.kind === 'work', ev: ev.id || null };
           st.pendingInit = null;
           st.stats.chats++;
+          try { hisDeed(S, 'chat', pid, now, ev.id || null); } catch { /* a promise to tell them is kept in person */ }
           if (initiator === 'npc') { st.stats.npcInitiated++; st.lastInitiated[pid] = now; st.lastInitiated.global = now; st.stats.byIntent[st.chat.intent || 'chat'] = (st.stats.byIntent[st.chat.intent || 'chat'] || 0) + 1; }
           else st.stats.hisInitiated++;
           break;
@@ -511,10 +523,11 @@ export function createSocial(deps = {}) {
       const awake = a.kind !== 'sleep', h = hourOf(now);
       if (st.phone.ringing) out.push({ id: `answer:${st.phone.ringing.from}`, kind: 'phone', label: `Answer the phone (${reg.first(st.phone.ringing.from)})`, minutes: 10 });
       if (awake && !st.phone.active && h >= 7 && h < 22.5) {
+        const promised = new Set(promisedCalls(S, now));   // "I'll call you tonight": his own word (actions.mjs)
         for (const [pid, tie] of Object.entries(st.ties)) {
           const p = reg.get(pid); if (!p || p.kind === 'offisland' && !p.contact?.line) continue;
           const missed = per(S, pid).missed.filter((m) => !m.returned).length;
-          if (p.contact?.phone && (tie.closeness >= 3 || tie.kin || missed)) out.push({ id: `call:${pid}`, kind: 'call', label: `Call ${reg.displayName(pid)}${missed ? ` (${missed} missed call${missed > 1 ? 's' : ''})` : ''}`, minutes: pid === 'p:keiko moriyama' ? 20 : 8 });
+          if (p.contact?.phone && (tie.closeness >= 3 || tie.kin || missed || promised.has(pid))) out.push({ id: `call:${pid}`, kind: 'call', label: `Call ${reg.displayName(pid)}${missed ? ` (${missed} missed call${missed > 1 ? 's' : ''})` : ''}${promised.has(pid) ? ' (I said I would)' : ''}`, minutes: pid === 'p:keiko moriyama' ? 20 : 8, ...(promised.has(pid) ? { urgency: 1, promised: true } : {}) });
           if (p.contact?.line && (tie.closeness >= 3 || tie.kin)) out.push({ id: `message:${pid}`, kind: 'message', label: `Send ${reg.first(pid)} a LINE message`, minutes: 3 });
         }
       }
@@ -539,7 +552,7 @@ export function createSocial(deps = {}) {
       ctxNow = ctx;
       const [kind, arg] = [option.id.split(':')[0], option.id.slice(option.id.indexOf(':') + 1)];
       if (kind === 'answer') { const ok = resolveRing(S, ctx, true); return ok ? { minutes: Math.round((st.phone.active.until - st.phone.active.t) * 60) } : null; }
-      if (kind === 'call') { const m = placeCall(S, reg.canonId(arg), ctx); return { minutes: m ?? 1 }; }
+      if (kind === 'call') { const m = placeCall(S, reg.canonId(arg), ctx); try { hisDeed(S, 'call', reg.canonId(arg), ctx.t); } catch { /* idem */ } return { minutes: m ?? 1 }; }
       if (kind === 'message') return { minutes: 3 };
       if (kind === 'visit') { st.activeOption = { kind: 'visit', person: reg.canonId(arg), t: r2(ctx.t) }; return { minutes: option.minutes || 75 }; }
       if (kind === 'meet') { const c = st.commitments.open.find((x) => x.id === arg); if (!c) return null; st.activeOption = { kind: 'meet', commitment: c.id, t: r2(ctx.t) }; return { minutes: c.minutes }; }
@@ -553,7 +566,8 @@ export function createSocial(deps = {}) {
       if (kind === 'call' || kind === 'answer') endActiveCall(S, now);
       if (kind === 'message') {
         const text = option.text || 'Hey — how are things?';
-        sendMessage(S, ME, pid, text, option.intent || 'check in', now);
+        const sent = sendMessage(S, ME, pid, text, option.intent || 'check in', now);
+        try { hisDeed(S, 'message', pid, now, sent?.ev || null); } catch { /* idem */ }
         addHours(S, S.tie(pid), 'message', 1, now, null);
         const p = reg.get(pid), w = whereabouts(S, pid, now + 0.5);
         const delay = w.state === 'work' ? 3 + rng.u('social', 'reply', pid, Math.floor(now)) * 4 : 0.3 + rng.u('social', 'reply', pid, Math.floor(now)) * 1.5;
@@ -582,7 +596,7 @@ export function createSocial(deps = {}) {
       return {
         t: st.lastT, seededAt: st.seededAt, people, inner: st.inner, middle: st.middle, ties, nn: st.nn,
         commitments: { open: cs.open, recent: cs.recent, stats: s, followThrough: resolved ? r2((s.kept || 0) / resolved) : null, seededPast: cs.seededPast },
-        phone: st.phone, news: st.news, network: st.network, actions: st.actions || { recent: [], stats: {} }, actionTypes: Object.keys(ACTIONS),
+        phone: st.phone, news: st.news, network: st.network, actions: observeActions(S), actionTypes: Object.keys(ACTIONS),
         contact: { ...st.stats, npcShare: st.stats.chats ? r2(st.stats.npcInitiated / st.stats.chats) : null },
         renames: st.renames, entities: ENTITIES, relMap: st.evidence.relMap, mentions: st.evidence.mentions, llm: st.llm,
       };
@@ -621,6 +635,8 @@ export function createSocial(deps = {}) {
     answerCall: (yes, ctx) => resolveRing(S, ctx || ctxNow, yes),
     drainRelDeltas() { const d = st?.relDeltas || []; if (st) st.relDeltas = []; return d; },
     lastChat: () => st?.lastChat || null,
+    /** The grounding gate asks: did the deeds this sentence claims happen? (actions.judgeClaims) */
+    judgeClaims: (sentence, ctx) => (st ? judgeClaims(S, sentence, ctx || {}) : []),
     contagiousAround(ctx) { return ['n6', 'n35', 'n67', 'p:mr. sato'].filter((pid) => { const h = S.healthOf(pid); return h?.status === 'sick' && h.contagiousUntil > ctx.t && ['work', 'break'].includes(whereabouts(S, pid, ctx.t).state); }).map((pid) => ({ person: pid, illness: S.healthOf(pid).illness, ev: S.healthOf(pid).ev })); },
     renameMap: () => ({ schema: 1, note: 'apply to server/town.json npcs[].name (ids unchanged); generated by social.computeRenames', renames: st?.renames || [] }),
     npcLifeSchema: NPC_LIFE_SCHEMA,

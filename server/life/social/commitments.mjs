@@ -289,6 +289,8 @@ export function tickCommitments(S, ctx) {
     const others = Object.keys(c.npc), here = others.filter((pid) => c.npc[pid].decision === 'honour' && c.npc[pid].present);
     const ready = others.length > 1 ? here.length >= 1 && others.every((pid) => c.npc[pid].decision) : here.length === others.length;
     if (inWin && c.he.present && ready) { keep(S, c, now); continue; }
+    // something brought to his door (actions.mjs) and nobody answers: after half an hour it is left there, at the time
+    if (c.action && inWin && !c.he.present && ready && now >= c.when.t + 0.5 && S.unattended?.(c, now)) { finish(S, c, 'kept', 'left at his door (he was out)', now, []); continue; }
     if (now > c.when.t + c.when.window) {
       const honoured = Object.keys(c.npc).filter((pid) => c.npc[pid].decision === 'honour');
       const broke = Object.keys(c.npc).filter((pid) => c.npc[pid].decision === 'break');
@@ -317,7 +319,7 @@ function keep(S, c, now) {
     S.relDelta(pid, COMMIT.feelings.keptHis, `${c.label} with ${S.reg.first(pid)} happened`, jev);
     S.remember(pid, { t: now, kind: 'joint', what: `${c.label} together at ${c.where.name}`, feel: 1, ev: jev });
   }
-  if (c.action) S.runAction?.(c, jev, now);   // a plan that was an action (actions.mjs): its effect, caused by the meeting
+  if (c.action || c.attached?.length) S.runAction?.(c, jev, now);   // a plan that was an action (actions.mjs): its effect, caused by the meeting
   const absent = Object.keys(c.npc).filter((pid) => !others.includes(pid));
   finish(S, c, 'kept', `${others.length > 1 || absent.length ? `${others.length + 1} came${absent.length ? `; ${absent.map((p) => `${S.reg.first(p)} couldn't (${c.npc[p].reason})`).join(', ')}` : ''}` : 'both came'}${late(c, now) ? ' (he was a little late)' : ''}`, now, [jev]);
 }
@@ -364,6 +366,7 @@ export function finish(S, c, status, reason, now, causes = []) {
   st.stats.byReason[rk] = (st.stats.byReason[rk] || 0) + 1;
   if (status !== 'kept' && !causes.length) S.emit({ type: 'commitment', t: now, actors: c.who, causes: [c.origin].filter(Boolean), effects: { id: c.id, status, reason }, perceived: 'partial', text: `${c.label} (${whenText(c)}) — ${status}: ${reason}` });
   st.open = st.open.filter((x) => x !== c);
+  S.onCommitmentClosed?.(c, status, reason, now, causes);   // a proposal behind it (actions.mjs) that did not happen failed
   S.archive('commitment', c);
   st.recent.push({ id: c.id, who: c.who, what: c.what, label: c.label, when: { t: c.when.t, phrase: c.when.phrase, vague: c.when.vague }, where: { name: c.where.name, placeId: c.where.placeId, home: c.where.home }, by: c.by, madeAt: c.madeAt, status, reason, closedAt: c.closedAt, confirmations: c.confirmations, seeded: !!c.seeded, quote: c.quote?.[0], npc: Object.fromEntries(Object.entries(c.npc).map(([k, v]) => [k, { decision: v.decision, reason: v.reason, extra: v.extra || undefined, present: v.present }])), he: c.he });
   if (st.recent.length > COMMIT.keepRecent) st.recent.shift();
