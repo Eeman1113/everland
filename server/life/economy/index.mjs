@@ -1044,7 +1044,8 @@ export function createEconomy(deps = {}) {
         const kinds = new Set(slip.payAt);
         const pred = (p) => kinds.has(p.kind) && (p.services?.billPay || p.kind === 'workshop');
         const urgency = slipUrgency(slip, t);
-        for (const p of nearestWith(pos, t, pred, 1)) add({ id: `paybill:${p.id}:${slip.id}`, kind: 'errand', label: `Pay the ${b2s(slip)} (${yen(slip.amount)}, ${t > slip.dueT ? `overdue since ${shortDate(slip.due)}` : `due ${shortDate(slip.due)}`}) at ${p.name}`, minutes: 8, place: p.name, pos: { x: p.x, z: p.z }, urgency, billEv: slip.ev || null, due: slip.due, reminders: slip.remindSeen || 0 });
+        // the two nearest open places that take it (the host drops one he would reach only after it shuts)
+        for (const p of nearestWith(pos, t, pred, 2)) add({ id: `paybill:${p.id}:${slip.id}`, kind: 'errand', label: `Pay the ${b2s(slip)} (${yen(slip.amount)}, ${t > slip.dueT ? `overdue since ${shortDate(slip.due)}` : `due ${shortDate(slip.due)}`}) at ${p.name}`, minutes: 8, place: p.name, pos: { x: p.x, z: p.z }, urgency, billEv: slip.ev || null, due: slip.due, reminders: slip.remindSeen || 0 });
       }
       // update the bankbook (counter or ATM) when his picture of the account is old
       if ((t - st.belief.t) / 24 > 30 || st.payroll.payslips.some((s) => s.handed && s.t > st.belief.t)) {

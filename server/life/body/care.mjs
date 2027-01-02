@@ -480,7 +480,12 @@ export const careMethods = {
     if (has('heat', 0.2)) why.ride.push('dizzy from heat');
     let sys = 0; for (const c of st.conds) if (CONDS[c.id].type !== 'injury' && c.phase !== 'incubating') sys = Math.max(sys, c.sev);
     const leg = this._legPain(), legFrac = frac(/ankle|knee|foot|hip/);
-    const speedMul = r2(clamp((1 - 0.05 * leg) * (legFrac ? 0.5 : 1) * (1 - 0.15 * this.fatigue()) * (1 - 0.3 * sys) * (1 - 0.003 * Math.max(0, fx.effectiveAge - 50)), 0.25, 1));
+    // walking pace: a sore ankle or knee (a sprain, a bruise) slows a person to ~60–80 % of their pace, never to a crawl;
+    // only a broken leg (crutches) halves it and can bring it down to a quarter with fever and exhaustion on top
+    // (gait studies: antalgic gait 0.6–0.8 × comfortable speed; crutch gait ≈ 0.4–0.5 ×). Tiredness and illness shave a
+    // little more; the floor without a fracture is half his pace.
+    const legMul = legFrac ? 0.5 : Math.max(0.6, 1 - 0.04 * leg);
+    const speedMul = r2(clamp(legMul * (1 - 0.1 * this.fatigue()) * (1 - 0.3 * sys) * (1 - 0.003 * Math.max(0, fx.effectiveAge - 50)), legFrac ? 0.25 : 0.5, 1));
     const appetiteMul = r2(clamp(1 - 0.6 * sys - (has('gastro') ? 0.5 : 0) - 0.4 * this._sevOf('hangover'), 0.1, 1.2));
     const sleepNeedMul = r2(this._sleepNeed() / this.cfg.sleepNeedH);
     const conscious = this.isConscious();

@@ -67,7 +67,21 @@ export const TRAVEL = {
     3: { loop: false, length: 383.0, trams: 1, s: { 't3-koen': 17, 't3-kawabe': 73.8, 't3-writers': 87.8, 't3-south': 182.5, 't3-civic': 238.4, 't3-shimin': 318.2, 't3-minato': 378 } },
   },
   MIN_TRIP: 1, MAX_TRIP: 24 * 60, NEAR_M: 1.5,
+  // the last hour he would still arrive somewhere to do something (not home), and when the town's plain places shut
+  LATE_ARRIVE_H: 23, EARLY_H: 5, CLOSE_H: { eat: 22.5, cafe: 20, shop: 20.5, yatai: 23 },
 };
+// kinds whose trip may end late or cross the night: going home, to bed, staying, the shift, a promise, care
+const NIGHT_OK = new Set(['home', 'sleep', 'stay', 'work', 'rest', 'meet', 'ambulance', 'hospital', 'answer', 'call', 'message', 'medicine', 'callInSick', 'think']);
+/** An option he would reach only after it has shut, in the small hours, or on another day (a trip across the night). */
+export function tooLate(kind, t, minutes) {
+  if (!(minutes > 0) || NIGHT_OK.has(kind)) return false;
+  const a = t + minutes / 60, h = ((a % 24) + 24) % 24;
+  if (Math.floor(a / 24) > Math.floor(t / 24) && h >= TRAVEL.EARLY_H) return true;    // arrives tomorrow: walked all night
+  if (h >= TRAVEL.LATE_ARRIVE_H || h < TRAVEL.EARLY_H) return true;
+  if (Math.floor((a + minutes / 60) / 24) > Math.floor(t / 24)) return true;     // the way back (about as long) would cross the night
+  const close = TRAVEL.CLOSE_H[kind];
+  return Number.isFinite(close) && h >= close;
+}
 const GAME_MIN_PER_S = 60 / SECONDS_PER_HOUR; // 2
 const TRAM_FARE = 180;
 const NEAR_M = 8;                   // "nearby" radius
@@ -797,6 +811,9 @@ export class AbstractBody {
     const seed = Math.floor(c.gameTime), far = this.buildings.filter((p) => !close.includes(p));
     for (let k = 0; k < 2 && far.length; k++) { const b = far[hashStr(seed + ':' + k) % far.length]; if (!close.includes(b)) close.push(b); }
     for (const b of close) add(`visit:${b.name}`, `Look around "${b.name}" (${b.districtName || districtName(b.x, b.z)})`, b, { kind: 'visit' });
+    // trips are physical (a 577 m walk is ~10 game hours): a place he would only reach after it has shut, or in the
+    // small hours, is not on offer (a "quick bite" that arrives at 23:30, a stroll that ends past midnight)
+    for (let i = out.length - 1; i >= 0; i--) if (tooLate(out[i].kind, c.gameTime, out[i].minutes)) out.splice(i, 1);
     if (this.life) {
       // the life's options (home, care, groceries, errands, calls, visits, meetings): a module option replaces the plain
       // one with the same id (e.g. 'shop:Marukō Supermarket' with his list, paid by the household — no browse price)

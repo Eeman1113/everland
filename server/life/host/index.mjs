@@ -26,6 +26,7 @@ import { createWander } from '../wander/index.mjs';
 export const CONFIG = {
   tickH: 0.033,                  // modules tick every ~2 game minutes (≈ 1 s real at the live pace)
   failCooldownH: 0.5,            // an option whose begin() refused is hidden this long (no tight retry loops)
+  lateArriveH: 23, earlyH: 5,    // an errand must get him there between 05:00 and 23:00 the same day (trips are physical)
   ORDER: ['economy', 'body', 'home', 'social', 'psyche', 'memory', 'wander'],   // hub registration and load order (wander seeds from memory)
   // body events written to events.jsonl (the causal record); the rest are forwarded without a record
   // (activityEnd is not recorded: it fires on every pause beat too; the next activityStart and the module's own
@@ -44,8 +45,10 @@ export const CONFIG = {
 // option id prefix (or module kind) → the kind the Mind and the abstract body use for it
 const PREFIX_KIND = { visit: 'dropby', makanai: 'eat', snack: 'eat' };
 // kinds that happen where he stands (no travel, the place does not change)
-const IN_PLACE = new Set(['call', 'message', 'answer', 'medicine', 'callInSick', 'ambulance', 'shift', 'look', 'smoke']);
+const IN_PLACE = new Set(['call', 'message', 'answer', 'medicine', 'callInSick', 'ambulance', 'shift', 'look', 'smoke', 'phone']);
 const HOME_PLACE = { kind: 'home', placeId: 'home' };
+// kinds never held back by the arrival-time check (home, bed, care, a promise, the phone)
+const NIGHT_OK = new Set(['home', 'sleep', 'rest', 'rehab', 'stretch', 'reminisce', 'meet', 'ambulance', 'hospital', 'answer', 'call', 'message', 'medicine', 'callInSick', 'phone']);
 
 const r2 = (x) => Math.round(x * 100) / 100;
 const r3 = (x) => Math.round(x * 1000) / 1000;
@@ -252,8 +255,20 @@ export function createHost({ brainDir, town, body, mind, log = () => {}, chat = 
   }
   let townExtra = null;
   function loadExtra() { try { const j = JSON.parse(fs.readFileSync(new URL('../data/places-extra.json', import.meta.url), 'utf8')); return Array.isArray(j) ? j : j.places || []; } catch { return []; } }
-  function placeOfId(id) { return (town.places || []).find((p) => p.id === id || p.name === id) || (townExtra ||= loadExtra()).find((p) => p.id === id || p.name === id) || null; }
+  function placeOfId(id) { return (town.places || []).find((p) => p.id === id || p.name === id) || (townExtra ||= loadExtra()).find((p) => p.id === id || p.name === id) || (town.buildings || []).find((b) => b.name === id && Number.isFinite(b.x)) || null; }
 
+  /** Trips are physical (the post office 78 min away at 16:00 shuts at 17:00; Machi Mart is a 12–14 h walk): an errand
+   *  he would reach only after the place has shut, in the small hours, or tomorrow (a walk through the night) is not
+   *  offered now. Going home, a promise, care and calls are never held back. */
+  function unreachable(kind, placeKey, t, travel, durH = 0.25) {
+    if (NIGHT_OK.has(kind)) return false;
+    const a = t + travel / 60, h = ((a % 24) + 24) % 24;
+    if (Math.floor(a / 24) > Math.floor(t / 24) || h >= CONFIG.lateArriveH || h < CONFIG.earlyH) return true;
+    // …and the way back: an errand that would have him walking home through the night (the same trip again) waits
+    if (Math.floor((a + durH + travel / 60) / 24) > Math.floor(t / 24)) return true;
+    const p = placeKey && placeKey !== 'home' ? (townExtra ||= loadExtra()).find((x) => x.id === placeKey || x.name === placeKey) : null;
+    return !!(p && (p.hours || p.closedDays) && !placeOpen(p, a, calendar));
+  }
   /** Normalise a module option for the Mind: { id, kind, label, minutes: travel, cost, dur (h), life: {...} }. */
   function norm({ o, mod }, ctx) {
     const prefix = String(o.id).split(':')[0];
@@ -264,10 +279,11 @@ export function createHost({ brainDir, town, body, mind, log = () => {}, chat = 
     let inPlace = IN_PLACE.has(kind) || IN_PLACE.has(o.kind);
     if (!pos && (o.place === 'home' || o.kind === 'home' || ['rest', 'rehab', 'stretch', 'reminisce'].includes(kind))) { pos = { x: body.home.x, z: body.home.z }; place = 'home'; placeId = 'home'; }
     if (!pos && placeId) { const p = placeOfId(placeId); if (p) pos = { x: p.x, z: p.z }; }
-    if (!pos && place && place !== 'home') { const p = placeOfId(place); if (p) { pos = { x: p.x, z: p.z }; placeId = p.id; } }
+    if (!pos && place && place !== 'home') { const p = placeOfId(place); if (p) { pos = { x: p.x, z: p.z }; placeId = p.id || null; } }
     if (!pos && !inPlace) return null;   // a place the town has no position for (e.g. a shop he only knows by name): not offered
     if (placeId === 'home' && atHome) inPlace = true;
-    const travel = inPlace ? 0 : body.minutesTo(pos);
+    const travel = inPlace ? 0 : body.minutesTo(pos, o.walkOnly ? { walkOnly: true } : undefined);
+    if (!inPlace && travel > 0 && mod !== 'wander' && unreachable(kind, placeId || place, ctx.t, travel, (o.minutes || 15) / 60)) return null;
     const dur = Math.max(1, Math.round(o.minutes || 15)) / 60;
     const cost = Math.max(0, Math.round(o.estCost ?? (o.paidBy ? 0 : o.cost) ?? 0));
     // native: an option the body already knows how to do (visit:/eat:/cafe:/shop: at a real place) — offered here, done by

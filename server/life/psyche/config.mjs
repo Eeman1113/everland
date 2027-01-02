@@ -182,6 +182,7 @@ export const CONFIG = {
     vetoAt: -0.08,                // a plan block whose belief part is below this may be reconsidered
     shiftTemp: 0.12,             // softmax temperature between yes and no to an extra shift
     dutyNearMin: 4,               // a slip payable within this many minutes' walk: picked up on the way
+    dutyFarMin: 180,              // beyond this many minutes away a duty's pull per moment scales down (×180/min, ≥ 0.15)
   },
 
   eventIdsKeep: 600,

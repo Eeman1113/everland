@@ -804,15 +804,20 @@ export function createPsyche(deps = {}) {
     duty(options, ctx) {
       const due = (options || []).filter((o) => num(o.urgency ?? o.life?.src?.urgency) > 0);
       if (!due.length) return null;
-      const o = due.sort((a, b) => num(b.urgency ?? b.life?.src?.urgency) - num(a.urgency ?? a.life?.src?.urgency))[0];
+      // the most pressing duty; of equally pressing ones (the same slip payable at two places) the nearest
+      const urg = (x) => Math.round(num(x.urgency ?? x.life?.src?.urgency) * 20) / 20;
+      const o = due.sort((a, b) => urg(b) - urg(a) || num(a.minutes, 99) - num(b.minutes, 99))[0];
       const u = num(o.urgency ?? o.life?.src?.urgency), C = P().C, W = S.BW.W.money;
       const near = num(o.minutes, 99) <= CONFIG.beliefs.dutyNearMin;
-      const p = r3(clamp((near ? 0.3 + 0.45 * u : 0.1 * u * u) * (0.5 + C) * (1 + 0.5 * W)));
+      // a long way to go for it (a 12 h walk to the konbini) weighs against going now; the pull stays, so it still gets
+      // done, on a day with time or when it presses harder
+      const far = clamp(CONFIG.beliefs.dutyFarMin / Math.max(CONFIG.beliefs.dutyFarMin, num(o.minutes, 0)), 0.15, 1);
+      const p = r3(clamp((near ? 0.3 + 0.45 * u : 0.1 * u * u * far) * (0.5 + C) * (1 + 0.5 * W)));
       const t = num(ctx?.t, S.meta.lastT), bucket = Math.floor(t / 2);
       const fire = rng.u('psyche', 'duty', name(), o.id, bucket) < p;
       tallyOnce(`duty|${o.id}|${bucket}`, 'money', fire);
       if (!fire) return null;
-      emit({ type: 'psyche:duty', t, causes: [o.life?.src?.billEv || null, { cond: 'urgency', value: r3(u) }, near ? { cond: 'nearby', value: num(o.minutes) } : null, { cond: 'conscientiousness', value: r3(C) }].filter(Boolean), effects: { option: o.id, p }, perceived: true, text: `${near ? 'while he is here' : 'it can\'t wait'}: ${o.label}` });
+      emit({ type: 'psyche:duty', t, causes: [o.life?.src?.billEv || o.life?.src?.brokeEv || null, { cond: 'urgency', value: r3(u) }, near ? { cond: 'nearby', value: num(o.minutes) } : null, { cond: 'conscientiousness', value: r3(C) }].filter(Boolean), effects: { option: o.id, p }, perceived: true, text: `${near ? 'while he is here' : 'it can\'t wait'}: ${o.label}` });
       return { option: o, why: near ? 'while I\'m here' : u >= 1 ? 'it\'s overdue, get it done' : 'before it\'s due' };
     },
     /** Is an LLM decision warranted right now? */
