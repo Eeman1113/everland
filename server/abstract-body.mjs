@@ -803,7 +803,8 @@ export class AbstractBody {
       let lo = []; try { lo = this.life.options() || []; } catch (e) { this._warn('life.options', e); }
       const ids = new Map(lo.map((o) => [o.id, o]));
       for (let i = out.length - 1; i >= 0; i--) if (ids.has(out[i].id)) out.splice(i, 1);
-      for (const o of lo) out.push({ id: o.id, kind: o.kind, label: o.label, minutes: o.minutes, cost: o.cost, hours: o.hours, dur: o.dur, life: true, inPlace: !!o.life?.inPlace });
+      // (a native one — wander's look around a real building or place — is done by this body's own goal: no life flag)
+      for (const o of lo) out.push(o.native ? { id: o.id, kind: o.kind, label: o.label, minutes: o.minutes, cost: o.cost } : { id: o.id, kind: o.kind, label: o.label, minutes: o.minutes, cost: o.cost, hours: o.hours, dur: o.dur, life: true, inPlace: !!o.life?.inPlace });
     }
     return out;
   }

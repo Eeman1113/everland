@@ -1,5 +1,5 @@
 // =====================================================================================================
-// server/life/host: wires the Persistent Life subsystems (core, economy, body, home, social, psyche, memory) into the
+// server/life/host: wires the Persistent Life subsystems (core, economy, body, home, social, psyche, memory, wander) into the
 // live resident (server/resident-server.mjs → src/mind/Mind.js + server/abstract-body.mjs). See README.md here.
 //
 //   const host = createHost({ brainDir, town, body, mind, log, chat, paths });   // after mind.restore(saved)
@@ -21,11 +21,12 @@ import { createHome } from '../home/index.mjs';
 import { createSocial } from '../social/index.mjs';
 import { createPsyche } from '../psyche/index.mjs';
 import { createMemory } from '../memory/index.mjs';
+import { createWander } from '../wander/index.mjs';
 
 export const CONFIG = {
   tickH: 0.033,                  // modules tick every ~2 game minutes (≈ 1 s real at the live pace)
   failCooldownH: 0.5,            // an option whose begin() refused is hidden this long (no tight retry loops)
-  ORDER: ['economy', 'body', 'home', 'social', 'psyche', 'memory'],   // hub registration and load order
+  ORDER: ['economy', 'body', 'home', 'social', 'psyche', 'memory', 'wander'],   // hub registration and load order (wander seeds from memory)
   // body events written to events.jsonl (the causal record); the rest are forwarded without a record
   // (activityEnd is not recorded: it fires on every pause beat too; the next activityStart and the module's own
   //  events carry what happened)
@@ -107,6 +108,8 @@ export function createHost({ brainDir, town, body, mind, log = () => {}, chat = 
   mods.social = createSocial(deps({ llm: socialLlm, config: { logPath: paths.log } }));
   mods.psyche = createPsyche(deps({ people: { find: (n) => { try { return mods.social.people?.find?.(n) || null; } catch { return null; } } } }));
   mods.memory = createMemory(deps({ llm: memLlm, config: { backfill: { logPath: paths.log, statePath: paths.state, archivePath: paths.archive } } }));
+  // mind-wandering and the curiosity map: real trip minutes from the body's travel planner, the options he has now
+  mods.wander = createWander(deps({ travel: (pos) => body.minutesTo(pos), placesExtra: () => loadExtra(), hostOptions: () => options(), constraints: () => constraints() }));
   for (const n of CONFIG.ORDER) hub.register(mods[n]);
   const list = CONFIG.ORDER.map((n) => mods[n]);
 
@@ -254,7 +257,8 @@ export function createHost({ brainDir, town, body, mind, log = () => {}, chat = 
   /** Normalise a module option for the Mind: { id, kind, label, minutes: travel, cost, dur (h), life: {...} }. */
   function norm({ o, mod }, ctx) {
     const prefix = String(o.id).split(':')[0];
-    const kind = PREFIX_KIND[prefix] || PREFIX_KIND[o.kind] || prefix;
+    // wander's options keep their own kind (its visit:<building> is a look around, not a social drop-by)
+    const kind = mod === 'wander' ? o.kind || prefix : PREFIX_KIND[prefix] || PREFIX_KIND[o.kind] || prefix;
     let pos = o.pos && Number.isFinite(o.pos.x) ? { x: o.pos.x, z: o.pos.z } : null, place = o.place || null, placeId = o.placeId || null, indoors = true;
     const atHome = ctx.activity.placeId === 'home' && ctx.activity.state !== 'walking' && ctx.activity.state !== 'riding';
     let inPlace = IN_PLACE.has(kind) || IN_PLACE.has(o.kind);
@@ -266,7 +270,9 @@ export function createHost({ brainDir, town, body, mind, log = () => {}, chat = 
     const travel = inPlace ? 0 : body.minutesTo(pos);
     const dur = Math.max(1, Math.round(o.minutes || 15)) / 60;
     const cost = Math.max(0, Math.round(o.estCost ?? (o.paidBy ? 0 : o.cost) ?? 0));
-    return { id: o.id, kind, label: o.label || o.id, minutes: travel, cost, hours: r2(dur), dur: r2(dur), life: { mod, kind: o.kind, place, placeId, pos, indoors, inPlace, src: o } };
+    // native: an option the body already knows how to do (visit:/eat:/cafe:/shop: at a real place) — offered here, done by
+    // the body's own goal (never a life goal), so a plan that names it later still resolves when the idea has gone
+    return { id: o.id, kind, label: o.label || o.id, minutes: travel, cost, hours: r2(dur), dur: r2(dur), ...(o.native ? { native: true } : {}), life: { mod, kind: o.kind, place, placeId, pos, indoors, inPlace, src: o } };
   }
   /** The options the Mind sees (merged into abstract-body.options()). Cached per game minute. */
   function options(ctx = ctxNow()) {
@@ -278,13 +284,15 @@ export function createHost({ brainDir, town, body, mind, log = () => {}, chat = 
       seen.add(r.o.id);
       try { const n = norm(r, ctx); if (n) out.push(n); } catch (e) { err('norm', e); }
     }
-    optCache = { t: ctx.t, key, list: out, byId: new Map(out.map((x) => [x.id, x])) };
+    optCache = { t: ctx.t, key, list: out, byId: new Map(out.filter((x) => !x.native).map((x) => [x.id, x])), nativeById: new Map(out.filter((x) => x.native).map((x) => [x.id, x])) };
     return out;
   }
   function optionById(id) {
     options();
     return optCache.byId.get(id) || null;
   }
+  /** A native option offered by a module (wander's visit:/eat:/… of a real place): the body does it, the module only offers it. */
+  function nativeById(id) { options(); return optCache.nativeById?.get(id) || null; }
 
   /** The module option is starting (he is there): the module applies its own begin; → { minutes, goalPatch } | null. */
   function begin(opt) {
@@ -337,7 +345,7 @@ export function createHost({ brainDir, town, body, mind, log = () => {}, chat = 
   // ---------------------------------------------------------------- cards (prompts), perception
   function cards(purpose, ctx = ctxNow()) {
     const out = [];
-    for (const n of ['body', 'psyche', 'home', 'economy', 'social', 'memory']) {
+    for (const n of ['body', 'psyche', 'wander', 'home', 'economy', 'social', 'memory']) {
       let s = ''; try { s = mods[n].promptCard?.(ctx, purpose) || ''; } catch (e) { err(`${n}.promptCard`, e); }
       if (s) out.push(s);
     }
@@ -347,7 +355,7 @@ export function createHost({ brainDir, town, body, mind, log = () => {}, chat = 
   }
   function perception(ctx = ctxNow()) {
     const facts = [], cues = [];
-    for (const n of ['body', 'home', 'economy', 'social', 'memory', 'psyche']) {
+    for (const n of ['body', 'home', 'economy', 'social', 'memory', 'psyche', 'wander']) {
       try { const p = mods[n].perception?.(ctx); if (p) { facts.push(...(p.facts || [])); cues.push(...(p.cues || [])); } } catch (e) { err(`${n}.perception`, e); }
     }
     return { facts: facts.slice(0, 10), cues: [...new Set(cues)].slice(0, 6) };
@@ -383,14 +391,28 @@ export function createHost({ brainDir, town, body, mind, log = () => {}, chat = 
     // psyche
     psyche: mods.psyche,
     mood: () => { try { return mods.psyche.mood(); } catch { return null; } },
-    noveltyHints: (opts, purpose) => { try { return mods.psyche.noveltyHints(ctxNow(), { options: opts || [], purpose }); } catch (e) { err('psyche.noveltyHints', e); return []; } },
+    noveltyHints: (opts, purpose) => {
+      let out = [];
+      try { out = mods.psyche.noveltyHints(ctxNow(), { options: opts || [], purpose }); } catch (e) { err('psyche.noveltyHints', e); }
+      if (purpose !== 'chat') { try { const h = mods.wander.hint(ctxNow().t); if (h) out = [...out, h].slice(0, 4); } catch (e) { err('wander.hint', e); } }
+      return out;
+    },
     sayYo: (company, key) => { try { return mods.psyche.sayYo(ctxNow(), company, key); } catch { return true; } },
     speechStyle: (company) => { try { return mods.psyche.speechStyle(ctxNow(), company); } catch { return null; } },
     system1(opts0) {
       const ctx = ctxNow(), P = mods.psyche;
       // the Mind's copies of life options carry no module data: add what valuation reads (a slip's urgency), map back by id
       const back = new Map(opts0.map((o) => [o.id, o]));
-      const opts = opts0.map((o) => { const f = o.life ? optionById(o.id) : null; const u = f?.life?.src?.urgency; return u ? { ...o, urgency: u } : o; });
+      // …and what valuation needs to see the option for what it is: where it happens (one place key for the option and the
+      // body's activityStart), the needs a module attaches (wander: somewhere new), a live idea's or a dream's pull
+      const opts = opts0.map((o) => {
+        const f = o.life ? optionById(o.id) : nativeById(o.id);
+        const u = f?.life?.src?.urgency;
+        let w = null; try { w = mods.wander.boost(o.id, ctx.t); } catch (e) { err('wander.boost', e); }
+        const needs = f?.life?.src?.needs || w?.needs ? { ...(f?.life?.src?.needs || {}), ...(w?.needs || {}) } : null;
+        const place = f?.life?.place || f?.life?.src?.place || null;
+        return u || needs || place ? { ...o, ...(u ? { urgency: u } : {}), ...(needs ? { needs } : {}), ...(place ? { place } : {}) } : o;
+      });
       const B = (o) => (o ? back.get(o.id) || o : null);
       const hab = P.habitual(opts, ctx);
       if (hab) return { option: B(hab.option), habit: true, think: false };
@@ -445,6 +467,8 @@ export function createHost({ brainDir, town, body, mind, log = () => {}, chat = 
       // what the life adds to today's plan vocabulary: home activities he can do, real places, people he could ring
       const os = options(), ids = [];
       const pick = (o) => { if (!ids.includes(o.id)) ids.push(o.id); };
+      // his own ideas and somewhere new in reach come first (wander), then the everyday catalogue
+      try { for (const id of mods.wander.planIds(ctxNow())) ids.push(id); } catch (e) { err('wander.planIds', e); }
       for (const o of os) if (['cook', 'laundry', 'clean', 'dishes', 'shop', 'clinic', 'pharmacy', 'call', 'meet', 'dropby', 'gym', 'library', 'records', 'read', 'refuel', 'repair', 'borrow', 'return', 'paybill', 'atm', 'rest', 'rubbish'].includes(o.kind)) pick(o);
       return ids.slice(0, 18);
     },

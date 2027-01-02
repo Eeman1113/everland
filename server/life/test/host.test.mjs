@@ -90,11 +90,13 @@ const mem = host.mods.memory;
 ok(mem.size.episodes > 5000, `memory backfilled from log.txt (${mem.size.episodes} episodes)`);
 
 // ---- 2. step two game days
+const wanderSeen = new Map();   // wander's options as the Mind receives them (sampled every game hour)
 const step = async (hours) => {
   const n = Math.ceil(hours / 0.02);
   for (let i = 0; i < n; i++) {
     ms += 0.02 * 30000;   // 0.02 game h
     body.tick(0.6); mind.update(0.6); host.tick();
+    if (i % 50 === 0) for (const o of host.options()) if (o.life?.mod === 'wander' && !wanderSeen.has(o.id)) wanderSeen.set(o.id, { o, byId: host.optionById(o.id), goal: body.goalFor({ id: o.id, hours: 0.5 }), inBody: body.options().find((x) => x.id === o.id) || null });
     if (i % 5 === 0) await new Promise((r) => setImmediate(r));
   }
 };
@@ -105,7 +107,15 @@ ok(new Set(opts.map((o) => o.id)).size === opts.length, 'option ids unique (modu
 const kinds = new Set(host.events.recent({ type: 'activityStart', limit: 500 }).map((e) => e.effects.kind));
 ok(kinds.size >= 4, `varied activities over two days (${[...kinds].join(', ')})`);
 
-// ---- 3. prompt shapes and schemas the local model receives
+// ---- 2b. mind-wandering (wander): its options reach the Mind through norm(), the native ones are the body's own goals
+ok(host.hub.names().includes('wander'), 'wander registered with the other modules');
+const ws = [...wanderSeen.values()];
+console.log(`  wander: ${ws.length} options seen (${ws.slice(0, 4).map((x) => x.o.id).join(', ')}) · ${host.events.recent({ type: 'idea', limit: 100 }).length} ideas · ${JSON.stringify(host.mods.wander.observe().stats)}`);
+ok(ws.length >= 1, 'wander options reach the host option list');
+ok(ws.every((x) => x.o.life.pos && Number.isFinite(x.o.minutes) && x.o.kind === x.o.life.src.kind), 'every wander option normalised with a position, real trip minutes and its own kind');
+ok(ws.filter((x) => x.o.native).every((x) => !x.byId && x.goal && x.goal.kind !== 'think' && !x.goal.life && x.inBody && !x.inBody.life), 'native ones (visit:/eat:/…) are done by the body\'s own goal, not as life options');
+ok(ws.filter((x) => !x.o.native).every((x) => x.byId && x.goal?.life), 'spot options are life options (begin/end through the host)');
+
 const byT = (p) => prompts.filter((x) => x.t.startsWith(p));
 const plan = byT('plan'), dec = byT('what next'), refl = byT('lying in bed');
 ok(plan.length >= 1, `plan prompts sent (${plan.length})`);
@@ -131,6 +141,10 @@ for (const p of npc) ok(/JSON: \{"say": string/.test(p.u), 'npc: say schema');
 ok(prompts.every((p) => p.json !== false), 'every request asks for JSON');
 // the grounding gate kept the invented person out of his people
 ok(!Object.values(mind.st.rels).some((r) => /Totally Invented/.test(r.name)), 'grounding: an invented person never enters the rels');
+// no new LLM task kinds: the same prompt shapes and budget kinds as before wander existed (ideas and dreams are templated)
+const KNOWN_TASKS = /^(the|lying|plan|what|say|npc|npcLife|npcOpener|reply|remember|chapter|identity)$/;
+ok(prompts.every((p) => KNOWN_TASKS.test(p.t.split(' ')[0])), `no new LLM task kinds (${[...new Set(prompts.map((p) => p.t.split(' ')[0]))].join(', ')})`);
+ok(Object.keys(host.stats.llm.byKind).every((k) => !/wander|idea|dream|explore/i.test(k)) && Object.keys(host.life.budget.stats()?.byKind || {}).every((k) => !/wander|idea|dream|explore/i.test(k)), 'no wander/idea/dream budget kinds');
 // LLM calls per game day ≤ 14
 const perDay = Object.values(mind.stats.byDay);
 ok(perDay.every((n) => n <= 14), `≤ 14 LLM calls per game day (${perDay.join(', ')})`);

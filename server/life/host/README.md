@@ -1,6 +1,6 @@
 # server/life/host: the Persistent Life, wired into the live resident
 
-`createHost()` builds the life core (`server/life/core`) and the six subsystem modules on top of the running Mind
+`createHost()` builds the life core (`server/life/core`) and the seven subsystem modules on top of the running Mind
 (`src/mind/Mind.js`) and abstract body (`server/abstract-body.mjs`). The rules of `server/life/CONTRACT.md` and
 `research/PERSISTENT_LIFE_PLAN.md` §0 hold everywhere; this file says how the pieces meet.
 
@@ -10,7 +10,8 @@
 2. `mind.restore(saved.mind)`: the saved mind is loaded synchronously (nothing awaited yet).
 3. `createHost({ brainDir, town, body, mind, log, paths })`: the life starts **before the loop and before the mind
    wakes**.
-   - Modules are registered and loaded in this order: economy, body, home, social, psyche, memory. Each reads
+   - Modules are registered and loaded in this order: economy, body, home, social, psyche, memory, wander (it seeds its
+     curiosity map from memory, so it comes last). Each reads
      `<BRAIN_DIR>/life/<name>.json`; a module with no file seeds itself from the saved mind and `log.txt`.
    - The first run seeds everything and backfills memory from `log.txt`. That takes about 2 s, once, before the
      10 Hz loop starts, so no tick is starved.
@@ -58,6 +59,12 @@ in the browser's local mode, where no host is attached.
     estimate. Shop options are `paidBy: 'home'`: the household pays inside `end()`, so the body never adds a browse
     price.
   - `life.inPlace` covers calls, messages, medicine from the cupboard and phoning in sick: no travel, done where he is.
+  - wander's options keep their own kind. Its **native** ones (`visit:<building>`, `eat:`/`cafe:`/`shop:<place>` of
+    a real place) are offered through the host but done by the body's own goal: `native: true`, absent from
+    `optionById`, so `goalFor` takes the plain path and a plan block naming one still resolves after the idea has gone.
+    Its outdoor spots (`river:river#1`, …) are ordinary life options with `begin`/`end`.
+  - For valuation, `mindApi.system1` adds each option's place (the same place key the body's `activityStart` names,
+    `core/placekey.mjs`), a module's `needs`, and a live idea's or a dream's pull (`wander.boost(id)`).
 - `abstract-body.options()` appends these options. A module option replaces a plain one with the same id (for example
   `shop:Marukō Supermarket`).
 - `abstract-body.goalFor(id)` resolves a module option first (`_lifeGoal`). The goal is one of:

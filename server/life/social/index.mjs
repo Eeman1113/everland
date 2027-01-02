@@ -584,6 +584,8 @@ export function createSocial(deps = {}) {
     },
 
     constraints() { return st?.phone?.active ? { onPhone: true, busyUntil: st.phone.active.until } : {}; },
+    /** His ties, compact (for the curiosity map: people met only once or twice, how long since he was in touch). */
+    tieList() { if (!st) return []; return Object.entries(st.ties).map(([pid, t]) => ({ pid, closeness: r2(t.closeness || 0), lastContact: Number.isFinite(t.lastContact) ? t.lastContact : null, hours: r2(t.hours || 0), kin: !!t.kin })); },
 
     // ---- public API for the host and other modules (deps.hub.get('social'))
     get people() { return reg; },
