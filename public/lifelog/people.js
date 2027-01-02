@@ -6,7 +6,7 @@ import { $, esc, num, pct, gtime, gdate, fmtDate, dateOfDay, lineChart, hbar, ta
 import { S, EV } from './store.js';
 import { renderPeopleTable } from './classic.js';
 
-const TP = { reg: {}, com: {} };
+const TP = { reg: {}, com: {}, said: {} };
 const P = { sel: null, netIdx: null };
 const dx = (d) => fmtDate(dateOfDay(d)).replace(/ \d{4}$/, '');
 const shortName = (n) => { const w = String(n || '').split(' '); return /\.$/.test(w[0]) && w[1] ? w[0] + ' ' + w[1] : w[0]; };
@@ -32,6 +32,7 @@ export function renderPeople() {
   if (!P.sel) P.sel = Object.keys(inner)[0] || null;
   renderPerson(so);
   renderCommitments(so);
+  renderSaid(so);
   renderContact(so);
   renderNetwork(so);
 }
@@ -70,6 +71,25 @@ function renderCommitments(so) {
     { k: 'status', label: 'Outcome', html: (c) => `${statusTag(c.status || 'open')}${c.confirmations ? ` <span class="muted">confirmed ×${c.confirmations}</span>` : ''}` },
     { k: 'reason', label: 'Reason (recorded)', html: (c) => `${esc(c.reason || '')}${c.npc ? Object.entries(c.npc).map(([k, v]) => `<br><span class="muted">${esc(personName(k))}: ${esc(v.decision)} — ${esc(v.reason || '')}</span>`).join('') : ''}${c.he ? `<br><span class="muted">he: ${c.he.present ? 'there' : 'not there'}${c.he.at != null ? ' (' + esc(typeof c.he.at === 'number' ? gtime(c.he.at) : c.he.at) + ')' : ''}</span>` : ''}` },
   ], [...(cm.open || []), ...(cm.recent || [])], TP.com, renderPeople, { emptyText: 'No promises yet.' });
+}
+// ---------------------------------------------------------------- said → done (social/actions.mjs)
+const saidTag = (s) => tag(s, s === 'done' ? 'pos' : s === 'failed' || s === 'infeasible' ? 'neg' : s === 'not agreed' || s === 'no effect' ? 'warn' : '');
+function renderSaid(so) {
+  const A = so.actions || {}, sd = A.saidDone || {}, bt = A.byType || {};
+  if (!$('saidStats')) return;
+  const tot = Object.values(bt).reduce((a, b) => ({ p: a.p + (b.proposed || 0), ag: a.ag + (b.agreed || 0), inf: a.inf + (b.infeasible || 0), d: a.d + (b.done || 0), f: a.f + (b.failed || 0), dg: a.dg + (b.downgraded || 0) }), { p: 0, ag: 0, inf: 0, d: 0, f: 0, dg: 0 });
+  $('saidStats').innerHTML = `<b>${tot.p}</b> proposals heard · <b>${tot.ag}</b> agreed · <b class="neg">${tot.inf}</b> not feasible · <b>${tot.dg}</b> turned into another action · <b class="pos">${tot.d}</b> done · <b class="neg">${tot.f}</b> fell through · said → done <b>${pct(sd.share)}</b>${A.since != null ? ` · recording since ${esc(gdate(A.since))}` : ''}`;
+  $('saidTypes').innerHTML = `<thead><tr><th>Action</th><th class="num">Proposed</th><th class="num">Agreed</th><th class="num">Infeasible</th><th class="num">Done</th><th class="num">Failed</th></tr></thead><tbody>${Object.entries(bt).sort((a, b) => (b[1].proposed || 0) - (a[1].proposed || 0)).map(([k, b]) => `<tr><td>${esc(k)}</td><td class="num">${b.proposed || 0}</td><td class="num">${b.agreed || 0}</td><td class="num">${b.infeasible || 0}</td><td class="num">${b.done || 0}</td><td class="num">${b.failed || 0}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">nothing proposed yet</td></tr>'}</tbody>`;
+  $('saidPending').innerHTML = [...(A.pending || []).map((q) => `<li>${tag(q.type)} ${esc(personName(q.actor))} → ${esc(personName(q.to))}${q.at != null ? ` · from <span class="mono">${esc(gtime(q.at))}</span>` : ' · at the meeting'} <span class="muted">${esc(trunc(q.quote?.[0] || '', 80))}</span></li>`), ...(A.intents || []).map((I) => `<li>${tag('his word')} ${esc(I.type)} → ${esc(personName(I.to))} · due <span class="mono">${esc(gtime(I.due))}</span>, lapses <span class="mono">${esc(gtime(I.until))}</span></li>`)].join('') || '<li class="muted">nothing waiting</li>';
+  $('saidDeeds').innerHTML = (A.deeds || []).slice().reverse().map((d) => `<li><span class="mono">${esc(gtime(d.t))}</span> ${tag(d.type)} ${esc(personName(d.actor))} → ${esc(personName(d.to))}${d.item ? ` · ${esc(d.item)}` : ''}${d.repaid ? ' · paid back' : ''} ${chainLink(d.ev, '↗')}</li>`).join('') || '<li class="muted">no deeds yet</li>';
+  table('saidT', [
+    { k: 't', label: 'Said', sort: true, html: (r) => `<span class="mono">${esc(gtime(r.t))}</span><br>${tag('by ' + personName(r.by))}${r.via ? ' ' + tag(r.via) : ''}` },
+    { k: 'type', label: 'Proposal', html: (r) => `<b>${esc(r.type)}</b>${r.became ? ` <span class="muted">(${esc(r.became)})</span>` : ''}<br>${esc(personName(r.actor))} → ${esc(personName(r.to || (r.actor === 'takeshi' ? r.with : 'takeshi')))}${r.args && Object.keys(r.args).length ? ` <span class="mono muted">${esc(Object.entries(r.args).filter(([k]) => !['deeds', 'possId', 'targetWord'].includes(k)).map(([k, v]) => `${k}=${typeof v === 'string' && /^(p:|n\d)/.test(v) ? personName(v) : v}`).join(' '))}</span>` : ''}<br><i class="muted">“${esc(trunc(r.quote || '', 120))}”${r.reply ? ` — “${esc(trunc(r.reply, 70))}”` : ''}</i>` },
+    { k: 'check', label: 'Checked against the world', html: (r) => `${saidTag(r.status === 'done' || r.status === 'failed' || r.status === 'no effect' ? 'feasible' : r.status)}${r.reason && !r.outcome ? `<br><span class="muted">${esc(r.reason)}</span>` : ''}` },
+    { k: 'plan', label: 'Scheduled', html: (r) => (r.delivery ? `${tag(r.delivery)}${r.when ? ` <span class="mono">${esc(gtime(r.when.t))}</span>` : ''}${r.where ? `<br><span class="muted">${esc(r.where)}</span>` : ''}${r.commitment ? `<br><span class="muted mono">${esc(r.commitment)}</span>` : ''}` : '<span class="muted">—</span>') },
+    { k: 'out', label: 'What happened', html: (r) => (r.outcome ? `${saidTag(r.outcome.status)} <span class="mono">${esc(gtime(r.outcome.t))}</span>${r.outcome.reason ? `<br><span class="muted">${esc(r.outcome.reason)}</span>` : ''}` : r.delivery ? tag('pending') : '') },
+    { k: 'chain', label: 'Causes', html: (r) => [r.ev && chainLink(r.ev, 'proposal ↗'), r.effectEv && chainLink(r.effectEv, 'scheduled ↗'), r.outcome?.ev && chainLink(r.outcome.ev, 'outcome ↗')].filter(Boolean).join('<br>') },
+  ], (A.recent || []).slice().reverse(), TP.said, renderPeople, { emptyText: 'Nothing said yet that could become an action.', cap: 40 });
 }
 function renderContact(so) {
   const c = so.contact || {};
