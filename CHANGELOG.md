@@ -15,6 +15,67 @@ Dates are when the change went live. Commit hashes refer to this branch.
 
 ---
 
+## 2027-01-02 · Something new now and then: ideas, a curiosity map, dreams
+
+His life was causal and well grounded, but almost nothing *new* ever entered it: the same places, the same people,
+the same acts. A boredom drive existed, and it could value a new option, but nothing ever *offered* one. Real weeks are
+roughly 80–90 % routine and 10–20 % new; this aims for that band. No new LLM call: every idea and dream is templated,
+deterministic first-person text, and the existing plan and decide calls see the ideas in their cards.
+
+### `426449f` Mind-wandering ideas and a curiosity map (`server/life/wander/`)
+- **When:** idle moments — the tram, walking, a bench, a café, an evening at home, the first minutes in bed. A seeded
+  draw every quarter game hour, rising with boredom, loneliness and idleness, falling with fatigue and stress.
+- **How an idea forms (System 1):** what is around him, what he wants, what just came back to him (a recalled memory,
+  last night's dream) → a read-only memory search → the people, places and things in those memories, joined with
+  the curiosity map → cue × drive fit × unfamiliarity. Above a threshold:
+  `[mind] Takeshi Moriyama thinks: “I must have passed "dev-notes-qa" a hundred times and never once looked inside. One of these evenings, maybe.”`
+  - Every idea carries its causes (the memory, the cue, the drive, the idle moment) and points at an option the body
+    or a module can really do: a building, a named place, an outdoor spot, a call to someone, a recipe he has never
+    cooked. 3 a day at most, 2 game hours apart; each lives 1–2 game days.
+  - Acted on: `[mind] Takeshi Moriyama follows through on an idea he had: Look around "dev-notes-qa"`, and an
+    expectation psyche checks for surprise. Forgotten: archived (`wander-ideas.jsonl`), never deleted.
+- **The curiosity map:** the 368 buildings, the named places, outdoor spots, the extra places, tram stops he never
+  got off at, recipes. What he knows comes from his permanent records and then from what he does. Up to 3 unknown
+  places a game hour are offered, open, affordable and within real trip minutes. Never one that would make him late
+  for the shift, a commitment or bed, and nothing at all under a body constraint.
+- **Host:** the building and place options are done by the body's own goal, so a plan block naming one still works
+  after the idea has gone. The plan catalogue lists his ideas and somewhere new first.
+
+### `0213f98` Psyche: one place key, a novelty share, an exploration bias
+- **One place key** (`core/placekey.mjs`) for options, the body's activity places, memory cues and the map.
+  - **What happened:** an option's place and the body's activity place were spelled differently, so familiarity
+    never built up for some of them. Home looked new forever.
+  - **Fix:** saved familiarity is re-keyed once.
+- **The daily novelty share:** the fraction of the day's distinct acts, places and people that were first-ever or
+  unfamiliar, kept for 52 weeks. Only what he took part in counts; news of someone's cold does not.
+- **The exploration bias:** the softmax temperature of System-1 choice follows him. Bored or in a good mood he strays
+  from the obvious choice; tired or stressed he keeps to it. Strong habits still win first.
+
+### `233b32c` Dreams, and no more "undefined NaN" chapters
+- **Dreams** (nightly consolidation, no LLM): remembered on about one night in three, more after an emotional day.
+  Made of the day's two strongest moments and an older one that shares their strongest cue:
+  `[memory] Takeshi Moriyama dreams: I dreamed I was at home with Lena, and Takumi was there too. It felt strange, the way dreams do.`
+  - Only registry people and real places appear. Stored with origin `dreamed`, which the grounding gate never counts
+    as something that happened.
+  - It lingers until midday: a perception line, a small affect impulse, a pull toward calling the people in it.
+- **`[memory] chapter closed: undefined NaN` fixed at the root.** Months were queued for periods with no day on
+  record (before the log begins), and named from the empty aggregate. A month is now named from its own period, and
+  a period with no day on record writes no chapter and never asks the model.
+
+### `bc878fc` `/lifelog`
+- **Humanness cards:** weekly novelty share (target 10–20 %), ideas per week, ideas acted on, and dreams remembered
+  per week.
+- **Mind tab:** an "Ideas & dreams" list with the causes of each, linked to its cause chain.
+
+**Measured** (accelerated dry run, fake LLM, `TEST_TIMESCALE=100`, 53 game days from his 2026-12-29 save):
+- **Weekly novelty share:** 26, 20, 17, 19, 13, 21, 17 %.
+- **Ideas:** 57 in 53 days (1.1 a day, never more than 3), 7 acted on.
+- **Dreams:** 15 in 53 nights.
+- **Unchanged:** ≤ 13 LLM calls a day, the books ✓ every day, 0 errors, 0 falls, no phantom places.
+- **Tests:** `wander.test` 34; psyche 80, memory 10 (56 with the log), host 64–71. All suites pass.
+
+---
+
 ## 2027-01-02 · He learns, and now he adapts
 
 The life log showed a man who formed sensible beliefs ("Ignoring small pains leads to big injuries", "Wet stone steps

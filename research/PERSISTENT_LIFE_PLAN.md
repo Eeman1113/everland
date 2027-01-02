@@ -562,6 +562,35 @@ honesty with the human) and hard rate limits.
   - learning the tram timetable;
   - noticing patterns in the town.
 
+### 11.1 Novelty: mind-wandering, a curiosity map, dreams (built 2027-01-02, `server/life/wander/`)
+Real weeks are roughly 80–90 % routine and 10–20 % new. Before this, nothing in his life *generated* a new possibility:
+the boredom drive could value a new option, but no module ever offered one beyond four buildings an hour. Four parts,
+all causal, seeded and replayable, and with **no new LLM call**:
+- **Mind-wandering ideas.** In idle moments (the tram, a bench, a café, an evening at home, the first minutes in
+  bed) a seeded draw per quarter hour asks whether a passing thought becomes an intention. The chance rises with
+  boredom, loneliness and idleness and falls with fatigue and stress. Spreading activation, all System 1:
+  - the scene's cues, what he wants (psyche drives), what just surfaced (a recalled memory, last night's dream);
+  - a read-only memory retrieval (nothing is reinforced);
+  - the people, places and things in those memories, joined with the curiosity map;
+  - scored by cue × drive fit (psyche valuation) × unfamiliarity.
+
+  Above a threshold an idea is born with its causes, a legal option id and templated first-person words, and lives
+  1–2 game days. Caps: 3 a day, 2 game hours apart. It is offered (or another module's option is boosted), shown in
+  perception and the plan/decide cards, and becomes an expectation when acted on. Never over a body constraint, the
+  shift, a commitment or bedtime.
+- **The curiosity map.** Everything in the town he could come to know: 368 buildings, the named places, outdoor spots
+  by kind and district, the extra places, tram stops, recipes. Known-ness comes from permanent records (memory's places
+  and cues, the Mind's places, the home module's cooking practice), kept current from events. Up to 3 reachable,
+  open, affordable unknowns are offered each game hour, with their real trip minutes.
+- **Dreams** (memory consolidation): remembered on about one night in three, more after an emotional day. Made of the
+  day's two strongest episodes and an older one sharing their strongest cue. Stored with origin `dreamed`, which the
+  grounding gate never counts as something that happened. A residue until midday: a perception line, a small affect
+  impulse, and a pull toward the people in it.
+- **The exploration bias.** The System-1 softmax temperature is no longer fixed: bored or in a good mood he strays
+  from the obvious choice, tired or stressed he keeps to it. Strong habits still win first.
+- **One place key** (`core/placekey.mjs`) for options, the body's activity places, memory cues and the map, so a place he
+  goes to every day is familiar and a new one is new.
+
 ---
 
 ## 12. The observer layer: `/lifelog` for every aspect
@@ -609,6 +638,9 @@ The forensic scripts (kept in `research/takeshi-forensics/`) become a nightly jo
 | Days off with ≥ 1 social contact | ~40% | Follows his traits and network |
 | Seasonal and calendar awareness | 0 | Every plan and reflection |
 | Habit fallbacks caused by LLM timeouts | 107 | ~0 (real time) |
+| Weekly novelty share (distinct acts, places, people first-ever or unfamiliar) | not measured | 10–20 % |
+| Ideas per week (from idle moments) | 0 | 7–21, some acted on |
+| Dreams remembered per week | 0 | ~2–3 (about one night in three) |
 
 There is also a **blind-judge test, run periodically.** Excerpts of his days are mixed with diary-style human excerpts
 and an LLM or a human judge tries to tell them apart. This is the real test of "blurring the line", reported honestly.
