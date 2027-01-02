@@ -742,6 +742,7 @@ export function createHome(deps = {}) {
     S.chores.dirt = r3(clamp(S.chores.dirt + cfg.CHORES.dirtPerDay, 0, 1));
     // possessions age
     for (const p of S.poss) {
+      if (p.gone) continue;   // given back or away: its history stays, it no longer ages here
       const w = cfg.WEAR[p.wearKind] || {};
       if (p.broken) { if (p.owner === 'landlord' && p.broken.fixDay && day >= p.broken.fixDay) { possHistory(p, t, 'repaired by the letting agency'); p.broken = null; p.condition = Math.max(p.condition, 0.5); } continue; }
       if (w.perDay) { p.condition = r3(Math.max(0, p.condition - w.perDay)); checkFail(p, t, 'age'); }
@@ -1262,7 +1263,8 @@ export function createHome(deps = {}) {
     if (!sh) return;
     const m = dateAt(t).month;
     const byScooter = scooterUsable() && !!S.lastRide && t - S.lastRide.t < 3 && S.lastRide.to === sh.name;
-    let capKg = cfg.carryKg[byScooter ? 'scooter' : 'walk'] - S.bag.reduce((a, b) => a + CATALOGUE[b.sku].kg * b.packs, 0);
+    const helper = S.carryHelp && t <= S.carryHelp.until ? S.carryHelp.kg : 0;   // a friend came along to carry (social action 'help')
+    let capKg = cfg.carryKg[byScooter ? 'scooter' : 'walk'] + helper - S.bag.reduce((a, b) => a + CATALOGUE[b.sku].kg * b.packs, 0);
     const florist = shopHas(sh, 'florist') && !sh.kinds.some((k) => ['supermarket', 'konbini'].includes(k));
     let want = florist ? [{ sku: 'flowers', packs: 1, why: 'for the flat' }] : S.list.filter((x) => shopSells(sh, x.sku) && inSeason(x.sku, m));
     const order = (x) => (x.why.startsWith('out') ? 0 : x.why.startsWith('running') ? 1 : 2);
@@ -1471,6 +1473,87 @@ export function createHome(deps = {}) {
     E.advice.push({ t: r2(t), by: by || 'takeshi', ev }); if (E.advice.length > 10) E.advice.shift();
     return ev;
   }
+  // ------------------------------------------------------------------ what people bring, lend, take and help with
+  // (social/actions.mjs: a conversation's promise kept). Every change is an event with the meeting and the talk as causes.
+  /** Food someone brings him: into the fridge or the cupboard if he is home (or it was left at his door), otherwise in
+   *  his hands until he gets home (unpacked on arrival). sku: a catalogue item (pickles, mikan …) or a dish (key + nut). */
+  function receiveGift(t, { key, name, sku = null, qty = 1, nut = null, by = null, byName = 'Someone', causes = [], door = false, ctx = null } = {}) {
+    const dish = !sku || !CATALOGUE[sku];
+    const gsku = dish ? `leftover:gift-${key || 'food'}` : sku;
+    const home = door || atHome(ctx);
+    const text = door ? `${byName} left ${name} at his door` : `${byName} gave him ${name}`;
+    const ev = emit('giftReceived', t, { actors: ['takeshi', by].filter(Boolean), place: home ? 'home' : act(ctx).place || null, causes, effects: { by, item: key, name, sku: gsku, qty, door, stored: home },
+      text, line: `[home] ${text}${home ? `; ${dish || CATALOGUE[gsku]?.storage === 'fridge' ? 'it goes in the fridge' : 'he puts it away'}` : '; he carries it home'}.` });
+    if (home) { const it = newItem(gsku, qty, t, { leftover: dish, name: dish ? name : undefined, nut: dish ? nut : undefined, from: byName, ev }); if (dish) it.opened = true; adjustBelief(gsku, qty, t); }
+    else (S.giftBag ||= []).push({ sku: gsku, qty, dish, name, nut, from: byName, t: r2(t), ev });
+    return { done: true, ev, stored: home };
+  }
+  function unpackGifts(t) {
+    if (!S.giftBag?.length) return;
+    for (const g of S.giftBag) { const it = newItem(g.sku, g.qty, t, { leftover: g.dish, name: g.dish ? g.name : undefined, nut: g.dish ? g.nut : undefined, from: g.from, ev: g.ev, boughtT: g.t }); if (g.dish) it.opened = true; adjustBelief(g.sku, g.qty, t); }
+    emit('unpacked', t, { place: 'home', text: `put away ${S.giftBag.map((g) => g.name).join(', ')}`, causes: S.giftBag.map((g) => g.ev).filter(Boolean).slice(0, 4) });
+    S.giftBag = [];
+  }
+  /** Something of someone else's he now has (an umbrella, a book): a possession owned by them, with the loan's history. */
+  function lendIn(t, { thing, by, byName = 'someone', causes = [], ctx = null } = {}) {
+    const wk = thing === 'book' ? 'book' : 'umbrella';
+    const id = `borrowed:${thing}-${dayOf(t)}-${S.poss.length}`;
+    const name = `${byName}'s ${thing}`;
+    const ev = emit('possessionLent', t, { actors: ['takeshi', by].filter(Boolean), place: atHome(ctx) ? 'home' : act(ctx).place || null, causes, effects: { id, thing, from: by, to: 'takeshi' },
+      text: `${byName} lent him ${thing === 'book' ? 'a book' : 'an umbrella'}`, line: `[home] ${byName} lends him ${thing === 'book' ? 'a book' : 'an umbrella'}.` });
+    S.poss.push({ id, name, kind: thing === 'book' ? 'book' : 'gear', wearKind: wk, owner: by, acquiredT: r2(t), acquired: `lent game day ${dayOf(t)}`, from: byName, price: 0,
+      condition: 0.8, broken: null, uses: 0, failAt: cfg.WEAR[wk].failAt, status: thing === 'book' ? 'borrowed' : undefined, borrowed: { from: by, t: r2(t), ev }, history: [{ t: r2(t), what: `lent by ${byName}`, ev, by }] });
+    return { done: true, ev, id };
+  }
+  /** He gives something away or back: food from his stock, or a borrowed thing back to its owner. */
+  function giveAway(t, { sku = null, qty = 1, possId = null, to = null, toName = 'someone', causes = [], ctx = null } = {}) {
+    if (possId) {
+      const p = poss(possId);
+      if (!p || p.gone) return { done: false, reason: 'he does not have it' };
+      const back = p.owner === to;
+      const ev = emit(back ? 'possessionReturned' : 'possessionGiven', t, { actors: ['takeshi', to].filter(Boolean), causes, effects: { id: p.id, to }, text: `${back ? 'gave back' : 'gave'} ${p.name} to ${toName}`, line: `[home] He ${back ? 'gives' : 'gives'} ${toName} ${back ? `back ${p.name.replace(/^.*?'s /, 'the ')}` : p.name}.` });
+      possHistory(p, t, back ? `returned to ${toName}` : `given to ${toName}`, { ev, by: to });
+      p.gone = { t: r2(t), to, ev };
+      return { done: true, ev };
+    }
+    if (!sku || truthQty(sku) + 1e-6 < qty) return { done: false, reason: `no ${CATALOGUE[sku]?.name || sku || 'food'} at home` };
+    const res = take(sku, qty, t, ctx, causes);
+    const got = res.got.reduce((a, g) => a + g.qty, 0);
+    if (got + 1e-6 < qty) return { done: false, reason: `the ${CATALOGUE[sku]?.name || sku} had gone off` };
+    const nm = CATALOGUE[sku]?.name || res.got[0]?.name || sku;
+    const ev = emit('foodGiven', t, { actors: ['takeshi', to].filter(Boolean), causes, effects: { sku, qty, to }, text: `gave ${toName} some ${nm}`, line: `[home] He gives ${toName} some ${nm} from his fridge.` });
+    return { done: true, ev };
+  }
+  /** Someone helps (a kept promise): chores (dishes and a wipe-down), carrying groceries (more he can carry on the next
+   *  shop within 3 h), or cooking together (a real recipe from what is in the flat; the meal is eaten). */
+  function helpWith(t, { what, by = null, byName = 'A friend', causes = [], ctx = null } = {}) {
+    if (what === 'chores') {
+      const before = { dishes: S.chores.dishes, dirt: S.chores.dirt };
+      if (before.dishes < 1 && before.dirt < 0.15) return { done: false, reason: 'nothing to do: the flat is clean' };
+      S.chores.dishes = 0; S.chores.dirt = r3(Math.max(0, S.chores.dirt - 0.3)); S.chores.lastDishesT = r2(t);
+      const ev = emit('choresHelped', t, { actors: ['takeshi', by].filter(Boolean), place: 'home', causes, effects: { by, dishes: before.dishes, dirt: [before.dirt, S.chores.dirt] }, text: `${byName} helped with the dishes and the cleaning`, line: `[home] ${byName} helps with the dishes and wipes down the kitchen.` });
+      return { done: true, ev };
+    }
+    if (what === 'groceries') {
+      S.carryHelp = { by, byName, until: r2(t + 3), kg: 8 };
+      const ev = emit('carryHelp', t, { actors: ['takeshi', by].filter(Boolean), causes, effects: { by, kg: 8, until: r2(t + 3) }, text: `${byName} came along to carry the shopping`, line: `[home] ${byName} comes along to help carry the shopping.` });
+      return { done: true, ev };
+    }
+    if (what === 'cook') {
+      const rid = Object.keys(RECIPES).find((r) => { const R = RECIPES[r]; return seasonOk(R, t) && (working('gas-stove') || ['onigiri', 'salad', 'toast', 'ochazuke'].includes(r)) && R.ing.every((ing) => ing.opt || ing.any.some((s) => truthQty(s) + 1e-6 >= ing.qty)); });
+      if (!rid) return { done: false, reason: 'nothing in the flat to cook' };
+      const pend = beginCook(rid, t, ctx);
+      if (pend.failed) return { done: false, reason: 'went to cook, but something was missing', ev: pend.ev };
+      const ateEv = endCook(rid, pend, t, ctx);
+      const ev = emit('cookedTogether', t, { actors: ['takeshi', by].filter(Boolean), place: 'home', causes: [...causes, ateEv].filter(Boolean), effects: { by, recipe: rid }, text: `cooked ${RECIPES[rid].name} with ${byName}`, line: `[home] ${byName} cooks ${RECIPES[rid].name} with him.` });
+      return { done: true, ev, recipe: rid };
+    }
+    return { done: false, reason: `no such help (${what})` };
+  }
+  /** What he has that can be given (the registry validates against it): food in stock, and his / borrowed things. */
+  function haveItem(sku) { return sku ? truthQty(sku) : 0; }
+  function borrowedFrom(pid) { return S.poss.filter((p) => p.borrowed && !p.gone && (!pid || p.owner === pid)).map((p) => ({ id: p.id, name: p.name, thing: p.kind === 'book' ? 'book' : 'umbrella', owner: p.owner, t: p.acquiredT })); }
+
   /** What the world says about the scooter, for other modules (social actions validate against it; the grounding gate). */
   function scooterState() {
     if (!scooterOwned()) return null;
@@ -1637,6 +1720,7 @@ export function createHome(deps = {}) {
     }
     if (ev.type === 'arrived') noteWalk(ev, t);
     if (ev.type === 'arrived' && /home/i.test(String(ev.place || '')) && S.bag.length) { unpack(t, ctx); }
+    if (ev.type === 'arrived' && /home/i.test(String(ev.place || '')) && S.giftBag?.length) unpackGifts(t);
   }
 
   // ------------------------------------------------------------------ perception / prompt card
@@ -1776,7 +1860,7 @@ export function createHome(deps = {}) {
       util: { day: { kWh: 0, gas: 0, water: 0, kero: 0, heatH: 0, coolH: 0, homeH: 0 }, months: [], heatOnNow: false },
       poss: seeded.poss, scooter: null, bills: [], orders: [], readLog: [], cues: [],
       spend: { groceries: 0, flowers: 0, scooter: 0, household: 0 }, spentNoEcon: 0,
-      pending: null, seen: [], dayDone: null, lastT: t, actStart: null, meals: [], lastRide: null,
+      pending: null, seen: [], dayDone: null, lastT: t, actStart: null, meals: [], lastRide: null, giftBag: [],
     };
     S = st;
     for (const x of seeded.inv) {
@@ -1795,6 +1879,7 @@ export function createHome(deps = {}) {
   function migrate(old) {
     const st = { ...old };
     if (!st.schema) st.schema = 1;
+    st.giftBag ||= [];   // food someone gave him while he was out (social actions), put away when he gets home
     // future schema steps go here (idempotent)
     st.schema = SCHEMA;
     return st;
@@ -1827,6 +1912,14 @@ export function createHome(deps = {}) {
     scooterHelp: (o = {}) => (S ? friendHelp(o.t ?? S.lastT, o) : { done: false, reason: 'not loaded' }),
     arrangePickup: (o = {}) => (S ? arrangePickup(o.t ?? S.lastT, o.causes || [], { via: o.via || 'chat', by: o.by || 'takeshi' }) : null),
     noteRepairIntent: (o = {}) => (S ? noteRepairIntent(o.t ?? S.lastT, o) : null),
+    // what people bring, lend, take back and help with (social/actions.mjs): each returns { done, ev, reason? }
+    receiveGift: (o = {}) => (S ? receiveGift(o.t ?? S.lastT, o) : { done: false, reason: 'not loaded' }),
+    lendIn: (o = {}) => (S ? lendIn(o.t ?? S.lastT, o) : { done: false, reason: 'not loaded' }),
+    giveAway: (o = {}) => (S ? giveAway(o.t ?? S.lastT, o) : { done: false, reason: 'not loaded' }),
+    helpWith: (o = {}) => (S ? helpWith(o.t ?? S.lastT, o) : { done: false, reason: 'not loaded' }),
+    haveItem: (sku) => (S ? haveItem(sku) : 0),
+    borrowedFrom: (pid) => (S ? borrowedFrom(pid) : []),
+    choresState: () => (S ? { dishes: S.chores.dishes, dirt: S.chores.dirt } : null),
     // OTC medicine (body care.mjs): has(id) = he believes there is a dose in the cabinet; take(id) uses one; add(id, n) puts
     // the rest of a pharmacy pack away (catalogue skus = the body's MEDS ids)
     has: (id) => !!S && !!CATALOGUE[id]?.med && believe(id, S.lastT) >= 1 && truthQty(id) >= 1,
@@ -1836,7 +1929,7 @@ export function createHome(deps = {}) {
     readPages: (minutes, ctx, place, causes) => readPages(minutes, ctx?.t ?? S.lastT, ctx, place, causes),
     believedStock: () => ({ ...S.belief }), shoppingList: () => S.list.slice(),
     hasFood: () => Object.keys(S.belief).some((s) => ['fridge', 'freezer', 'pantry'].includes(storageOfSku(s)) && !CATALOGUE[s]?.tags?.includes('seasoning')),
-    possessions: () => S.poss.map(({ id, name, kind, condition, broken }) => ({ id, name, kind, condition, broken: !!broken })),
+    possessions: () => S.poss.filter((p) => !p.gone).map(({ id, name, kind, condition, broken }) => ({ id, name, kind, condition, broken: !!broken })),
     utilities: () => ({ today: { ...S.util.day }, months: S.util.months.slice() }),
     rubbishDays: (t, days) => rubbishCalendar(t ?? S.lastT, days),
     _state: () => S,
