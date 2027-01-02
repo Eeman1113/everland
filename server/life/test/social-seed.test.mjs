@@ -11,6 +11,7 @@ import { createLife } from '../core/index.mjs';
 import { createSocial, computeRenames } from '../social/index.mjs';
 import { CANON, RESERVED_FIRST } from '../social/canon.mjs';
 import { validateNpcLife } from '../social/cards.mjs';
+import { whereabouts } from '../social/lives.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TOWN_FILE = JSON.parse(fs.readFileSync(path.join(here, '..', '..', 'town.json'), 'utf8'));
@@ -123,11 +124,13 @@ assert.equal(fs.readFileSync(path.join(b.dir, 'events.jsonl'), 'utf8'), fs.readF
 const day = (t) => Math.floor(t / 24) + 1, hour = (t) => t - (day(t) - 1) * 24;
 const workdayT = (() => { let t = t0 + 24; while ([0, 3].includes(day(t) % 7)) t += 24; return Math.floor(t / 24) * 24 + 11.9; })();
 let r = s.extractCommitments({ with: 6, t: workdayT, lines: [{ me: true, text: 'Hey Lena, still up for coffee after we close? I brought the blanket, yo' }, { me: false, text: "You're the best, Takeshi. See you after we close!" }] });
-ok(r.made.length === 1 && r.made[0].what === 'coffee' && hour(r.made[0].when.t) === 16 && r.made[0].where.placeId === 'cafe:Kissa Komorebi', 'coffee after we close → 16:00 at Kissa Komorebi');
+// "after we close": after the later of the two shifts (Lena's too), when both are free and the place is open (slots.mjs)
+{ const c = r.made[0], st = c && whereabouts(s._S, 'n6', c.when.t).state;
+  ok(r.made.length === 1 && c.what === 'coffee' && ['free', 'home'].includes(st) && hour(c.when.t) >= 16 && (hour(c.when.t) < 20 ? c.where.placeId === 'cafe:Kissa Komorebi' : c.where.placeId === 'eat:Izakaya Tsuki'), `coffee after we close → after both shifts (${c && hour(c.when.t)} at ${c?.where.name})`); }
 r = s.extractCommitments({ with: 35, t: workdayT, lines: [{ me: true, text: "Rain's still drumming, Omar—coffee after we close?" }, { me: false, text: "Can't today, sorry — maybe another time." }] });
 ok(r.made.length === 0 && r.proposals === 1, 'a refusal makes no commitment');
 r = s.extractCommitments({ with: 35, t: workdayT, lines: [{ me: true, text: 'Fancy a quick black after we close, yo?' }, { me: false, text: 'Sure, Takeshi. Coffee at 9, then a walk by the river.' }] });
-ok(r.made.length === 1 && hour(r.made[0].when.t) === 21, '"Coffee at 9" → 21:00');
+ok(r.made.length === 1 && hour(r.made[0].when.t) >= 21 && hour(r.made[0].when.t) <= 21.5, `"Coffee at 9" → 21:00 (or the quarter hour after Omar's shift and the walk over: ${hour(r.made[0]?.when.t)})`);
 r = s.extractCommitments({ with: 21, t: workdayT, lines: [{ me: true, text: "Hey Tomas, let's grab a beer tomorrow at 19:30?" }, { me: false, text: 'Sounds good! See you at Tsuki.' }] });
 ok(r.made.length === 1 && hour(r.made[0].when.t) === 19.5 && day(r.made[0].when.t) === day(workdayT) + 1 && r.made[0].where.placeId === 'eat:Izakaya Tsuki', 'beer tomorrow 19:30 at Izakaya Tsuki');
 const before = tako.confirmations;

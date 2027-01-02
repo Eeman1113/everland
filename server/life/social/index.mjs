@@ -17,8 +17,9 @@ import { INNER, ENTITIES, REL_ALIASES } from './canon.mjs';
 import { historyFromLog } from './history.mjs';
 import { seedInner, seedMiddle, dailyLives, whereabouts, THREADS, seedSchedule, LIVES } from './lives.mjs';
 import { seedTie, addHours, shiftFeeling, dailyTie, seedNN, dailyNN, trustOf, TIES } from './ties.mjs';
-import { extractActions, runAction, actionFromPlan, ACTIONS, unattended, commitmentClosed, contactHappened, hisDeed, promisedCalls, tickActions, judgeClaims, observeActions, actionsState } from './actions.mjs';
+import { extractActions, meetRecord, runAction, actionFromPlan, ACTIONS, unattended, commitmentClosed, contactHappened, hisDeed, promisedCalls, tickActions, judgeClaims, observeActions, actionsState } from './actions.mjs';
 import { extractCommitments, tickCommitments, dueList, heAt, applyLLMPlans, llmCommitmentMessages, PLANS_SCHEMA, COMMIT, finish, whenText, makeCommitment } from './commitments.mjs';
+import { travelH, SLOTS } from './slots.mjs';
 import { ACCEPT_RX, REFUSE_RX } from './lexicon.mjs';
 import { wantsToTalk, dailyContacts, tickPhone, resolveRing, endActiveCall, placeCall, sendMessage, scheduleCall, per, CONTACT } from './contact.mjs';
 import { noteEvent, spreadNews, newsFor, markTold, NEWS } from './news.mjs';
@@ -54,10 +55,14 @@ export function createSocial(deps = {}) {
     get st() { return st; }, get reg() { return reg; },
     runAction: (c, jev, now) => runAction(S, c, jev, now),
     planAction: (p, chat, ctx) => { try { return actionFromPlan(S, p, chat, ctx); } catch { return null; } },
+    meetRecord: (c, pid, now) => { try { return meetRecord(S, c, pid, now); } catch { return null; } },
     unattended: (c, now) => { try { return unattended(S, c, now); } catch { return false; } },
     onCommitmentClosed: (c, status, reason, now, causes) => { try { commitmentClosed(S, c, status, reason, now, causes); } catch { /* the record must never break a commitment */ } },
     contactHappened: (pc, ev, now) => { try { contactHappened(S, pc, ev, now); } catch { /* idem */ } },
     ctx: () => ctxNow,
+    identity: () => mind()?.identity || null,
+    // his real trip minutes between two points (the body's planner, his walking pace now) when the host provides them
+    travel: typeof deps.travel === 'function' ? (a, b) => deps.travel(a, b) : null,
     wallet: () => { const w = mind()?.wallet; return Number.isFinite(w) ? w : Infinity; },
     now: () => ctxNow?.t ?? st?.lastT ?? 0,
     emit(ev) {
@@ -540,9 +545,14 @@ export function createSocial(deps = {}) {
           out.push({ id: `visit:${pid}`, kind: 'visit', label: `Drop by ${reg.first(pid)}'s place`, minutes: 75, pos: { x: p.home.x, z: p.home.z }, place: `${reg.first(pid)}'s place` });
         }
       }
+      // a promise is offered from the moment he has to set out for it (his trip from where he is, at his pace now, plus a
+      // quarter hour), and while it lasts (longer if he is already on his way): the Mind goes when it appears
       for (const c of st.commitments.open) {
-        if (now < c.when.t - 1.5 || now > c.when.t + c.when.window) continue;
-        out.push({ id: `meet:${c.id}`, kind: 'meet', label: `Meet ${c.who.filter((w) => w !== ME).map((w) => reg.first(w)).join(' & ')} for ${c.label} at ${c.where.name} (${whenText(c)})`, minutes: c.minutes, place: c.where.placeId || c.where.name, pos: c.where.pos || undefined });
+        let lead = 1.5; try { lead = Math.min(SLOTS.leadCapH, Math.max(1.5, travelH(S, ME, ctx.pos, c.where.pos) + 0.25)); } catch { lead = 1.5; }
+        const onWay = a.optionId === `meet:${c.id}`;
+        if (now < c.when.t - lead || now > c.when.t + c.when.window + (onWay ? COMMIT.lateGrace : 0)) continue;
+        if (c.he.offeredAt == null) c.he.offeredAt = r2(now);
+        out.push({ id: `meet:${c.id}`, kind: 'meet', label: `Meet ${c.who.filter((w) => w !== ME).map((w) => reg.first(w)).join(' & ')} for ${c.label} at ${c.where.name} (${whenText(c)})`, minutes: c.minutes, place: c.where.placeId || c.where.name, pos: c.where.pos || undefined, urgency: 1, promised: true, due: c.when.t });
       }
       return out;
     },

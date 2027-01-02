@@ -1445,12 +1445,22 @@ export class Mind {
     }
     // life: a meeting he agreed to is due now (social offers meet:<id> only inside its window): he leaves what he is
     // doing for it, unless he is at work, asleep, in care or mid-conversation
-    if (this.life && !this._chat && !this._pending && this.cur?.kind !== 'meet' && !this._isSleepTime(c.hour, c.dow)) {
+    if (this.life && !this._pending && this.cur?.kind !== 'meet' && !this._isSleepTime(c.hour, c.dow)) {
       try {
         const meet = this._options().find((o) => kindOf(o) === 'meet');
+        // mid-conversation when it is time to set out: he excuses himself (the meet option appears only then)
+        if (meet && this._chat && this._excused !== meet.id && !(this._today(c)?.workday && c.hour >= this._shift(c)[0] - 0.5 && c.hour < this._shift(c)[1] - 0.25)) {
+          const who = this._chat.npc?.name || this._chat.name || null;
+          this._excused = meet.id;
+          try { this.body.endChat('left'); } catch { /* ignore */ }
+          if (this._chat) this._chat.ended = true;
+          this._log(c, `${this.name} excuses himself${who ? ` from ${who}` : ''} — he has to go (${meet.label || meet.id})`);
+        }
         const lc = this.life.constraints?.() || {}, sh = this._shift(c), atWork = this._today(c)?.workday && c.hour >= sh[0] - 0.5 && c.hour < sh[1] - 0.25;
-        if (meet && !lc.confinedTo && !lc.mustRest && !atWork && (this._meetTried || '') !== meet.id) {
-          this._meetTried = meet.id;
+        // once per promise, but again if something took him off it (a talk on the way, a System 1 detour): a quarter hour later
+        const tried = this._meetTried && this._meetTried.id === meet?.id && c.gameTime - this._meetTried.t < 0.25;
+        if (meet && !this._chat && !lc.confinedTo && !lc.mustRest && !atWork && !tried) {
+          this._meetTried = { id: meet.id, t: c.gameTime };
           const a = this._action(meet, meet.dur || 1, 'as we agreed');
           if (a && this.body.act({ id: a.id, hours: a.hours, note: a.intent })) this._commit(a, c, this._options());
         }
@@ -1607,7 +1617,21 @@ export class Mind {
       r.talks = (r.talks || 0) + 1; r.lastTalk = t; r.occupation = npc.occupation;
       r.npcMemo = text(`${this.name} said "${transcript.find((l) => l.me)?.text || transcript[0]?.text}"`, 120);
       // the plans they agreed on (social: commitments) — from the same follow-up call, no extra one
-      if (L && Array.isArray(plans) && plans.length) { try { L.applyPlans(plans, { with: id, lines: transcript.map((l) => ({ me: l.me, text: l.text })), t, ev: null }); } catch (e) { this._warn('plans', e); } }
+      if (L && Array.isArray(plans) && plans.length) {
+        let made = [];
+        try { made = L.applyPlans(plans, { with: id, lines: transcript.map((l) => ({ me: l.me, text: l.text })), t, ev: null }) || []; } catch (e) { this._warn('plans', e); }
+        // a time that was said but clashes with someone's day (their shift, his, a closed place): the one whose day it is
+        // says so now, in the same conversation, with the time that works (social: commitments.fitWhen; no extra call)
+        const fix = (Array.isArray(made) ? made : []).find((m) => m?.when?.fitted?.say);
+        if (fix && !chat.ended) {
+          const f = fix.when.fitted, mine2 = f.sayBy === 'takeshi', line = speech(f.say);
+          if (line) {
+            if (mine2) await this._sayMe(line); else await this._sayOther(id, line);
+            transcript.push({ me: mine2, text: line });
+            this._log(this._clock(), `${mine2 ? this.name : npc.name}: “${line}”`);
+          }
+        }
+      }
       await this.opts.sleepMs(2500);
     } catch (e) { this._warn('converse', e); }
     finally { finish(); }

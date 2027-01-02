@@ -11,12 +11,15 @@ import { ACTIVITIES, ACT_RX, PROPOSE_RX, ACCEPT_RX, REFUSE_RX, WHEN_PATTERNS, DA
 import { clamp, r2, dist, dayOf, hourOf, tOfDay, hhmm, DOW, clip } from './util.mjs';
 import { whereabouts, worksDuring } from './lives.mjs';
 import { addHours, shiftFeeling } from './ties.mjs';
+import { fitSlot, slotText, travelH, closedAt, baseOf, SLOTS } from './slots.mjs';
 
 export const COMMIT = {
   decideAhead: 1.0,        // game h before the time the other person settles on keeping it or not
   arriveEarly: 0.25,
   windows: { clock: 0.75, clockH: 0.75, afterClose: 1.0, afterShift: 1.0, afterRush: 0.75, beforeRush: 0.5, afterLunch: 0.75, tonight: 2, later: 3, none: 4 },
   presenceRadius: 25,
+  lateGrace: 1.25,         // game h the other side keeps waiting while he is visibly on his way to them
+  sorryLine: 0.75,         // chance scale (× their A·C) that someone who didn't come sends word afterwards
   maxOpen: 24,
   keepRecent: 40,
   feelings: { keptBoth: 0.45, keptHis: 0.35, stoodUpByHim: -0.6, stoodUpHim: -0.5, cancelledNotice: -0.1, lapsed: -0.05 },
@@ -27,6 +30,7 @@ const actOf = (text) => ACTIVITIES.find((a) => a.rx.test(text)) || null;
 // ------------------------------------------------------------------ when / where
 function partShiftEnd(S, who, day) {
   if (who === 'takeshi') {
+    try { const s = S.hub?.get?.('economy')?.schedule?.(tOfDay(day, 12)); if (s && typeof s.workday === 'boolean') return s.workday ? s.end : null; } catch { /* the job */ }
     const job = S.self?.()?.job; const off = job?.daysOff || [0, 3];
     return off.includes(day % 7) ? null : (job?.shift?.[1] ?? 16);
   }
@@ -65,7 +69,8 @@ export function resolveWhen(S, text, now, partner) {
   }
   const day = today + dayOff;
   if (key === 'afterClose' || key === 'afterShift') {
-    const ends = ['takeshi'].map((w) => partShiftEnd(S, w, day)).filter((x) => x != null);
+    // "after my shift" / "after we close": after the later of the two shifts (the other person's too, not only his)
+    const ends = ['takeshi', partner].filter(Boolean).map((w) => partShiftEnd(S, w, day)).filter((x) => x != null);
     hour = ends.length ? Math.max(...ends) : 17;
   }
   if (key === 'afterRush') hour = 14.5;
@@ -77,7 +82,7 @@ export function resolveWhen(S, text, now, partner) {
   let t = tOfDay(day, hour), d2 = day;
   if (t < now - 0.25 && dayOff === 0 && key !== 'later') { d2 = day + 1; t = tOfDay(d2, hour); }
   if (key === 'none' && dayOff === 0 && h >= 17) { d2 = day + 1; t = tOfDay(d2, 18); }
-  return { t: r2(t), window: COMMIT.windows[key] ?? 2, phrase: [dayPhrase, phrase].filter(Boolean).join(' ') || null, key, vague: key === 'none' || key === 'later' };
+  return { t: r2(t), window: COMMIT.windows[key] ?? 2, phrase: [dayPhrase, phrase].filter(Boolean).join(' ') || null, key, vague: key === 'none' || key === 'later', ...(dayPhrase ? { dayPhrase } : {}) };
 }
 
 function placeOf(S, id) { return S.placeById.get(id) || null; }
@@ -108,6 +113,22 @@ export function resolveWhere(S, act, lines, partner, whenT) {
     const host = main.me ? 'takeshi' : partner;
     return { ...homeWhere(S, host), from: `both bring food; ${host === 'takeshi' ? 'he' : S.reg.first(host)} brings the ${main.m[2]}` };
   }
+  return defaultWhere(S, act, whenT);
+}
+/** The usual place is a long way for him (a bad ankle makes the river a four-hour walk): the nearest place of the same
+ *  sort to where he will set out from, if it is nearer for him. */
+const NEARER = { walk: ['river', 'park', 'garden'], shrine: ['shrine'], hike: ['shrine', 'park'], coffee: ['cafe'], tea: ['cafe'], takoyaki: ['yatai'], yatai: ['yatai'], meal: ['eat'], drink: ['eat'] };
+function nearerFor(S, act, w, base, t) {
+  const kinds = NEARER[act?.key]; if (!kinds || !base || !w?.pos) return w;
+  const far = travelH(S, 'takeshi', base, w.pos); if (far <= SLOTS.farH * 0.5) return w;
+  let best = null, bd = Infinity;
+  for (const p of S.places) if (kinds.includes(p.kind) && !closedAt(S, { kind: p.kind, placeId: p.id, name: p.name }, t)) { const d = dist(p, base); if (d < bd) { bd = d; best = p; } }
+  if (!best) return w;
+  const alt = { placeId: best.id, name: best.name || `the ${best.kind}`, kind: best.kind, pos: { x: best.x, z: best.z }, indoors: !!best.indoors, from: 'nearer for him' };
+  return travelH(S, 'takeshi', base, alt.pos) < far - 0.25 ? alt : w;
+}
+/** The usual place for an activity at that hour (coffee before 20:00 at the kissa, after it at the izakaya, …). */
+export function defaultWhere(S, act, whenT) {
   const h = hourOf(whenT);
   const k = act?.key;
   let p = null;
@@ -145,8 +166,13 @@ export function extractCommitments(S, chat, ctx) {
     const existing = S.st.commitments.open.find((c) => c.who.includes(pid) && sameAct(c.what, act?.key) && Math.abs(c.when.t - when.t) <= 30);
     if (existing) {
       existing.confirmations++;
-      if ((when.key === 'clock' || when.key === 'clockH') && Math.abs(existing.when.t - when.t) > 0.1) { existing.history.push({ t: r2(now), change: 'time', from: existing.when.t, to: when.t }); existing.when = when; }
-      else if (existing.when.vague && !when.vague) { existing.when = when; }
+      // a new time said for it is taken only if both can keep it (a time already fitted to both lives is not undone
+      // by the clashing words that made it move)
+      const retime = ((when.key === 'clock' || when.key === 'clockH') && Math.abs(existing.when.t - when.t) > 0.1) || (existing.when.vague && !when.vague);
+      if (retime && !(existing.when.fitted?.moved && Math.abs((existing.when.fitted.from ?? -1) - when.t) < 0.1)) {
+        const f = S.silent ? null : fitWhen(S, { who: existing.who, act: ACTIVITIES.find((a) => a.key === existing.what) || { key: existing.what, minutes: existing.minutes }, when, where: { ...existing.where, from: 'said' }, now, minutes: existing.minutes, by: existing.by, skip: existing });
+        if (!f || !f.when.fitted?.moved) { existing.history.push({ t: r2(now), change: 'time', from: existing.when.t, to: f?.when.t ?? when.t }); existing.when = f ? f.when : when; }
+      }
       const ev = S.emit({ type: 'commitment', t: now, actors: ['takeshi', pid], causes: [existing.origin, chat.ev].filter(Boolean), effects: { id: existing.id, status: 'open', change: 'confirmed', confirmations: existing.confirmations }, perceived: true, text: `Takeshi and ${S.reg.displayName(pid)} confirmed ${existing.label} (${whenText(existing)})` });
       existing.history.push({ t: r2(now), change: 'confirmed', ev });
       if (!out.confirmed.includes(existing)) out.confirmed.push(existing);
@@ -164,26 +190,78 @@ const sameAct = (a, b) => a === b || (SYN[a] || []).includes(b);
 
 export function whenText(c) { const d = dayOf(c.when.t); return `${DOW[d % 7]} ${hhmm(hourOf(c.when.t))}${c.when.vague ? ' (roughly)' : ''}`; }
 
-export function makeCommitment(S, { who, act, when, where, now, by, quote = [], origin = null, label = null }) {
+export function makeCommitment(S, { who, act, when, where, now, by, quote = [], origin = null, label = null, fixed = false, pos = null }) {
   const st = S.st.commitments;
   const id = `c${dayOf(now)}-${++st.seq}`;
   const others = who.filter((w) => w !== 'takeshi');
+  const minutes = act?.minutes || 45;
+  // a time both can keep (slots.mjs): his shift, bedtime and other promises, their shift, sleep and evening, the place's
+  // hours and the trip there for each; a vague or clashing time moves to the nearest free quarter hour, with the reason
+  const fit = fixed || S.silent ? null : fitWhen(S, { who, act, when, where, now, minutes, by, pos });
+  if (fit) { when = fit.when; where = fit.where; }
   const c = {
-    id, who, what: act?.key || 'meet', label: label || act?.label || 'meeting up', minutes: act?.minutes || 45, outdoor: !!act?.outdoor,
+    id, who, what: act?.key || 'meet', label: label || act?.label || 'meeting up', minutes, outdoor: !!act?.outdoor,
     when, where, madeAt: r2(now), by, origin, status: 'open', reason: null, confirmations: 0, quote: quote.map((q) => clip(q, 120)),
     npc: Object.fromEntries(others.map((o) => [o, { decision: null, reason: null, at: null, ev: null, present: false }])), he: { present: false, at: null }, history: [],
   };
   const ev = S.emit({
     type: 'commitment', t: now, actors: who, causes: [origin].filter(Boolean), place: where.placeId || where.name,
-    effects: { id, status: 'open', change: 'made', what: c.what, when: c.when, where: { placeId: where.placeId, name: where.name, home: where.home }, by },
-    perceived: true, text: `${S.reg.displayName(by === 'takeshi' ? 'takeshi' : by)} suggested ${c.label} with ${others.map((o) => S.reg.displayName(o)).join(', ')} — ${whenText(c)} at ${where.name}`,
-    line: `[people] promise: ${c.label} with ${others.map((o) => S.reg.first(o)).join(', ')}, ${whenText(c)} at ${where.name}`,
+    effects: { id, status: 'open', change: 'made', what: c.what, when: c.when, where: { placeId: where.placeId, name: where.name, home: where.home }, by, ...(when.fitted ? { fitted: when.fitted } : {}) },
+    perceived: true, text: `${S.reg.displayName(by === 'takeshi' ? 'takeshi' : by)} suggested ${c.label} with ${others.map((o) => S.reg.displayName(o)).join(', ')} — ${whenText(c)} at ${where.name}${fitNote(c) ? ` ${fitNote(c)}` : ''}`,
+    line: `[people] promise: ${c.label} with ${others.map((o) => S.reg.first(o)).join(', ')}, ${whenText(c)} at ${where.name}${fitNote(c) ? ` ${fitNote(c)}` : ''}`,
   });
   c.origin = c.origin || ev; c.ev = ev;
   st.open.push(c);
   st.stats.made++;
+  if (when.fitted) { const k = when.fitted.moved ? 'moved' : when.fitted.unfit ? 'unfit' : 'fixed'; st.stats.fitted = { ...(st.stats.fitted || {}), [k]: ((st.stats.fitted || {})[k] || 0) + 1 }; }
   if (st.open.length > COMMIT.maxOpen) { const old = st.open.shift(); finish(S, old, 'cancelled', 'too many open plans; the oldest lapsed', old.when.t); }
   return c;
+}
+
+/** The reason a promise is at the time it is, for the promise line: "(Fri 14:30 didn't work: Lena works until 21:00)". */
+export function fitNote(c) {
+  const f = c.when?.fitted; if (!f) return '';
+  if (f.unfit) return `(no time found when both are free${f.why ? `: ${f.why}` : ''})`;
+  if (!f.moved) return f.asked ? '(no time was said)' : '';
+  const both = c.who.length > 2 ? 'everyone is' : 'both are';
+  if (f.asked) return `(no time was said: the first time ${both} free${f.why ? ` — ${f.why}` : ''})`;
+  return `(${slotText(f.from, c.when.t)} didn't work: ${f.why || 'a clash'})`;
+}
+
+/** Fit a plan's time to both lives (slots.mjs) → { when, where } with when.fitted = { from, why, pid, kind, moved, asked?, say?, sayBy? }. */
+export function fitWhen(S, { who, act, when, where, now, minutes, by, pos = null, skip = null }) {
+  const placeFixed = !where || where.from === 'said' || !!where.home || /both bring food|the recipient|their home|where the scooter|nearest|open/.test(String(where.from || '')) || !act;
+  // the place that was said, while it is open; a café or an eatery that has closed by then gives way to the usual place
+  // for the activity at that hour (coffee after the kissa closes: the izakaya), not to another day
+  const swappable = where?.placeId && ['cafe', 'eat', 'yatai'].includes(where.kind || S.placeById.get(where.placeId)?.kind) && act;
+  const here0 = pos || S.ctx?.()?.pos || null;
+  const placeAt = !placeFixed ? (t) => nearerFor(S, act, { ...defaultWhere(S, act, t), from: where.from }, baseOf(S, 'takeshi', t, now, here0), t)
+    : swappable ? (t) => (closedAt(S, where, t) ? { ...defaultWhere(S, act, t), from: `${where.name} closed then` } : where) : null;
+  const here = pos || S.ctx?.()?.pos || null;
+  let r;
+  try { r = fitSlot(S, { who, durH: minutes / 60, when, where, now, placeAt, skip, pos: here }); } catch { return null; }
+  const asked = !!when.vague;
+  if (r.t == null) return { when: { ...when, fitted: { from: when.t, unfit: true, why: r.clash?.why || null, pid: r.clash?.pid || null, kind: r.clash?.kind || null } }, where };
+  const w2 = r.where || where;
+  if (!r.moved) return { when: asked ? { ...when, t: r.t, vague: false, fitted: { from: when.t, moved: false, asked: true, phrase: when.phrase || null } } : when, where: w2 };
+  const fitted = { from: when.t, moved: true, why: r.moved.why, pid: r.moved.pid, kind: r.moved.kind, ...(asked ? { asked: true, phrase: when.phrase || null } : {}) };
+  // the person whose life clashed says so in the same conversation (a time that was said; a vague one was never a clash)
+  if (!asked) { const say = clashLine(S, { ...r.moved, t: r.t, where: w2, when, who }); if (say) Object.assign(fitted, say); }
+  return { when: { ...when, t: r.t, vague: false, window: Math.max(0.75, when.window ?? 0.75), fitted }, where: w2 };
+}
+
+/** What the person whose life is in the way says: "Ah — I'm working until 21:00. 21:15 at Izakaya Tsuki instead?" */
+function clashLine(S, { pid, kind, why, t, where, when, who }) {
+  const slot = `${slotText(t, when.t)}${where?.name ? ` at ${where.name}` : ''}`;
+  const until = /until (\d\d:\d\d)/.exec(why || '')?.[1];
+  const other = who.find((w) => w !== 'takeshi');
+  if (pid === 'takeshi') {
+    const text = kind === 'work' ? `Ah — I'm at work till ${until || 'late'}. ${slot}?` : kind === 'commit' ? `I've already got something on then. ${slot}?` : kind === 'travel' ? `I can't get there that fast. ${slot}?` : kind === 'sleep' ? `That's past my bedtime. ${slot}?` : `${slot} would suit me better.`;
+    return { say: text, sayBy: 'takeshi' };
+  }
+  const by = pid || other; if (!by) return null;
+  const text = kind === 'work' ? `Ah, wait — I'm working until ${until || 'late'}. ${slot} instead?` : kind === 'sleep' ? `That's a bit late for me. How about ${slot}?` : kind === 'closed' ? `${where?.name || 'It'} is closed by then. ${slot}?` : kind === 'sick' ? `I'm not well, so not then. ${slot}, if I'm better?` : `I can't then, sorry. ${slot} instead?`;
+  return { say: text, sayBy: by };
 }
 
 // ------------------------------------------------------------------ the LLM-assisted pass (designed for the chat follow-up)
@@ -208,7 +286,9 @@ export function applyLLMPlans(S, plans, chat, ctx) {
     const when = resolveWhen(S, `${p.when || ''} ${p.quote}`, chat.t ?? ctx.t, pid);
     if (S.st.commitments.open.some((c) => c.who.includes(pid) && sameAct(c.what, act.key) && Math.abs(c.when.t - when.t) <= 30)) continue;
     const lines = [{ me: true, text: `${p.where || ''}` }, ...chat.lines];
-    made.push(makeCommitment(S, { who: ['takeshi', pid], act, when, where: resolveWhere(S, act, lines, pid, when.t), now: chat.t ?? ctx.t, by: 'takeshi', quote: [p.quote], origin: chat.ev || null }));
+    const c = makeCommitment(S, { who: ['takeshi', pid], act, when, where: resolveWhere(S, act, lines, pid, when.t), now: chat.t ?? ctx.t, by: 'takeshi', quote: [p.quote], origin: chat.ev || null });
+    S.meetRecord?.(c, pid, chat.t ?? ctx.t);   // counted with the other outings ('meet', actions.mjs)
+    made.push(c);
   }
   return made;
 }
@@ -238,8 +318,11 @@ function decide(S, c, pid, now) {
     if (S.rng.draw(0.6, ...key('rain'))) { decision = 'break'; reason = 'rain'; notice = true; causes.push({ cond: 'weather', value: 'rain' }); }
   }
   if (decision === 'honour') {
-    const pForget = clamp((1 - C) * 0.35 * Math.pow(0.5, c.confirmations) * (c.when.vague ? 1.6 : 1), 0, 0.6);
-    if (S.rng.draw(pForget, ...key('forget'))) { decision = 'break'; reason = 'forgot'; notice = false; causes.push({ cond: 'conscientiousness', value: C, confirmations: c.confirmations }); }
+    // a plan is easy to forget when it was vague, less when it was said twice, and hard to forget when they spent the
+    // day at the counter with him (Ramen Hoshi: a shared shift is a reminder)
+    const sawHim = S.sharesShifts?.(pid, dayOf(t0)) && hourOf(t0) >= 12;
+    const pForget = clamp((1 - C) * 0.35 * Math.pow(0.5, c.confirmations) * (c.when.vague ? 1.6 : 1) * (sawHim ? 0.4 : 1), 0, 0.6);
+    if (S.rng.draw(pForget, ...key('forget'))) { decision = 'break'; reason = 'forgot'; notice = false; causes.push({ cond: 'conscientiousness', value: C, confirmations: c.confirmations, sharedShift: !!sawHim }); }
   }
   if (notice && !(p.contact?.line || p.contact?.phone)) notice = false;   // no way to reach him: he finds out on the day
   const ev = S.emit({ type: 'npcIntent', t: now, actors: [pid], causes, perceived: false, effects: { commitment: c.id, decision, reason, notice, extra }, text: `${S.reg.displayName(pid)} ${decision === 'honour' ? `means to keep ${c.label}${extra ? ` (${extra})` : ''}` : `won't make ${c.label}: ${reason}`}` });
@@ -268,8 +351,10 @@ export function heAt(S, ctx, where, cid = null) {
   if (!where || !ctx) return false;
   const a = ctx.activity || {};
   if (a.state === 'walking' || a.state === 'riding') return false;
+  // he is there for this very promise (it began when he arrived: social.begin) — at his own home too, where the
+  // activity's kind is 'meet', not 'home'
+  if (cid && (S.st.activeOption?.commitment === cid || a.optionId === `meet:${cid}`)) return true;
   if (where.home === 'takeshi') return a.kind === 'home' || a.kind === 'sleep' ? a.kind !== 'sleep' : false;
-  if (cid && S.st.activeOption?.commitment === cid) return true;
   if (where.home && where.home !== 'takeshi' && S.st.activeOption?.kind === 'visit' && S.st.activeOption.person === where.home) return true;
   if (where.placeId && (a.placeId === where.placeId || (where.name && a.place && String(a.place).includes(where.name)))) return true;
   if (where.kind && a.kind === where.kind && dist(ctx.pos, where.pos) < COMMIT.presenceRadius * 3) return true;
@@ -278,12 +363,18 @@ export function heAt(S, ctx, where, cid = null) {
 }
 
 export function tickCommitments(S, ctx) {
-  const now = ctx.t, list = S.st.commitments.open.slice();
+  const now = ctx.t, list = S.st.commitments.open.slice(), a = ctx.activity || {};
   for (const c of list) {
     if (c.status !== 'open') continue;
     for (const pid of Object.keys(c.npc)) if (!c.npc[pid].decision && now >= c.when.t - COMMIT.decideAhead) decide(S, c, pid, now);
     if (c.status !== 'open') continue;
-    const inWin = now >= c.when.t - COMMIT.arriveEarly && now <= c.when.t + c.when.window;
+    // his side, as it happens: when he set out for it, and what he was doing while it was due (for the record if he
+    // never comes); while he is on his way the other side keeps waiting a while longer
+    const enRoute = a.optionId === `meet:${c.id}` && (a.state === 'walking' || a.state === 'riding');
+    if (a.optionId === `meet:${c.id}` && c.he.setOut == null) { c.he.setOut = r2(now); if (c.he.seen?.place) c.he.setOutFrom = c.he.seen.place; }
+    if (now >= c.when.t - SLOTS.leadCapH && now <= c.when.t + c.when.window) noteHim(S, c, ctx);
+    const grace = enRoute || (c.he.setOut != null && !c.he.present && a.optionId === `meet:${c.id}`) ? COMMIT.lateGrace : 0;
+    const inWin = now >= c.when.t - COMMIT.arriveEarly && now <= c.when.t + c.when.window + grace;
     if (inWin && !c.he.present && heAt(S, ctx, c.where, c.id)) { c.he.present = true; c.he.at = r2(now); }
     if (inWin && now >= c.when.t - 0.1) for (const pid of Object.keys(c.npc)) if (c.npc[pid].decision === 'honour') c.npc[pid].present = true;
     const others = Object.keys(c.npc), here = others.filter((pid) => c.npc[pid].decision === 'honour' && c.npc[pid].present);
@@ -291,16 +382,41 @@ export function tickCommitments(S, ctx) {
     if (inWin && c.he.present && ready) { keep(S, c, now); continue; }
     // something brought to his door (actions.mjs) and nobody answers: after half an hour it is left there, at the time
     if (c.action && inWin && !c.he.present && ready && now >= c.when.t + 0.5 && S.unattended?.(c, now)) { finish(S, c, 'kept', 'left at his door (he was out)', now, []); continue; }
-    if (now > c.when.t + c.when.window) {
+    if (now > c.when.t + c.when.window + grace) {
       const honoured = Object.keys(c.npc).filter((pid) => c.npc[pid].decision === 'honour');
       const broke = Object.keys(c.npc).filter((pid) => c.npc[pid].decision === 'break');
       if (c.he.present && broke.length) standsHimUp(S, c, broke, now);
-      else if (!c.he.present && honoured.length) heStoodUp(S, c, honoured, now);
+      else if (!c.he.present && honoured.length) heStoodUp(S, c, honoured, now, ctx);
       else if (c.when.vague && !c.he.present) finish(S, c, 'missed', 'never pinned down', now);
-      else finish(S, c, 'missed', c.he.present ? 'nobody else came' : `neither came (${broke.map((p) => `${S.reg.first(p)}: ${c.npc[p].reason}`).join('; ') || 'he did not go'})`, now);
+      else finish(S, c, 'missed', c.he.present ? 'nobody else came' : `neither came (${broke.map((p) => `${S.reg.first(p)}: ${c.npc[p].reason}`).join('; ') || `he did not go: ${hisWhy(S, c, ctx)}`})`, now);
     }
   }
 }
+
+/** What he was doing while a promise was due (kept small: the latest state, and the body's say if it said no). */
+function noteHim(S, c, ctx) {
+  const a = ctx.activity || {};
+  const seen = { t: r2(ctx.t), state: a.state || null, kind: a.kind || null, place: a.place ? String(a.place).slice(0, 40) : null, opt: a.optionId ? String(a.optionId).slice(0, 40) : null };
+  const last = c.he.seen;
+  if (!last || last.kind !== seen.kind || last.opt !== seen.opt || last.state !== seen.state) c.he.seen = seen;
+  let lc = null; try { lc = S.hub?.get?.('body')?.constraints?.(ctx) || null; } catch { lc = null; }
+  if (lc?.confinedTo) c.he.body = lc.confinedTo.kind === 'hospital' ? 'in hospital' : 'waiting for the ambulance';
+  else if (lc?.mustRest) c.he.body = `his body made him rest${(lc.cantWorkWhy || []).length ? ` (${lc.cantWorkWhy.slice(0, 2).join(', ')})` : ''}`;
+  if (S.st.chat && S.st.chat.with) c.he.chat = S.reg.first(S.st.chat.with);
+}
+
+/** Why he didn't come, from what was recorded while it was due (his own life: work, sleep, his body, a talk, the trip). */
+export function hisWhy(S, c, ctx) {
+  const h = c.he || {}, s = h.seen || {}, a = ctx?.activity || {};
+  if (h.body) return h.body;
+  if (h.setOut != null) return a.optionId === `meet:${c.id}` ? `he set out at ${hhmm(hourOf(h.setOut))}${h.setOutFrom && h.setOutFrom !== 'home' ? ` from ${h.setOutFrom}` : ''} but was still on the way` : `he set out at ${hhmm(hourOf(h.setOut))} but ended up ${s.kind ? `${kindWord(s.kind)}${s.place ? ` (${s.place})` : ''}` : 'elsewhere'}`;
+  if (s.kind === 'work') return 'he was still at work';
+  if (s.kind === 'sleep') return 'he was asleep';
+  if (h.chat) return `he was talking with ${h.chat}`;
+  if (h.offeredAt == null) return 'it never came up in his day: no reminder reached him';
+  return `he was ${s.kind ? kindWord(s.kind) : 'busy'}${s.place && !['home', 'sleep', 'think'].includes(s.kind) && s.place !== 'home' ? ` (${s.place})` : ''} instead`;
+}
+const kindWord = (k) => ({ home: 'at home', eat: 'eating out', cafe: 'at a café', shop: 'shopping', work: 'at work', sleep: 'asleep', walk: 'out walking', chat: 'talking with someone', think: 'lost in thought', visit: 'visiting', meet: 'meeting someone else' }[k] || `at the ${String(k).replace(/[^a-z ]/gi, ' ').trim()}`);
 
 function keep(S, c, now) {
   const others = Object.keys(c.npc).filter((pid) => c.npc[pid].decision === 'honour'), until = r2(now + c.minutes / 60);
@@ -325,8 +441,9 @@ function keep(S, c, now) {
 }
 const late = (c, now) => c.he.at != null && c.he.at > c.when.t + 0.25;
 
-function heStoodUp(S, c, honoured, now) {
-  const evs = [];
+function heStoodUp(S, c, honoured, now, ctx = null) {
+  const evs = [], why = hisWhy(S, c, ctx || S.ctx?.());
+  c.he.why = why;
   for (const pid of honoured) {
     const tie = S.tie(pid), p = S.reg.get(pid);
     tie.trust.b += 1;
@@ -340,7 +457,8 @@ function heStoodUp(S, c, honoured, now) {
       S.sendMessage(pid, 'takeshi', `${c.where.home === pid ? "I'm home" : `I'm at ${c.where.name}`} — are you coming? ${c.what === 'takoyaki' ? 'The takoyaki is getting cold.' : ''}`.trim(), 'where are you', now, [ev]);
     }
   }
-  finish(S, c, 'missed', 'he did not come', now, evs);
+  const wev = S.emit({ type: 'commitment', t: now, actors: ['takeshi', ...honoured], causes: [c.origin, ...evs].filter(Boolean), place: c.where.placeId || c.where.name, effects: { id: c.id, status: 'missed', by: 'takeshi', why, setOut: c.he.setOut ?? null, seen: c.he.seen || null, offeredAt: c.he.offeredAt ?? null }, perceived: true, text: `Takeshi missed ${c.label} with ${honoured.map((p) => S.reg.displayName(p)).join(', ')}: ${why}`, line: `[people] Takeshi missed ${c.label} with ${honoured.map((p) => S.reg.first(p)).join(' & ')}: ${why}` });
+  finish(S, c, 'missed', `he did not come (${why})`, now, [...evs, wev]);
 }
 
 function standsHimUp(S, c, broke, now) {
@@ -353,8 +471,25 @@ function standsHimUp(S, c, broke, now) {
     S.noticed(`${S.reg.first(pid)} never came for ${c.label}.`, now);
     if (r === 'forgot') S.flags(pid).apologise = { t: now, commitment: c.id, ev };
     S.remember(pid, { t: now, kind: 'broke', what: `I missed ${c.label} with him (${r})`, feel: -0.5, ev });
+    sorry(S, c, pid, r, now, ev);
   }
   finish(S, c, 'missed', `${broke.map((p) => `${S.reg.first(p)}: ${c.npc[p].reason}`).join('; ')}`, now, evs);
+}
+
+/** Someone who didn't come and didn't say so sends word afterwards (their own reason, in their words), if they can
+ *  reach him and are the kind to (agreeableness × conscientiousness). */
+function sorry(S, c, pid, r, now, ev) {
+  const p = S.reg.get(pid); if (!p?.contact?.line || c.npc[pid]?.told) return;
+  if (!S.rng.draw(clamp(COMMIT.sorryLine * (0.4 + p.personality.A * p.personality.C), 0.15, 0.9), 'social', 'commit', 'sorry', c.id, pid)) return;
+  const mine = (x) => String(x).replace(/\b(his|her)\b/g, 'my').replace(/\b(he|she)\b/g, 'I');
+  const text = r === 'forgot' ? `I'm so sorry — I completely forgot about ${c.label}. Can we try again?`
+    : r === 'on shift then' ? `Sorry about ${c.label} — I got stuck on shift.`
+    : /^sick/.test(r) ? `Sorry I didn't make it — I felt awful and stayed in.`
+    : /^a better offer/.test(r) ? `Sorry I didn't make it — something came up.`
+    : r === 'rain' ? `Sorry — the rain put me off. Another day?`
+    : `Sorry I didn't make it — I ${mine(r)}.`;
+  S.st.phone.pending.push({ reply: true, from: pid, t: r2(now + 0.4 + S.rng.u('social', 'commit', 'sorryT', c.id, pid) * 1.6), text, causes: [ev, c.npc[pid]?.ev].filter(Boolean), intent: 'sorry' });
+  S.st.phone.pending.sort((x, y) => x.t - y.t);
 }
 
 export function finish(S, c, status, reason, now, causes = []) {
@@ -364,11 +499,12 @@ export function finish(S, c, status, reason, now, causes = []) {
   st.stats[status] = (st.stats[status] || 0) + 1;
   const rk = `${status}: ${reason.replace(/\(.*?\)/g, '').replace(/^[A-Z][a-z]+: /, '').trim()}`;
   st.stats.byReason[rk] = (st.stats.byReason[rk] || 0) + 1;
+  if (status !== 'kept') { const ck = clip(`${status}: ${reason}`, 90); st.stats.byCause = st.stats.byCause || {}; st.stats.byCause[ck] = (st.stats.byCause[ck] || 0) + 1; const ks = Object.keys(st.stats.byCause); if (ks.length > 40) delete st.stats.byCause[ks[0]]; }
   if (status !== 'kept' && !causes.length) S.emit({ type: 'commitment', t: now, actors: c.who, causes: [c.origin].filter(Boolean), effects: { id: c.id, status, reason }, perceived: 'partial', text: `${c.label} (${whenText(c)}) — ${status}: ${reason}` });
   st.open = st.open.filter((x) => x !== c);
   S.onCommitmentClosed?.(c, status, reason, now, causes);   // a proposal behind it (actions.mjs) that did not happen failed
   S.archive('commitment', c);
-  st.recent.push({ id: c.id, who: c.who, what: c.what, label: c.label, when: { t: c.when.t, phrase: c.when.phrase, vague: c.when.vague }, where: { name: c.where.name, placeId: c.where.placeId, home: c.where.home }, by: c.by, madeAt: c.madeAt, status, reason, closedAt: c.closedAt, confirmations: c.confirmations, seeded: !!c.seeded, quote: c.quote?.[0], npc: Object.fromEntries(Object.entries(c.npc).map(([k, v]) => [k, { decision: v.decision, reason: v.reason, extra: v.extra || undefined, present: v.present }])), he: c.he });
+  st.recent.push({ id: c.id, who: c.who, what: c.what, label: c.label, when: { t: c.when.t, phrase: c.when.phrase, vague: c.when.vague }, where: { name: c.where.name, placeId: c.where.placeId, home: c.where.home }, by: c.by, madeAt: c.madeAt, status, reason, closedAt: c.closedAt, confirmations: c.confirmations, seeded: !!c.seeded, quote: c.quote?.[0], npc: Object.fromEntries(Object.entries(c.npc).map(([k, v]) => [k, { decision: v.decision, reason: v.reason, extra: v.extra || undefined, present: v.present }])), he: c.he, ...(c.when.fitted ? { fitted: c.when.fitted } : {}) });
   if (st.recent.length > COMMIT.keepRecent) st.recent.shift();
 }
 

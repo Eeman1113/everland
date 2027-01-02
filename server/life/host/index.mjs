@@ -108,7 +108,8 @@ export function createHost({ brainDir, town, body, mind, log = () => {}, chat = 
   mods.economy = createEconomy(deps({ config: { enforceSchedule: true }, mindLedger: (delta, bucket, what, meta) => mind.mirrorMoney(delta, bucket, what, meta) }));
   mods.body = createBody(deps({}));
   mods.home = createHome(deps({}));
-  mods.social = createSocial(deps({ llm: socialLlm, config: { logPath: paths.log } }));
+  // social: his real trip minutes between two points (the body's planner at his pace now), to fit promises to his day
+  mods.social = createSocial(deps({ llm: socialLlm, config: { logPath: paths.log }, travel: (a, b) => body.planTrip({ x: a.x, z: a.z }, { x: b.x, z: b.z }).minutes }));
   mods.psyche = createPsyche(deps({ people: { find: (n) => { try { return mods.social.people?.find?.(n) || null; } catch { return null; } } } }));
   mods.memory = createMemory(deps({ llm: memLlm, config: { backfill: { logPath: paths.log, statePath: paths.state, archivePath: paths.archive } } }));
   // mind-wandering and the curiosity map: real trip minutes from the body's travel planner, the options he has now

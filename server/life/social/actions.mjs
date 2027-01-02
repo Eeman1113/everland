@@ -30,6 +30,7 @@ import fs from 'node:fs';
 import { ACCEPT_RX, REFUSE_RX } from './lexicon.mjs';
 import { r2, clip, clamp, dayOf, hourOf, tOfDay, hhmm, DOW, capArray, dist } from './util.mjs';
 import { resolveWhen, makeCommitment, whenText } from './commitments.mjs';
+import { travelH, SLOTS } from './slots.mjs';
 import { whereabouts, worksDuring } from './lives.mjs';
 import { shiftFeeling } from './ties.mjs';
 import { sendMessage, scheduleCall } from './contact.mjs';
@@ -141,9 +142,24 @@ const sameWork = (S, a, b) => {
   return !!wa && wa === wb;
 };
 const heWorks = (S, t) => { const j = S.self().job, d = dayOf(t); return !j.daysOff.includes(d % 7) && hourOf(t) >= j.shift[0] && hourOf(t) < j.shift[1]; };
-function resolveTarget(S, word, speaker) {
+/** Who "you", "him", "her", "them" or "me" is in a conversation between the speaker and pid: the person talked to, the
+ *  speaker, or the person last named in what was said (never a registry lookup of the pronoun itself). */
+const PRONOUNS = new Set(['you', 'ya', 'u', 'me', 'him', 'her', 'them']);
+function resolvePronoun(S, w, speaker, ctx = {}) {
+  const partner = ctx.with || null, listener = speaker === ME ? partner : ME;
+  if (w === 'you' || w === 'ya' || w === 'u') return listener;
+  if (w === 'me') return speaker;
+  // him / her / them: the last person named before it (not the two talking), e.g. "Mr. Sato? I'll tell him"
+  const said = (ctx.before || []).join(' \n ');
+  const names = [...said.matchAll(/\b((?:Mr|Mrs|Ms)\.?\s+[A-Z][a-z]+|[A-Z][a-z]{2,})\b/g)].map((m) => m[1]).reverse();
+  for (const n of names) { const id = S.reg.find(n, { prefer: Object.keys(S.st.inner) }); if (id && S.reg.has(id) && id !== speaker && id !== listener) return id; }
+  for (const word of said.toLowerCase().match(/\b(mom|mum|mother|dad|father|sister|brother|boss)\b/g)?.reverse() || []) { const id = resolveTarget(S, word, speaker, ctx); if (id && id !== speaker && id !== listener) return id; }
+  return null;
+}
+function resolveTarget(S, word, speaker, ctx = {}) {
   const w = String(word || '').toLowerCase().replace(/[.]/g, '').trim();
-  if (!w || ['you', 'him', 'her', 'them', 'me', 'it', 'everyone', 'people', 'know', 'the', 'a'].includes(w)) return null;
+  if (PRONOUNS.has(w)) return resolvePronoun(S, w, speaker, ctx);
+  if (!w || ['it', 'everyone', 'people', 'know', 'the', 'a'].includes(w)) return null;
   const rel = REL_WORDS[w];
   if (rel) {
     // a relative of the speaker: someone in the registry whose household or relation names the speaker
@@ -300,7 +316,13 @@ export const ACTIONS = {
     feasible(S, p) {
       const why = unavailable(S, p.actor, p.now); if (why === 'away') return { ok: false, reason: why };
       if (p.to !== ME) return { ok: true, where: homeWhere(S, p.to), note: 'at their place' };
-      if (p.args.what === 'groceries') { const w = placeOfKind(S, 'supermarket', S.town?.resident?.home); return w ? { ok: true, where: w } : { ok: false, reason: 'no supermarket in town' }; }
+      if (p.args.what === 'groceries') {
+        const w = placeOfKind(S, 'supermarket', S.town?.resident?.home); if (!w) return { ok: false, reason: 'no supermarket in town' };
+        // shopping together only where he can get to (his trip from home at his pace now; slots.mjs)
+        const h = S.town?.resident?.home, trip = h ? travelH(S, ME, { x: h.x, z: h.z }, w.pos) : 0;
+        if (trip > SLOTS.farH) return { ok: false, reason: `${w.name} is ~${Math.round(trip)} h away for him` };
+        return { ok: true, where: w };
+      }
       if (p.args.what === 'chores') { const c = homeMod(S)?.choresState?.(); if (c && c.dishes < 1 && c.dirt < 0.15) return { ok: false, reason: 'the flat is clean: nothing to help with' }; }
       return { ok: true, where: homeWhere(S, ME) };
     },
@@ -384,6 +406,7 @@ export const ACTIONS = {
     schema: { target: 'string', about: 'string' },
     detect(text) {
       const m = TELL_RX.exec(text); if (!m) return null;
+      if (/^let$/i.test(m[1]) && !/\bknow$/i.test(m[0])) return null;   // "I'll let you handle it" passes nothing on (only "let X know")
       if (/kazuo|workshop|mechanic/i.test(m[2]) && /scooter|bike|engine|chain|van|it\b/i.test(text)) return null;   // arrangeRepair
       const about = clip(text.slice(m.index + m[0].length).replace(/^[\s,:-]*(?:that\s+)?/i, '') || text, 90);
       return { targetWord: m[2], about };
@@ -392,11 +415,13 @@ export const ACTIONS = {
     to: (S, l, pid, actor) => (actor === ME ? pid : ME),
     selfBinding: true,
     feasible(S, p) {
-      const target = resolveTarget(S, p.args.targetWord, p.actor);
-      if (!target) return { ok: false, reason: `"${p.args.targetWord}" is nobody in the registry` };
+      const pron = PRONOUNS.has(String(p.args.targetWord || '').toLowerCase());
+      const target = resolveTarget(S, p.args.targetWord, p.actor, { with: p.with, before: p.before || [] });
+      if (!target) return { ok: false, reason: pron ? `"${p.args.targetWord}": nobody named in the conversation` : `"${p.args.targetWord}" is nobody in the registry` };
+      if (target === p.to && p.actor === ME && target === p.with) return { ok: true, args: { target, about: p.args.about } };   // "I'll let you know": his word to them, later
       if (target === p.actor || target === ME && p.actor === ME) return { ok: false, reason: 'telling themselves' };
       if (target === KAZUO && scooterOf(S)?.broken) return { ok: true, as: 'arrangeRepair', reason: 'telling Kazuo about the scooter: the workshop' };
-      if (target === ME) return { ok: false, reason: 'he already heard it' };
+      if (target === ME) return { ok: false, reason: pron ? 'a word to him later, not news for someone else' : 'he already heard it' };
       const why = unavailable(S, p.actor, p.now); if (why === 'away' && !S.reg.get(p.actor)?.contact?.line) return { ok: false, reason: why };
       return { ok: true, args: { target, about: p.args.about } };
     },
@@ -520,8 +545,10 @@ function settle(S, rec, status, { reason = null, ev = null, t } = {}) {
   const A = actionsState(S);
   rec.outcome = { status, t: r2(t ?? S.now()), reason, ev };
   rec.status = status === 'done' ? 'done' : status === 'failed' ? 'failed' : 'no effect';
+  if (status !== 'done' && reason) rec.reason = reason;   // why it failed, on the record itself (not only in .outcome)
   const b = bt(A, rec.type);
   if (status === 'done') b.done++; else if (status === 'failed') b.failed++; else b.noEffect = (b.noEffect || 0) + 1;
+  if (status === 'failed') { const k = clip(String(reason || 'no reason recorded'), 80); b.why = b.why || {}; b.why[k] = (b.why[k] || 0) + 1; const ks = Object.keys(b.why); if (ks.length > 24) delete b.why[ks[0]]; }
   const k = `${rec.type}: ${rec.status}`; A.stats[k] = (A.stats[k] || 0) + 1;
   return rec;
 }
@@ -564,13 +591,21 @@ export function extractActions(S, chat, ctx = {}) {
       if ((IF_RX.test(l.text) && !yes) || /\blet me know if\b|\bin case\b/i.test(l.text)) { out.push(record(S, { id: nextId(S, now), ...rec, status: 'not agreed', reason: 'an offer for if he asks' })); continue; }
       const to = A.to(S, l, pid, actor);
       const attach = planned.find((c) => c.status === 'open');
-      const p = { type, actor, to, args, ctx: ctx?.activity ? ctx : null, by: rec.by, with: pid, now, tail: lines.slice(i).map((x) => x.text).join(' \n '), quote: [l.text, reply?.text].filter(Boolean), chatEv: chat.ev || null, attachTo: attach?.id || null, atWork: !!chat.atWork };
+      const p = { type, actor, to, args, ctx: ctx?.activity ? ctx : null, by: rec.by, with: pid, now, tail: lines.slice(i).map((x) => x.text).join(' \n '), before: lines.slice(0, i + 1).map((x) => x.text), quote: [l.text, reply?.text].filter(Boolean), chatEv: chat.ev || null, attachTo: attach?.id || null, atWork: !!chat.atWork };
       out.push(apply(S, p, rec, ctx));
     }
   }
   // the outings the commitment pass made from this talk are proposals too ('meet'): said → done is counted for all
-  for (const c of chat.made || []) if (c && !c.actionRec) { const r = record(S, { id: nextId(S, now), type: 'meet', t: r2(now), with: pid, by: c.by, actor: c.by, to: c.by === ME ? pid : ME, args: { what: c.what }, quote: clip(c.quote?.[0] || '', 120), reply: c.quote?.[1] ? clip(c.quote[1], 80) : null, status: 'scheduled', delivery: 'visit', commitment: c.id, when: { t: c.when.t, phrase: whenText(c) }, where: c.where?.name || null, ev: c.ev }); c.actionRec = r.id; bt(actionsState(S), 'meet'); out.push(r); }
+  for (const c of chat.made || []) { const r = meetRecord(S, c, pid, now); if (r) out.push(r); }
   return out;
+}
+/** An outing a conversation planned (either pass: the patterns or the follow-up's plans) is a 'meet' proposal. */
+export function meetRecord(S, c, pid, now) {
+  if (!c || c.actionRec || c.action) return null;
+  actionsState(S);
+  const r = record(S, { id: nextId(S, now), type: 'meet', t: r2(now), with: pid, by: c.by, actor: c.by, to: c.by === ME ? pid : ME, args: { what: c.what }, quote: clip(c.quote?.[0] || '', 120), reply: c.quote?.[1] ? clip(c.quote[1], 80) : null, status: 'scheduled', delivery: 'visit', commitment: c.id, when: { t: c.when.t, phrase: whenText(c) }, where: c.where?.name || null, ev: c.ev, ...(c.when.fitted?.moved ? { fitted: c.when.fitted.why } : {}) });
+  c.actionRec = r.id; bt(actionsState(S), 'meet');
+  return r;
 }
 function nextId(S, now) { const A = actionsState(S); return `a${dayOf(now)}-${++A.seq}`; }
 
