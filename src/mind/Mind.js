@@ -801,7 +801,7 @@ export class Mind {
     const wakeNote = c.hour <= wake + 0.6 ? `I'm waking up at ${hhmm(Math.max(c.hour, wake))} on ${c.dayName}.` : `It's already ${c.timeStr} on ${c.dayName}.`;
     const mems = this._memsFor(c, `${st.plan?.focus || ''} ${(st.goals || []).map((g) => g.text).join(' ')}`, [], 7, 3, 'plan');
     const opts = this._options();
-    const ctx = { st, self, clock: c, per, rels: st.rels, workday, todayMoney: st.money, catalog: P.catalogCard(st.places, this._townShops()), buildings: P.buildingsCard(this._buildingCard(opts, 6)), mems, wakeNote, life: this._lifeCtx('plan', c, opts) };
+    const ctx = { st, self, clock: c, per, rels: st.rels, workday, todayMoney: st.money, catalog: P.catalogCard(this._knownRealPlaces(), this._townShops()), buildings: P.buildingsCard(this._buildingCard(opts, 6)), mems, wakeNote, life: this._lifeCtx('plan', c, opts) };
     const prev = st.plan?.day === c.day ? st.plan : null;
     this._ask('plan', 'big', P.planMessages(ctx), { maxTokens: 1600, temperature: 0.9 }).then((j) => {
       this._planning = false;
@@ -840,6 +840,44 @@ export class Mind {
     };
   }
 
+  /** The names of the eateries, cafés and shops that really stand in this town (town.json + the life's extra places),
+   *  lower-cased 'kind:name' → canonical id, with a by-name index across kinds. null when the body can't say. */
+  _realIndex() {
+    let tp = null; try { tp = this.body.townPlaces?.(); } catch { tp = null; }
+    if (!Array.isArray(tp) || !tp.length) return null;
+    const key = tp.length;
+    if (this._realIdx?.key === key) return this._realIdx;
+    const byId = new Map(), byName = new Map();
+    for (const id of tp) { const [k, ...r] = String(id).split(':'); const nm = r.join(':'); byId.set(`${k}:${nm}`.toLowerCase(), id); if (!byName.has(nm.toLowerCase())) byName.set(nm.toLowerCase(), id); }
+    let extra = []; try { extra = this.body.life?.placesExtra?.() || []; } catch { extra = []; }
+    const extraNames = new Set(extra.map((p) => String(p.name || '').toLowerCase()).filter(Boolean));
+    this._realIdx = { key, byId, byName, extraNames };
+    return this._realIdx;
+  }
+  /** A named eatery / café / shop in a plan: only one that stands in this town keeps its name (a remembered place
+   *  like "Pan-ya Mugi" or "Sakana-ya Umi" doesn't). A real place under the wrong kind gets its real id; a real
+   *  extra place (Machi Mart, Marukō) stays (the life's options serve it); anything else becomes the generic kind, so
+   *  _resolve() picks a real place of that kind. Deterministic; other specs pass through. */
+  _realSpec(spec) {
+    if (!spec || !String(spec).includes(':')) return spec;
+    const [kind, ...rest] = String(spec).split(':'), name = rest.join(':').trim(), lc = name.toLowerCase();
+    if (!['eat', 'cafe', 'shop', 'yatai'].includes(kind)) return spec;
+    if (this.life?.isLifeId?.(spec)) return spec;
+    const R = this._realIndex();
+    if (!R) return spec;
+    if (!name || name.toLowerCase() === kind) return kind;
+    const exact = R.byId.get(`${kind}:${lc}`); if (exact) return exact;
+    if (R.extraNames.has(lc)) return spec;
+    const other = R.byName.get(lc); if (other) return other;
+    return kind;
+  }
+  /** His remembered places that really stand in this town (the plan catalogue never offers the others). */
+  _knownRealPlaces() {
+    const out = {};
+    for (const [id, p] of Object.entries(this.st.places || {})) if (this._realSpec(id) === id) out[id] = p;
+    return out;
+  }
+
   /** Shōtengai places they know by name but haven't seen in an option list yet (resolve() falls back to the same kind). */
   _townShops() {
     const known = new Set(Object.keys(this.st.places));
@@ -869,7 +907,7 @@ export class Mind {
         const lc = s.toLowerCase();
         const place = Object.values(this.st.places).find((p) => p.id.split(':').slice(1).join(':').toLowerCase() === lc);
         if (place) return place.id;
-        if (this._bldg.has(s)) return `visit:${s}`;
+        if (this._bldg.get(s)?.known) return `visit:${s}`;
         return null;
       }
     }
@@ -879,9 +917,10 @@ export class Mind {
     if (!name) return alias;
     if (alias === 'visit') {
       // only a building that really exists keeps its name; anything else is a generic visit (picked by intent later)
-      if (this._bldg.has(name)) return `visit:${name}`;
+      // (the catalogue also holds names looked up and not found — known: false — which are not buildings)
+      if (this._bldg.get(name)?.known) return `visit:${name}`;
       const lc = name.toLowerCase();
-      const hit = [...this._bldg.keys()].find((n) => n.toLowerCase() === lc) || (this._noteBuilding(name)?.known ? name : null);
+      const hit = [...this._bldg.values()].find((b) => b.known && b.name.toLowerCase() === lc)?.name || (this._noteBuilding(name)?.known ? name : null);
       return hit ? `visit:${hit}` : 'visit';
     }
     // canonicalise the place name against what they know
@@ -900,6 +939,7 @@ export class Mind {
       let from = parseHour(b.from ?? b.start ?? b.time), to = parseHour(b.to ?? b.end ?? b.until);
       let spec = this._normSpec(b.do ?? b.id ?? b.activity ?? b.action);
       if (!spec || !Number.isFinite(from) || from < 0 || from > 30) continue;
+      { const real = this._realSpec(spec); if (real !== spec) { this.stats.phantomPlaces = (this.stats.phantomPlaces || 0) + 1; spec = real; } }
       if (!Number.isFinite(to) || to < 0 || to > 30) to = from + durationHours(b.hours ?? b.duration, { def: 1, min: 0.25, max: 10 });
       if (from < 4 && h > 6) from += 24;
       if (to <= from) to += 24;

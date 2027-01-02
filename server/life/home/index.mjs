@@ -436,9 +436,14 @@ export function createHome(deps = {}) {
     for (const p of loadExtraPlaces()) push(p);
     for (const p of deps.town?.places || []) if (p.kind === 'shop') push(p);
     // shops he knows from his own life (the mind's places: 'shop:Sakana-ya Umi', 'eat:Pan-ya Mugi'), no map position known
-    if (mindPlaces) for (const [id, v] of Object.entries(mindPlaces)) {
-      const name = id.replace(/^(shop|eat):/, '');
-      if (/^shop:/.test(id) || /pan-ya/i.test(name)) push({ id, name, kind: kindOfName(name, null) });
+    // (only ones that stand in this town: a name remembered from elsewhere — Sakana-ya Umi, Pan-ya Mugi — has no door)
+    if (mindPlaces) {
+      const real = new Set([...(deps.town?.places || []).map((p) => p.name), ...loadExtraPlaces().map((p) => p.name)].filter(Boolean));
+      for (const [id] of Object.entries(mindPlaces)) {
+        const name = id.replace(/^(shop|eat):/, '');
+        if (!real.has(name)) continue;
+        if (/^shop:/.test(id) || /pan-ya/i.test(name)) push({ id, name, kind: kindOfName(name, null) });
+      }
     }
     shopCache = out; shopCacheKey = key;
     return out;
