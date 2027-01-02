@@ -31,6 +31,10 @@
 //   todayRange(t), weekRange(t), monthRange(t), personById(id) → { name } | null
 //   repairs(item) → { id, name, broken: { what, since } | null, lastBreakT, fixes: [{ t, what, by (person id), fixed }] } | null
 //                   (the possession's own history: every repair or help it has had goes through it)
+//   deeds(sentence, ctx) → [{ type, span, index, kind: 'by'|'and'|'thanks', ok | invented, reason }]   (social's action
+//                   registry: something brought, lent, helped with, a visit, a call, a treat — judged against the deeds
+//                   on record; these things only ever happen through the registry, so no record means it did not happen)
+//   billPayments(fromT, toT) → { covered, list: [{ t, what }] } | null   (the economy's ledger: every bill paid)
 import { norm, nameSim, sentences, yenFmt, clip, fnv } from './text.mjs';
 import { duration } from './dates.mjs';
 
@@ -89,6 +93,7 @@ const FIX_THANKS_RX = new RegExp(`\\b(?:thanks?|thank you|grateful)(?:\\s+again)
 const FIX_STATE_RX = new RegExp(`\\b${FIXABLE}(?:\\s+(?:is|was|got|has been)|['’]s)?\\s*(?:finally\\s+|now\\s+)?(fixed|repaired|working again|running again|back on the road|sorted|good as new)\\b|\\bwith\\s+the\\s+scooter\\s+back on the road\\b|\\bthe\\s+scooter\\s+(?:that\\s+)?([A-Z][a-z]+)\\s+fixed\\b`, 'i');
 const NOT_BEFORE_RX = /\b(will|going to|gonna|'ll|plan(?:s|ning)? to|want(?:s|ed)? to|offer(?:ed|s)? to|promised to|hope|hopefully|maybe|if|needs? to|should|could|would|can|might|not|never|didn't|hasn't|haven't|wasn't|isn't)\s+(?:\w+\s+){0,3}$/i;
 const NOT_AFTER_RX = /^[^.!?]{0,20}\b(tomorrow|soon|later|next week|yet|someday|one day)\b/i;
+const BILL_RX = /\bI\s+(?:finally\s+|just\s+|already\s+)?paid\s+(?:off\s+)?(?:the|my|that|this month['’]s)\s+(?:(electric(?:ity)?|gas|water|phone|nhi|health insurance|insurance|power|utility|utilities)\s+)?(bill|bills|slip)\b/i;
 const BUY_RX = /\b(?:bought|purchased|paid for)\s+(?:my|a|an|the|our)\s+(?:new\s+)?([a-z][a-z-]{2,20}(?:\s(?!for\b|at\b|from\b|today\b|with\b|and\b|this\b|last\b)[a-z-]{3,20})?)(?:\s+for\s+¥\s?([\d,]+))?/i; // a title names a period: never scanned for claims
 
 export function createGrounding(sources = {}, { name = 'Takeshi Moriyama' } = {}) {
@@ -416,6 +421,43 @@ export function createGrounding(sources = {}, { name = 'Takeshi Moriyama' } = {}
               : null;
         replaceSen = kept && /[A-Za-z]{3}/.test(kept) && !FIX_THANKS_RX.test(kept) && !FIX_BY_RX.test(kept) && !FIX_AND_RX.test(kept) ? `${kept.replace(/[.!…,]*$/, '.')} ${rep.fix}` : rep.fix;
       } else if (rep?.ok) acc.accepted.push({ kind: 'event', field, text: rep.span, by: 'rule', note: rep.note });
+
+      // deeds claimed (social's action registry): "Omar brought me soup", "thanks again for that melon", "Lena lent me
+      // her umbrella", "Omar dropped by". No deed on record → the clause goes (a thank-you loses its object); the rest stays
+      if (!drop && !/\?\s*$/.test(sen) && S.deeds) {
+        let cur = replaceSen || sen, changed = false, gone = false;
+        for (let pass = 0; pass < 4 && cur; pass++) {
+          const claims = (safe(() => S.deeds(cur, { t, with: ctx.with, purpose: ctx.purpose, window: ctx.window })) || [])
+            .filter((c) => c && typeof c.span === 'string' && Number.isFinite(c.index) && !NOT_BEFORE_RX.test(cur.slice(Math.max(0, c.index - 40), c.index)) && !NOT_AFTER_RX.test(cur.slice(c.index + c.span.length)));
+          if (!pass) for (const c of claims.filter((x) => x.ok)) acc.accepted.push({ kind: 'event', field, text: c.span, by: 'rule', note: c.reason });
+          const c = claims.find((x) => x.invented); if (!c) break;
+          let next;
+          if (c.kind === 'thanks') { const k = c.span.search(/\s+for\s+/i); next = k > 0 ? (cur.slice(0, c.index + k) + cur.slice(c.index + c.span.length)).replace(/\s+and\s+([,.!?;]|$)/, '$1').replace(/\s+([,.!?;])/g, '$1').trim() : null; }
+          else next = cutClause(cur, c.index, c.index + c.span.length);
+          if (next && !/[A-Za-z]{3}/.test(next.replace(/\b(thanks|again|yo|hey)\b/gi, ''))) next = next.trim();
+          acc.rejected.push({ kind: 'event', field, text: c.span, cls: `deed-claim:${c.type}`, verdict: 'invented', reason: c.reason, action: next ? 'corrected' : 'dropped', to: next || undefined, by: 'rule', confidence: 1 });
+          changed = true;
+          if (!next) { gone = true; break; }
+          cur = next;
+        }
+        if (changed) {
+          if (gone) { if (replaceSen && rep?.fix) replaceSen = rep.fix; else drop = true; }
+          else replaceSen = /[.!?…]$/.test(cur) ? cur : `${cur}.`;
+        }
+      }
+      // a bill he says he paid: the ledger holds every payment (the window: the day the text is about)
+      const bill = !drop ? BILL_RX.exec(replaceSen || sen) : null;
+      if (bill && !NOT_BEFORE_RX.test((replaceSen || sen).slice(Math.max(0, bill.index - 40), bill.index))) {
+        const range = ctx.window || safe(() => S.todayRange?.(t));
+        const bp = range ? safe(() => S.billPayments?.(range[0], range[1])) : null;
+        const typed = !!bill[1] || /slip/i.test(bill[2]);
+        if (bp) bp.list = bp.list.filter((x) => !typed || x.isBill !== false);   // "the electric bill": a bill; "the bill": any payment that day
+        if (bp?.covered && !bp.list.length) {
+          const cur = replaceSen || sen, next = cutClause(cur, bill.index, bill.index + bill[0].length);
+          acc.rejected.push({ kind: 'event', field, text: bill[0], cls: 'bill-claim', verdict: 'invented', reason: 'no bill paid that day in the ledger', action: next ? 'corrected' : 'dropped', to: next || undefined, by: 'rule', confidence: 1 });
+          if (next) replaceSen = next; else drop = true;
+        } else if (bp?.list?.length) acc.accepted.push({ kind: 'event', field, text: bill[0], by: 'rule', note: `paid: ${bp.list[0].what}` });
+      }
 
       // interactions with no record; a past tense about tomorrow
       const iA = /\b(talked|spoke|chatted|caught up|had (?:a )?(?:quick )?(?:coffee|lunch|dinner|tea|a drink|a chat)|shared (?:a )?(?:quick )?(?:coffee|lunch|meal|latte|tea))\s+with\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)/.exec(sen);

@@ -1520,10 +1520,20 @@ export class Mind {
       const nctx = { npc, resident, rel, transcript, clock: this._clock(), place, last: false, card, intent: chat.intent || null, topic: chat.topic || null };
       // my lines: grounded (memory v2: speech) and his 'yo' as a habit that follows mood and company (psyche)
       let turn = 0;
+      // what he thinks while talking is logged: the gate checks it too (certain rules only, no adjudication call)
+      const thought = (th, n) => {
+        let s0 = text(th, n); if (!s0 || !L) return s0;
+        try { const g = L.check(s0, { purpose: 'thought', t: this._clock().gameTime, with: npc.name }); if (typeof g?.rewritten === 'string') s0 = g.rewritten.trim() ? text(g.rewritten, n) : ''; } catch { /* keep */ }
+        return s0;
+      };
       const mine = (s0) => {
         let s1 = s0; if (!s1) return s1;
         if (L) {
-          try { const g = L.check(s1, { purpose: 'speech', t: this._clock().gameTime, with: npc.name }); if (typeof g?.rewritten === 'string' && g.rewritten.trim()) s1 = speech(g.rewritten) || s1; } catch { /* keep */ }
+          try {
+            const g = L.check(s1, { purpose: 'speech', t: this._clock().gameTime, with: npc.name });
+            // a line that was nothing but an invented claim ("Omar brought me soup") is not said at all: a canned line instead
+            if (typeof g?.rewritten === 'string') { if (g.rewritten.trim()) s1 = speech(g.rewritten) || s1; else if (g.changes) return null; }
+          } catch { /* keep */ }
           try { if (/\byo\b/i.test(s1) && !L.sayYo(company, `${id}|${Math.round(c.gameTime * 60)}|${turn}`)) s1 = s1.replace(/[,\s]*\byo\b[.!]?/gi, (m) => (/[.!]$/.test(m) ? m.slice(-1) : '')).replace(/\s+([.!?])/g, '$1').trim() || s1; } catch { /* keep */ }
         }
         turn++;
@@ -1544,7 +1554,7 @@ export class Mind {
         const line = mine(speech(f?.say)) || this._cannedReply(rel, chat);
         if (f) { change = clamp(numLoose(f.feeling_change, 0), -1, 1); learned = text(f.learned, 120); plans = f.plans; }
         await this._sayMe(line); transcript.push({ me: true, text: line });
-        this._log(this._clock(), `${this.name}: “${line}”${text(f?.thought, 100) ? ` (thinking: ${text(f.thought, 100)})` : ''}`);
+        { const th = thought(f?.thought, 100); this._log(this._clock(), `${this.name}: “${line}”${th ? ` (thinking: ${th})` : ''}`); }
         // 3. their last word
         if (canLlm && this._canCall('chat2') && !chat.ended) {
           const r2 = await this._ask('chat', 'small', P.npcMessages({ ...nctx, transcript, clock: this._clock(), last: true }), { maxTokens: 400, temperature: 0.9 });
@@ -1559,7 +1569,8 @@ export class Mind {
         if (chat.ended) return;
         const opener = mine(speech(o?.say)) || this._cannedOpener(c, rel, npc);
         await this._sayMe(opener); transcript.push({ me: true, text: opener });
-        if (text(o?.thought, 120)) this._log(this._clock(), `${this.name} → ${npc.name}: “${opener}” (thinking: ${text(o.thought, 120)})`);
+        const th0 = thought(o?.thought, 120);
+        if (th0) this._log(this._clock(), `${this.name} → ${npc.name}: “${opener}” (thinking: ${th0})`);
         else this._log(this._clock(), `${this.name} → ${npc.name}: “${opener}”`);
         // 2. their reply
         let r1 = await this._ask('chat', 'small', P.npcMessages(nctx), { maxTokens: 400, temperature: 0.9 });
@@ -1576,7 +1587,7 @@ export class Mind {
             change = clamp(numLoose(f.feeling_change, L ? 0 : 0.3), -1, 1);
             learned = text(f.learned, 120); plans = f.plans;
             await this._sayMe(line2); transcript.push({ me: true, text: line2 });
-            this._log(this._clock(), `${this.name}: “${line2}”${text(f.thought, 100) ? ` (thinking: ${text(f.thought, 100)})` : ''}`);
+            { const th = thought(f.thought, 100); this._log(this._clock(), `${this.name}: “${line2}”${th ? ` (thinking: ${th})` : ''}`); }
             const r2 = await this._ask('chat', 'small', P.npcMessages({ ...nctx, transcript, clock: this._clock(), last: true }), { maxTokens: 400, temperature: 0.9 });
             if (chat.ended) return;
             const reply2 = speech(r2?.say) || this._cannedBye();

@@ -926,6 +926,13 @@ export function createMemory(deps = {}) {
       age: ageAt,
       // a possession's repairs (home: its history records every fix and who did it) — claims of a repair are checked here
       repairs: (item) => { const h = hub.get?.('home'); return h ? safe(() => h.repairRecord?.(item)) : null; },
+      // deeds people (or he) did for each other: social's action registry judges a claimed one against the record
+      deeds: (sentence, c) => { const so = hub.get?.('social'); return so?.judgeClaims ? safe(() => so.judgeClaims(sentence, c)) : null; },
+      billPayments: (fromT, toT) => {
+        const eco = hub.get?.('economy'); const rows = eco?.ledgerRows ? safe(() => eco.ledgerRows({ since: 0, limit: 100000 })) : null;
+        if (!Array.isArray(rows) || !rows.length) return null;
+        return { covered: rows[0].t <= fromT, list: rows.filter((r) => r.t >= fromT && r.t <= toT && r.kind === 'pay').map((r) => ({ t: r.t, what: r.what, isBill: !!r.bill || /bill|slip|insurance|utilities|phone|rent/i.test(`${r.cat} ${r.what}`) })) };
+      },
       livedSince: () => 1,
       todayRange: (t) => { const d = D.lifeDayOf(t); return [(d - 1) * 24 + 5, Math.max(t, d * 24 + 5)]; },
       weekRange: (t) => { const [s, e] = D.weekRange(D.lifeDayOf(t)); return [(s - 1) * 24 + 5, e * 24 + 5]; },
@@ -984,7 +991,8 @@ export function createMemory(deps = {}) {
     const res = g.check(input, c, cachedVerdict(rv));
     if (!quiet) record(res, c);
     // speech is adjudicated only when it asserts something about a person, money or an event
-    const worth = c.purpose === 'speech' ? res.candidates.some((x) => ['person', 'money', 'event'].includes(x.kind)) : res.candidates.length > 0;
+    // a passing thought in a conversation is checked by the certain rules and the cache only (no adjudication call)
+    const worth = c.purpose === 'thought' ? false : c.purpose === 'speech' ? res.candidates.some((x) => ['person', 'money', 'event'].includes(x.kind)) : res.candidates.length > 0;
     if (worth && deps.llm && deps.budget && !quiet) {
       S.groundQueue.push({ t: +c.t.toFixed(3), ctx: pickKeys(c, ['t', 'day', 'purpose', 'window']), input, ref, hadRule: res.rejected.length > 0 });
       if (S.groundQueue.length > cfg.ground.queueCap) S.groundQueue.splice(0, S.groundQueue.length - cfg.ground.queueCap); // old work, not memories: the outputs themselves are stored
