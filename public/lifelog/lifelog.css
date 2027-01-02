@@ -159,7 +159,7 @@ tr:hover td { background: color-mix(in srgb, var(--paper-2) 50%, transparent); }
 .feel { display: inline-block; width: 64px; height: 8px; background: var(--paper-2); border-radius: 99px; position: relative; vertical-align: middle; margin-right: 6px; }
 .feel i { position: absolute; top: 0; bottom: 0; border-radius: 99px; }
 .feel::after { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--ink-3); }
-.tag { display: inline-block; font: 500 11px var(--mono); padding: 1px 7px; border-radius: 99px; background: var(--paper-2); color: var(--ink-2); margin: 1px 0; }
+.tag { display: inline-block; max-width: 100%; overflow-wrap: anywhere; font: 500 11px var(--mono); padding: 1px 7px; border-radius: 99px; background: var(--paper-2); color: var(--ink-2); margin: 1px 0; }
 .tag.pos { background: color-mix(in srgb, var(--pos) 18%, var(--card)); color: var(--pos); }
 .tag.neg { background: color-mix(in srgb, var(--neg) 16%, var(--card)); color: var(--neg); }
 .tag.warn { background: color-mix(in srgb, var(--warn) 18%, var(--card)); color: var(--warn); }
