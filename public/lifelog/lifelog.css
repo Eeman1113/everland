@@ -342,3 +342,5 @@ pre.effects { white-space: pre-wrap; font: 11.5px/1.45 var(--mono); color: var(-
 @media (max-width: 560px) { .who h1 { font-size: 24px; } .stat b { font-size: 21px; } .btn.exp { font-size: 12px; padding: 6px 9px; } .live { font-size: 11px; } }
 .nowrap { white-space: nowrap; }
 .lifeblock[hidden] { display: none; }
+.healing .spark { max-width: 100%; height: auto; display: block; }
+.healing h4 { margin: 12px 0 4px; }

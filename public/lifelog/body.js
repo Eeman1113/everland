@@ -131,17 +131,32 @@ function renderRegionDetail(b) {
   const x = b.regions?.[r] || {}; const conds = allConds(b).filter((c) => c.region === r);
   let h = `<h3>${esc(cap(regionLabel(r)))} <span class="mono muted">${esc(r)}</span></h3><p>Pain now <b>${num(x.pain, 1)}</b>/10</p>`;
   if (x.chronic) h += `<p><b>Chronic ${esc(x.chronic.kind)}</b> (level ${x.chronic.level}) since ${esc(sinceStr(x.chronic.since))} — ${esc(x.chronic.cause || '')}</p><ul class="evid">${(x.chronic.evidence || []).map((e) => `<li>${esc(e)}</li>`).join('')}</ul>`;
-  if (!conds.length) h += '<p class="muted">No conditions recorded here.</p>';
-  for (const c of conds) {
-    const ser = condSeries(b, c.id).filter((p) => p.y != null);
+  // pain in this part, day by day (body.timeline keeps the last ~120 days)
+  const pain = (b.timeline || []).filter((d) => d.regions).map((d) => [d.day, +(d.regions[r] ?? 0)]);
+  if (pain.length > 1) {
+    const mx = Math.max(...pain.map((p) => p[1]));
+    h += `<div class="healing"><h4>Pain here, last ${pain.length} days</h4>${spark(pain, { w: 300, h: 56, color: css('--red'), yDomain: [0, Math.max(3, Math.ceil(mx))], dots: false })}<div class="srcnote">daily pain in this part (0–10), body.timeline · peak ${num(mx, 1)}</div></div>`;
+  }
+  if (!conds.length) h += '<p class="muted">No injuries or illnesses recorded here' + (x.chronic ? ' (only the chronic condition above)' : '') + '.</p>';
+  const sorted = [...conds].sort((a, c) => (c.onsetT ?? c.startT ?? 0) - (a.onsetT ?? a.startT ?? 0));
+  if (sorted.length) h += `<h4>Conditions here (${sorted.length}, newest first)</h4>`;
+  for (const c of sorted.slice(0, 8)) {
+    let ser = condSeries(b, c.id).filter((p) => p.y != null && (c.onsetT == null || p.x >= Math.floor((c.onsetT ?? c.startT) / 24) + 1) && (c.endT == null || p.x <= Math.floor(c.endT / 24) + 2));
+    let modelled = false;
+    if (ser.length < 2 && Number.isFinite(c.onsetT ?? c.startT) && Number.isFinite(c.peak)) { // older than the daily samples: its shape from onset, peak and healing
+      const d0 = (c.onsetT ?? c.startT) / 24 + 1, d1 = Number.isFinite(c.endT) ? c.endT / 24 + 1 : b.t / 24 + 1;
+      ser = [{ x: d0, y: 0 }, { x: d0 + Math.min(1, (d1 - d0) * 0.1), y: c.peak }, { x: d0 + (d1 - d0) * 0.5, y: c.peak * 0.45 }, { x: d1, y: Number.isFinite(c.endT) ? 0 : c.sev ?? c.peak * 0.2 }];
+      modelled = true;
+    }
     h += `<div class="cond"><b>${esc(c.dx?.label || c.label || c.id)}</b>${c.what ? ` <span class="muted">(${esc(c.what)})</span>` : ''} ${c.endT != null ? tag('healed ' + gdate(c.endT)) : tag(c.phase || 'active', 'neg')}
       <div class="mono muted">onset ${esc(gtime(c.onsetT ?? c.startT))} · peak ${num(c.peak, 2)}${c.recDays ? ` · expected recovery ${c.recDays} days` : ''}${c.dx ? ` · diagnosed by ${esc(c.dx.by)}` : c.diagnosed === false ? ' · never diagnosed' : ''}</div>
       <div>causes: ${causesHtml(c.causes, EV.byId)}</div>
       ${c.tx && Object.keys(c.tx).length ? `<div>treatment: ${Object.keys(c.tx).map((k) => tag(k)).join(' ')}</div>` : ''}
       ${c.dx?.advice?.length ? `<div>advice: ${c.dx.advice.map(esc).join(' · ')}</div>` : ''}
       ${c.lasting?.length ? `<div>left: ${c.lasting.map((l) => tag(l.kind + (l.id ? ': ' + l.id : l.what ? ': ' + l.what : ''))).join(' ')}</div>` : ''}
-      <div class="healing">${ser.length ? spark(ser.map((p) => [p.x, p.y]), { w: 220, h: 40, color: css('--red'), yDomain: [0, 1], dots: ser.length < 3 }) + '<div class="srcnote">healing curve: severity per day (0–1), body.timeline</div>' : '<span class="muted">no daily samples while it lasted</span>'}</div></div>`;
+      <div class="healing">${ser.length ? spark(ser.map((p) => [p.x, p.y]), { w: 300, h: 48, color: css('--red'), yDomain: [0, 1], dots: ser.length < 3 }) + `<div class="srcnote">healing curve: severity (0–1) ${modelled ? 'drawn from its onset, peak and healing date (older than the daily samples)' : 'per day, body.timeline'}${c.endT != null ? ` · ${num((c.endT - (c.onsetT ?? c.startT)) / 24, 1)} days` : ''}</div>` : '<span class="muted">no daily samples while it lasted</span>'}</div></div>`;
   }
+  if (sorted.length > 8) h += `<p class="muted">and ${sorted.length - 8} earlier (Health tab)</p>`;
   el.innerHTML = h;
 }
 const vrow = (label, val, bar, note = '') => `<div class="vital"><span>${label}</span>${bar}<b>${val}</b>${note ? `<small>${note}</small>` : ''}</div>`;
