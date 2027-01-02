@@ -94,6 +94,7 @@ export function busyAt(S, pid, t, skip = null) {
   const p = S.reg.get(pid); if (!p) return { kind: 'away', why: 'nobody he knows' };
   const f = S.reg.first(pid), w = whereabouts(S, pid, t);
   if (w.state === 'away') return { kind: 'away', why: `${f} is away` };
+  if (p.home?.offisland) return { kind: 'away', why: `${f} lives in ${p.home.city || 'another city'}` };
   if (w.state === 'sick') return { kind: 'sick', why: `${f} is off sick` };
   if (w.state === 'absent') return { kind: 'absent', why: `${f} ${w.reason || 'is away that day'}` };
   if (w.state === 'sleep') return { kind: 'sleep', why: h < 12 ? `${f} is still asleep then` : `it's too late for ${f}` };
@@ -126,16 +127,17 @@ export function baseOf(S, pid, t, now, pos) {
 }
 
 /** The first reason the meeting can't happen at t (null = everyone can, and the place is open). */
-export function clashAt(S, who, t, durH, where, now, { skip = null, pos = null } = {}) {
+export function clashAt(S, who, t, durH, where, now, { skip = null, pos = null, far = true } = {}) {
   for (let s = t; s < t + durH - 1e-6; s += SLOTS.step) { const c = closedAt(S, where, s); if (c) return { ...c, pid: null }; }
   for (const pid of who) {
     const from = baseOf(S, pid, t, now, pid === ME ? pos : null);
     const trip = travelH(S, pid, from, where?.pos);
-    if (pid === ME && trip > SLOTS.farH) return { kind: 'far', pid, why: `${where?.name || 'it'} is ~${Math.round(trip)} h away for him from ${from === pos ? 'where he is' : 'home or work'}`, lead: trip };
+    if (far && pid === ME && trip > SLOTS.farH) return { kind: 'far', pid, why: `${where?.name || 'it'} is ~${Math.round(trip)} h away for him from ${from === pos ? 'where he is' : 'home or work'}`, lead: trip };
     const lead = Math.min(SLOTS.maxLeadH, trip);
     if (pid === ME && t - lead < now - 1e-6) return { kind: 'travel', pid, why: `he can't get to ${where?.name || 'there'} before ${hhmm(hourOf(now + lead))}`, lead };
     const end = t + durH;
-    for (let s = t - lead; s < end - 1e-6; s += SLOTS.step) { const b = busyAt(S, pid, s, skip); if (b) return { ...b, pid, at: r2(s), lead }; }
+    // on the way there an early start is fine (he gets up earlier for a morning appointment); at it, nobody is asleep
+    for (let s = t - lead; s < end - 1e-6; s += SLOTS.step) { const b = busyAt(S, pid, s, skip); if (b && !(b.kind === 'sleep' && s < t && hourOf(s) < 12 && hourOf(s) >= 4)) return { ...b, pid, at: r2(s), lead }; }
     const b = busyAt(S, pid, end - 0.01, skip); if (b) return { ...b, pid, at: r2(end), lead };
   }
   return null;
@@ -153,11 +155,12 @@ export function fitSlot(S, args) {
   MEMO = new Map();
   try { return fit(S, args); } finally { MEMO = null; }
 }
-function fit(S, { who, durH, when, where, now, placeAt = null, skip = null, pos = null }) {
+function fit(S, { who, durH, when, where, now, placeAt = null, skip = null, pos = null, far = true }) {
+  if (where?.offisland) return { t: when.t, where, clash: null, moved: null };   // a trip to see family elsewhere: theirs to arrange
   const at = (t) => (placeAt ? placeAt(t) || where : where);
-  const c0 = clashAt(S, who, when.t, durH, at(when.t), now, { skip, pos });
+  const c0 = clashAt(S, who, when.t, durH, at(when.t), now, { skip, pos, far });
   if (!c0 && !when.vague) return { t: when.t, where: at(when.t), clash: null, moved: null };
-  const ok = (t) => !clashAt(S, who, t, durH, at(t), now, { skip, pos });
+  const ok = (t) => !clashAt(S, who, t, durH, at(t), now, { skip, pos, far });
   const lo = q(now + (when.key === 'later' ? 1 : 0.25));
   let found = null;
   if (when.vague) {
@@ -177,7 +180,7 @@ function fit(S, { who, durH, when, where, now, placeAt = null, skip = null, pos 
   if (!c0 && Math.abs(found - when.t) < 0.13) return { t: found, where: at(found), clash: null, moved: null, settled: true };
   // the reason is what kept it from the quarter hour before the one found (the constraint that decided it: "Lena works
   // until 21:00", not the first of several clashes at the time that was said)
-  const prev = found - SLOTS.step >= lo ? clashAt(S, who, found - SLOTS.step, durH, at(found - SLOTS.step), now, { skip, pos }) : null;
+  const prev = found - SLOTS.step >= lo ? clashAt(S, who, found - SLOTS.step, durH, at(found - SLOTS.step), now, { skip, pos, far }) : null;
   // (on the same day; a move to another day is explained by what was wrong with the time that was said)
   const why = found > when.t && dayOf(found) === dayOf(when.t) ? prev || c0 : c0 || prev;
   return { t: found, where: at(found), clash: c0, moved: { fromT: when.t, why: why?.why || null, pid: why?.pid || null, kind: why?.kind || null, first: c0?.why || null } };

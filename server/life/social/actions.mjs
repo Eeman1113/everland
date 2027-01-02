@@ -603,6 +603,7 @@ export function extractActions(S, chat, ctx = {}) {
 export function meetRecord(S, c, pid, now) {
   if (!c || c.actionRec || c.action) return null;
   actionsState(S);
+  if (c.status !== 'open') { const r = record(S, { id: nextId(S, now), type: 'meet', t: r2(now), with: pid, by: c.by, actor: c.by, to: c.by === ME ? pid : ME, args: { what: c.what }, quote: clip(c.quote?.[0] || '', 120), status: 'infeasible', reason: c.reason, commitment: c.id }); c.actionRec = r.id; return r; }
   const r = record(S, { id: nextId(S, now), type: 'meet', t: r2(now), with: pid, by: c.by, actor: c.by, to: c.by === ME ? pid : ME, args: { what: c.what }, quote: clip(c.quote?.[0] || '', 120), reply: c.quote?.[1] ? clip(c.quote[1], 80) : null, status: 'scheduled', delivery: 'visit', commitment: c.id, when: { t: c.when.t, phrase: whenText(c) }, where: c.where?.name || null, ev: c.ev, ...(c.when.fitted?.moved ? { fitted: c.when.fitted.why } : {}) });
   c.actionRec = r.id; bt(actionsState(S), 'meet');
   return r;
@@ -680,6 +681,7 @@ function schedule(S, p, delivery, v, ctx) {
     }
     const where = p.where || homeWhere(S, p.to);
     const c = makeCommitment(S, { who: [ME, other], act, when, where, now, by: p.by, quote: p.quote, origin: p.chatEv || null });
+    if (c.status !== 'open') return { status: 'infeasible', reason: c.reason, commitment: c.id };   // no time both could keep
     c.action = { type: p.type, actor: p.actor, rec: p.id, fault: p.args.fault };
     c.actionRec = p.id;
     storeP(S, p);

@@ -146,6 +146,15 @@ const heFree = (W, t, c = null) => !busyAt(W.S, 'takeshi', t, c || W.S.st.commit
   ok(!c2?.when.fitted?.moved || /already has coffee with Lena|it's too late|past his bedtime|closed|works until/.test(c2.when.fitted.why || ''), `the reason names the clash (${c2?.when.fitted?.why})`);
 }
 
+// ---------------------------------------------------------------- no time at all: called off now, with the reason
+{
+  const W = world('unfit'); W.at(dayOf(W.t) + 1, 12);
+  const r = W.talk('p:keiko moriyama', [[true, "Let's grab a coffee tomorrow?"], [false, 'Sure!']]);
+  const c = r.made[0], rec = c && W.S.st.commitments.recent.find((x) => x.id === c.id);
+  ok(!c || (rec?.status === 'cancelled' && /^no time both could keep \(Keiko lives in Nagoya\)$/.test(rec.reason)), `a plan nobody can keep (Keiko is in Nagoya) is called off at once: ${rec?.reason || 'not made'}`);
+  ok(!W.S.st.commitments.open.some((x) => x.who.includes('p:keiko moriyama')), 'nothing left open to fail hours later');
+}
+
 // ---------------------------------------------------------------- 3 + 4. attendance, late arrival, a no-show's cause
 {
   // he sets out when the option appears and arrives late: they wait; kept
@@ -156,13 +165,15 @@ const heFree = (W, t, c = null) => !busyAt(W.S, 'takeshi', t, c || W.S.st.commit
   c.npc.n35 = { decision: 'honour', reason: null, at: W.t, ev: null, present: false };   // he means to come (decide() is tested elsewhere)
   W.at(dayOf(c.when.t), Math.min(hourOf(c.when.t) - 4, SHIFT[1])); W.goHome();
   let offeredAt = null;
-  W.advance(c.when.t - W.t - 0.01, (t) => { if (offeredAt == null && W.social.options(W.ctx()).some((o) => o.id === `meet:${c.id}`)) offeredAt = t; });
-  ok(offeredAt != null && c.when.t - offeredAt >= 1.5, `the meet option is offered from when he must set out (${offeredAt != null ? (c.when.t - offeredAt).toFixed(2) : '—'} h ahead; the river is a long walk from home)`);
+  W.advance(c.when.t - W.t - 1.5, (t) => { if (offeredAt == null && W.social.options(W.ctx()).some((o) => o.id === `meet:${c.id}`)) offeredAt = t; });
+  ok(offeredAt != null && c.when.t - offeredAt >= 1.5 - 1e-6, `the meet option is offered from when he must set out (${offeredAt != null ? (c.when.t - offeredAt).toFixed(2) : '—'} h ahead; the river is a long walk from home)`);
   const opt = W.social.options(W.ctx()).find((o) => o.id === `meet:${c.id}`);
   ok(opt?.urgency === 1 && opt.promised, 'and it presses (urgency 1, a promise)');
-  W.setOff(c);
-  W.advance(c.when.window + 0.5);
+  W.setOff(c);   // late: an hour and a half before, with a long walk ahead
+  W.advance(c.when.t + c.when.window + 0.5 - W.t);
   ok(c.status === 'open', 'still on his way after the window: Omar keeps waiting');
+  const late = W.S.st.phone.messages.find((m) => m.from === 'takeshi' && m.to === 'n35' && /^Running late, sorry — I'll be there around \d\d:\d\d\.$/.test(m.text));
+  ok(!!late && c.he.eta > c.when.t, `he sends word when he sets out late: “${late?.text}”`);
   W.arrive(c); W.advance(0.1);
   const kept = W.S.st.commitments.recent.find((x) => x.id === c.id);
   ok(kept?.status === 'kept' && /a little late/.test(kept.reason), `kept, late (${kept?.status}: ${kept?.reason})`);
@@ -278,29 +289,30 @@ function month(tag) {
   ];
   let made = 0, moved = 0, n = 0;
   const d0 = dayOf(W.t) + 1;
-  for (let k = 0; k < 24; k++) {
-    const day = d0 + k;
-    W.at(day, 11 + (k % 3));
-    if (!OFF.includes(day % 7)) W.goWork(); else W.goHome();
-    const pid = people[k % people.length];
-    const r = W.talk(pid, says[k % says.length]);
-    for (const c of r.made) { made++; if (c.when.fitted?.moved) moved++; }
-    // he goes when the option comes up (as the Mind does), unless at work
-    const endDay = (day) * 24 + 2;
-    while (W.t < endDay) {
+  // he goes when the option comes up (as the Mind does), unless at work
+  const live = (until) => {
+    while (W.t < until) {
       W.advance(0.05);
       const h = hourOf(W.t), atWork = !OFF.includes(dayOf(W.t) % 7) && h >= SHIFT[0] && h < SHIFT[1];
       if (W.act.kind === 'work' && !atWork) W.goHome();
+      if (W.act.kind === 'home' && atWork && !W.act.optionId) W.goWork();
       for (const c of W.S.st.commitments.open) {
         if (W.act.optionId === `meet:${c.id}`) { if (W.act.state === 'walking' && W.t >= c.when.t - 0.1) W.arrive(c); continue; }
         if (atWork || W.act.optionId) continue;
         if (W.social.options(W.ctx()).some((o) => o.id === `meet:${c.id}`)) W.setOff(c);
       }
-      if (W.act.kind === 'meet' && W.act.state === 'activity' && !W.S.st.commitments.open.some((c) => W.act.optionId === `meet:${c.id}`)) W.goHome();
+      if (W.act.kind === 'meet' && !W.S.st.commitments.open.some((c) => W.act.optionId === `meet:${c.id}`)) W.goHome();
       n++;
     }
+  };
+  for (let k = 0; k < 24; k++) {
+    const day = d0 + k;
+    live((day - 1) * 24 + 11 + (k % 3));
+    const pid = people[k % people.length];
+    const r = W.talk(pid, says[k % says.length]);
+    for (const c of r.made) { made++; if (c.when.fitted?.moved) moved++; }
   }
-  W.advance(30);
+  live(W.t + 30);
   const cs = W.S.st.commitments, s = cs.stats;
   return { W, made, moved, kept: s.kept || 0, missed: s.missed || 0, cancelled: s.cancelled || 0, recent: cs.recent, lines: W.lines, events: W.events };
 }

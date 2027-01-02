@@ -18,7 +18,8 @@ export const COMMIT = {
   arriveEarly: 0.25,
   windows: { clock: 0.75, clockH: 0.75, afterClose: 1.0, afterShift: 1.0, afterRush: 0.75, beforeRush: 0.5, afterLunch: 0.75, tonight: 2, later: 3, none: 4 },
   presenceRadius: 25,
-  lateGrace: 1.25,         // game h the other side keeps waiting while he is visibly on his way to them
+  lateGrace: 1.25,
+  maxLate: 2.5,            // game h past the window they will wait for him at most, when he said he was running late         // game h the other side keeps waiting while he is visibly on his way to them
   sorryLine: 0.75,         // chance scale (× their A·C) that someone who didn't come sends word afterwards
   maxOpen: 24,
   keepRecent: 40,
@@ -197,7 +198,14 @@ export function makeCommitment(S, { who, act, when, where, now, by, quote = [], 
   const minutes = act?.minutes || 45;
   // a time both can keep (slots.mjs): his shift, bedtime and other promises, their shift, sleep and evening, the place's
   // hours and the trip there for each; a vague or clashing time moves to the nearest free quarter hour, with the reason
-  const fit = fixed || S.silent ? null : fitWhen(S, { who, act, when, where, now, minutes, by, pos });
+  let fit = fixed || S.silent ? null : fitWhen(S, { who, act, when, where, now, minutes, by, pos });
+  // an outdoor plan with no time both can keep (the river too far for him on a bad ankle, their evenings all taken):
+  // tea indoors instead, if that fits
+  if (fit?.when.fitted?.unfit && act?.outdoor && where?.from !== 'said') {
+    const tea = ACTIVITIES.find((a) => a.key === 'tea');
+    const f2 = fitWhen(S, { who, act: tea, when, where: { ...defaultWhere(S, tea, when.t), from: 'default for the activity' }, now, minutes: tea.minutes, by, pos });
+    if (f2 && !f2.when.fitted?.unfit) { label = `tea instead of ${label || act.label}`; fit = f2; act = tea; }
+  }
   if (fit) { when = fit.when; where = fit.where; }
   const c = {
     id, who, what: act?.key || 'meet', label: label || act?.label || 'meeting up', minutes, outdoor: !!act?.outdoor,
@@ -214,6 +222,8 @@ export function makeCommitment(S, { who, act, when, where, now, by, quote = [], 
   st.open.push(c);
   st.stats.made++;
   if (when.fitted) { const k = when.fitted.moved ? 'moved' : when.fitted.unfit ? 'unfit' : 'fixed'; st.stats.fitted = { ...(st.stats.fitted || {}), [k]: ((st.stats.fitted || {})[k] || 0) + 1 }; }
+  // no time at all that both can keep: it is called off now, with the reason, not by a canned message hours later
+  if (when.fitted?.unfit) { finish(S, c, 'cancelled', `no time both could keep${when.fitted.why ? ` (${when.fitted.why})` : ''}`, now, [ev]); return c; }
   if (st.open.length > COMMIT.maxOpen) { const old = st.open.shift(); finish(S, old, 'cancelled', 'too many open plans; the oldest lapsed', old.when.t); }
   return c;
 }
@@ -239,7 +249,10 @@ export function fitWhen(S, { who, act, when, where, now, minutes, by, pos = null
     : swappable ? (t) => (closedAt(S, where, t) ? { ...defaultWhere(S, act, t), from: `${where.name} closed then` } : where) : null;
   const here = pos || S.ctx?.()?.pos || null;
   let r;
-  try { r = fitSlot(S, { who, durH: minutes / 60, when, where, now, placeAt, skip, pos: here }); } catch { return null; }
+  // a place chosen for the company (a café, the river) can be too far for him; a place chosen for what is there (the
+  // clinic, the supermarket, someone's home) is where it has to be, however long the way
+  const far = !placeFixed || !!swappable;
+  try { r = fitSlot(S, { who, durH: minutes / 60, when, where, now, placeAt, skip, pos: here, far }); } catch { return null; }
   const asked = !!when.vague;
   if (r.t == null) return { when: { ...when, fitted: { from: when.t, unfit: true, why: r.clash?.why || null, pid: r.clash?.pid || null, kind: r.clash?.kind || null } }, where };
   const w2 = r.where || where;
@@ -382,9 +395,10 @@ export function tickCommitments(S, ctx) {
     // his side, as it happens: when he set out for it, and what he was doing while it was due (for the record if he
     // never comes); while he is on his way the other side keeps waiting a while longer
     const enRoute = a.optionId === `meet:${c.id}` && (a.state === 'walking' || a.state === 'riding');
-    if (a.optionId === `meet:${c.id}` && c.he.setOut == null) { c.he.setOut = r2(now); if (c.he.seen?.place) c.he.setOutFrom = c.he.seen.place; }
+    if (a.optionId === `meet:${c.id}` && c.he.setOut == null) { c.he.setOut = r2(now); if (c.he.seen?.place) c.he.setOutFrom = c.he.seen.place; runningLate(S, c, ctx); }
     if (now >= c.when.t - SLOTS.leadCapH && now <= c.when.t + c.when.window) noteHim(S, c, ctx);
-    const grace = enRoute || (c.he.setOut != null && !c.he.present && a.optionId === `meet:${c.id}`) ? COMMIT.lateGrace : 0;
+    // while he is on his way they wait: a while, or until the time he said he'd be there (his LINE: running late)
+    const grace = enRoute || (c.he.setOut != null && !c.he.present && a.optionId === `meet:${c.id}`) ? Math.max(COMMIT.lateGrace, c.he.eta ? Math.min(COMMIT.maxLate, c.he.eta + 0.25 - c.when.t - c.when.window) : 0) : 0;
     const inWin = now >= c.when.t - COMMIT.arriveEarly && now <= c.when.t + c.when.window + grace;
     if (inWin && !c.he.present && heAt(S, ctx, c.where, c.id)) { c.he.present = true; c.he.at = r2(now); }
     if (inWin && now >= c.when.t - 0.1) for (const pid of Object.keys(c.npc)) if (c.npc[pid].decision === 'honour') c.npc[pid].present = true;
@@ -402,6 +416,16 @@ export function tickCommitments(S, ctx) {
       else finish(S, c, 'missed', c.he.present ? 'nobody else came' : `neither came (${broke.map((p) => `${S.reg.first(p)}: ${c.npc[p].reason}`).join('; ') || `he did not go: ${hisWhy(S, c, ctx)}`})`, now);
     }
   }
+}
+
+/** He sets out and won't make it on time (his pace, where he was): he sends word with when he'll be there. */
+function runningLate(S, c, ctx) {
+  let trip = 0; try { trip = travelH(S, 'takeshi', ctx.pos, c.where.pos); } catch { trip = 0; }
+  const eta = ctx.t + trip;
+  if (eta <= c.when.t + 0.25) return;
+  c.he.eta = r2(eta);
+  if (eta > c.when.t + c.when.window + COMMIT.maxLate) return;   // hopeless: no promise of a time he can't keep
+  for (const pid of Object.keys(c.npc)) if (S.reg.get(pid)?.contact?.line) { try { S.sendMessage('takeshi', pid, `Running late, sorry — I'll be there around ${hhmm(hourOf(eta))}.`, 'running late', ctx.t, [c.origin].filter(Boolean)); } catch { /* the wait below stands */ } }
 }
 
 /** What he was doing while a promise was due (kept small: the latest state, and the body's say if it said no). */
