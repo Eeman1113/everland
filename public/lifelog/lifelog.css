@@ -65,7 +65,7 @@ h4 { margin: 12px 0 4px; font: 700 13.5px var(--sans); }
 .hero { display: grid; grid-template-columns: 1.3fr 1fr; gap: 14px; margin-top: 18px; }
 @media (max-width: 980px) { .hero { grid-template-columns: minmax(0, 1fr); } }
 .who { display: flex; gap: 14px; align-items: flex-start; }
-.av { width: 54px; height: 54px; border-radius: 14px; background: linear-gradient(135deg, var(--gold), var(--red)); color: #fff6ec; display: grid; place-items: center; font: 800 26px var(--serif); flex: none; }
+.av { width: 54px; height: 54px; border-radius: 14px; overflow: hidden; background: linear-gradient(135deg, var(--gold), var(--red)); color: #fff6ec; display: grid; place-items: center; font: 800 26px var(--serif); flex: none; }
 .who h1 { margin: 0; font: 800 30px/1.1 var(--serif); }
 .who .meta { color: var(--ink-2); font-size: 13.5px; }
 .doing { margin-top: 10px; font-size: 17px; }
@@ -251,6 +251,8 @@ svg.figure { width: 100%; max-width: 520px; height: auto; color: var(--ink-2); }
 .poss p { font-size: 12.5px; margin: 4px 0; }
 .dash { display: grid; grid-template-columns: 180px 1fr; gap: 18px; align-items: center; }
 @media (max-width: 720px) { .dash { grid-template-columns: minmax(0, 1fr); } }
+.av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.odo img { display: block; width: 100%; max-width: 150px; margin: -6px auto 2px; }
 .odo { text-align: center; background: var(--graph-bg); color: var(--graph-ink); border-radius: 14px; padding: 14px; }
 .odo b { display: block; font: 500 34px var(--mono); letter-spacing: .04em; }
 .odo small { display: block; font-size: 10.5px; opacity: .65; margin-top: 6px; }

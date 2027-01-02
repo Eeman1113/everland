@@ -9,7 +9,7 @@ export function renderNow() {
   const p = S.presence, m = S.mind; if (!p) return;
   const r = p.resident, id = m?.identity || {};
   L.me = r.name || L.me;
-  $('name').textContent = r.name; $('av').textContent = (r.name || 'T')[0];
+  $('name').textContent = r.name; if (!$('av').querySelector('img')) $('av').textContent = (r.name || 'T')[0]; // his portrait (rendered from his 3D model) stays
   const age = S.life?.age ?? null;
   $('idline').textContent = [age != null ? `${age}` : id.age && `${id.age}`, id.pronouns, id.origin && `from ${id.origin}`, `counter staff at ${r.work?.name || 'his work'}`].filter(Boolean).join(' · ');
   const t = serverGameTime(p), day = Math.floor(t / 24) + 1, dow = p.clock.dow;
