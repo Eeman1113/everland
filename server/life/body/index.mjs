@@ -374,16 +374,23 @@ class Body {
   }
 
   // ---------------------------------------------------------------- activity: steps, standing, loads
+  /** Game hours of travel → real-equivalent hours of exposure (see config: travel exposure). */
+  _travelX(mode) {
+    const c = this.cfg, shown = mode === 'tram' ? c.tramShownMS : c.walkShownMS, real = mode === 'tram' ? c.tramRealMS : c.walkRealMS;
+    return shown / c.gameMinPerRealS * c.livedScale / (real * 60); // ≈ 0.037 on foot, 0.025 on the tram
+  }
+
   _activityStep(env, dh, fx) {
     const td = this.st.today, L = this.st.loads;
-    if (env.walking) { td.steps += dh * 60 * 100; td.walkMin += dh * 60; }
+    const wdh = env.walking ? dh * this._travelX('walk') : 0; // real-equivalent hours on foot this step
+    if (env.walking) { td.steps += wdh * 60 * 100; td.walkMin += wdh * 60; }
     else if (env.atWork) { td.steps += dh * 600; td.standH += dh; td.workH += dh; td.liftU += env.hour < 11 ? dh : dh * 0.3; }
     else if (LEISURE_WALK.has(env.kind)) td.steps += dh * 1500;
     else if (env.atHome && !env.asleep) { td.steps += dh * 250; td.homeSlots[env.hour < 10.5 ? 0 : env.hour < 16 ? 1 : 2] += dh; }
     else if (!env.riding && !env.asleep) td.steps += dh * 200;
     if (env.atHome || env.inpatient || env.asleep) td.restH += dh;
     const standing = env.atWork || STANDING.has(env.kind) || env.walking;
-    if (standing) { L.feet += dh * 0.38 / fx.enduranceMul; }
+    if (standing) { L.feet += (env.walking && !env.atWork && !STANDING.has(env.kind) ? wdh : dh) * 0.38 / fx.enduranceMul; }
     else if (SITTING.has(env.kind) || env.asleep || env.inpatient) L.feet = Math.max(0, L.feet - dh * 0.55);
     else L.feet = Math.max(0, L.feet - dh * 0.15);
     L.feet = Math.min(L.feet, 5);
@@ -394,7 +401,7 @@ class Body {
       const f = this.fatigue(), legPain = this._legPain();
       const mul = (1 + 3 * L.wet) * (env.dark ? 1.8 : 1) * (1 + 2 * f) * (env.hurry ? 2 : 1) * fx.fallRiskMul * (1 + 0.03 * this.st.intake.alcoholG)
         * (1 + 0.08 * legPain) * (this._flag('ankleInstability') ? 1.5 : 1) * (this._medActive('coldRemedy') ? 1.2 : 1);
-      this.st.haz.fall += this.cfg.fallPerWalkMin * 60 * dh * mul;
+      this.st.haz.fall += this.cfg.fallPerWalkMin * 60 * wdh * mul;
       const w = this.st.haz.walkCauses ||= { wet: 0, dark: false, fatigue: 0, hurry: false, alcoholG: 0 };
       w.wet = Math.max(w.wet, L.wet); w.dark ||= env.dark; w.fatigue = Math.max(w.fatigue, f); w.hurry ||= env.hurry; w.alcoholG = Math.max(w.alcoholG, this.st.intake.alcoholG);
       this.st.walking = true;
@@ -459,9 +466,9 @@ class Body {
     const hz = this.st.haz, t = env.t;
     let contacts = 0, community = 0;
     if (env.atWork) contacts = this._customersPerHour(env.hour, t) * dh;
-    else if (env.stateA === 'riding' && !env.riding) community = 14 * dh;            // the tram
+    else if (env.stateA === 'riding' && !env.riding) community = 14 * dh * this._travelX('tram'); // the tram (real-equivalent ride)
     else if (['eat', 'cafe', 'shop', 'yatai', 'kiosk', 'square'].includes(env.kind)) community = 7 * dh;
-    else if (env.walking) community = 3 * dh;
+    else if (env.walking) community = 3 * dh * this._travelX('walk');
     const all = contacts + community;
     if (all > 0) {
       hz.cold += all * this._prevalence('cold', t) * this.cfg.coldBetaContact;
@@ -911,7 +918,9 @@ class Body {
       speed: r2(clamp(num(trip.speedKmh, 30) / 30, 0.5, 2) ** 2),
     };
     let mul = 1; for (const v of Object.values(factors)) mul *= v;
-    const perMin = this.cfg.crashPerRideMin * mul, minutes = num(trip.minutes, 5);
+    // real-equivalent riding minutes: the distance at the real speed (a trip's game minutes are the shown ride, ~100x longer)
+    const km = num(trip.km, NaN), kmh = Math.max(5, num(trip.speedKmh, 25));
+    const perMin = this.cfg.crashPerRideMin * mul, minutes = Number.isFinite(km) && km > 0 ? km / kmh * 60 : num(trip.minutes, 5) * this.cfg.livedScale / (this.cfg.gameMinPerRealS * 60); // shown at the real speed: game min × 3 ÷ 120
     const causes = Object.entries(factors).filter(([, v]) => v > 1.15).map(([k, v]) => ({ cond: k, value: v }));
     return { perMin, p: 1 - Math.exp(-perMin * minutes), minutes, factors, causes, legal: alc < 2 /* Japan: no drink-riding */, mul: r3(mul) };
   }

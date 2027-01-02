@@ -30,7 +30,17 @@ export const CONFIG = {
   fluBetaCloseH: 0.01,        // → ~35% over a shared week (flu household SAR 10–40%)
   noroPerMealOut: 0.0008,     // per meal eaten out at the norovirus season peak (Nov–Feb)
   refractoryDays: 21,         // after a cold: short cross-immunity
-  // ---- injuries (hazards per GAME minute of exposure, before multipliers)
+  // ---- travel exposure. Physical travel (2026-12-29) makes a trip last as long as the 3D town needs to show it
+  // (1 real s = 2 game min): a game minute on foot covers ~0.95 m, where a real walker covers ~78 m. Charging falls,
+  // steps, foot load and crowd contact per game minute of travel made him ~80x more exposed than a real commute
+  // (35 falls in a year from 2026-12-29). Travel exposure is counted per real-equivalent minute: lived distance ÷ real pace.
+  walkShownMS: 1.9,           // the visible walking pace the trip is timed by (server/abstract-body TRAVEL.WALK_MS)
+  walkRealMS: 1.3,            // a real 60-year-old's walking pace (4.5 km/h)
+  tramShownMS: 6,             // the browser's trams (TRAVEL tram speed); a real tram is about as fast
+  tramRealMS: 6,
+  gameMinPerRealS: 2,         // 30 real s per game hour
+  livedScale: 3,              // lived metres per town metre (abstract-body TRAVEL.LIVED_SCALE, the odometer's scale)
+  // ---- injuries (hazards per real-equivalent minute of exposure, before multipliers)
   fallPerWalkMin: 6.0e-6,     // dry, daylight, rested → ~0.06/yr; wet × dark × fatigue × hurry multiply
   burnPerWorkMin: 0.65e-5,    // hot bowls and broth at the counter
   cutPerWorkMin: 3.5e-6,
