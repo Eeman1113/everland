@@ -620,9 +620,17 @@ export class AbstractBody {
     }
     // dry: the tram only when it is really faster; rain: whichever keeps him out of the rain (walking in it counts
     // RAIN_WALK_COST×, the stop's shelter and the tram 1×), short hops always on foot under the umbrella
+    // life: what he believes weighs walking (psyche/beliefs.mjs): a bad leg and "pushing through is damage" make a walk
+    // cost more than its minutes; "wet stone steps can take my legs out" makes walking in the rain cost more, and the
+    // short hop shorter. The trip itself still takes its real time; only the choice between ways changes.
+    const bias = this.life && opt.bias !== false ? this._travelBias() : null;
+    const wm = bias ? Math.max(1, +bias.walkMul || 1) : 1, rm = bias && rain ? Math.max(1, +bias.rainMul || 1) : 1, hop = bias && rain ? T.RAIN_HOP_S * clamp(+bias.hopMul || 1, 0.3, 1) : T.RAIN_HOP_S;
+    const cost = (c) => c.legs.reduce((a, l) => a + l.s * (l.mode === 'walk' ? wm * (rain ? T.RAIN_WALK_COST * rm : 1) : 1), 0);
     const ws = sumS(walk);
     if (tram && !rain && sumS(tram) <= ws - T.TRAM_SAVE_S && sumS(tram) <= ws * (1 - T.TRAM_SAVE_FRAC)) cands.push(tram);
+    else if (tram && !rain && wm > 1 && cost(tram) <= cost(walk) - T.TRAM_SAVE_S && cost(tram) <= cost(walk) * (1 - T.TRAM_SAVE_FRAC)) return this._biased(finish(tram), 'walk', 'body');
     if (tram && rain && ws > T.RAIN_HOP_S && wetCost(tram) < wetCost(walk)) return finish(tram);
+    if (tram && rain && ws > hop && cost(tram) < cost(walk)) return this._biased(finish(tram), 'walk', 'wet');
     // his scooter (parked a few steps from the door; dry weather only): the same route at scooter pace
     const scooter = opt.scooter ?? this.canRide();
     if (scooter && !rain && d >= T.SCOOTER_MIN_M) {
@@ -634,8 +642,14 @@ export class AbstractBody {
         { mode: 'walk', from: p2, to, s: T.SCOOTER_OFF_S, m: T.SCOOTER_PARK_M, speed: T.WALK_MS },
       ] });
     }
-    return finish(cands.reduce((p, q) => (sumS(q) < sumS(p) ? q : p)));
+    const best = cands.reduce((p, q) => (sumS(q) < sumS(p) ? q : p));
+    if (wm > 1 && cands.length > 1) { const bb = cands.reduce((p, q) => (cost(q) < cost(p) ? q : p)); if (bb.mode !== best.mode) return this._biased(finish(bb), best.mode, 'body'); }
+    return finish(best);
   }
+  /** The psyche's travel weights (null without a life, or when it fails). */
+  _travelBias() { try { return this.life.travelBias?.() || null; } catch { return null; } }
+  /** A plan whose way of travelling his beliefs changed (the trip records it when it starts). */
+  _biased(plan, unbiased, theme) { plan.belief = { unbiased, theme }; return plan; }
   _finishPlan(best) {
     const T = TRAVEL;
     const secs = sumS(best), minutes = clamp(secs * GAME_MIN_PER_S, T.MIN_TRIP, T.MAX_TRIP), f = secs > 0 ? minutes / (secs * GAME_MIN_PER_S) : 1;
@@ -658,6 +672,10 @@ export class AbstractBody {
     this.goal = g;
     this.trip = { from, to, departT: r3(t), arriveT: legs[legs.length - 1].t1, legs, leg: 0, mode: plan.mode,
       fromName: prev && prev.kind !== 'think' ? this.placeName(prev) : districtName(from.x, from.z) };
+    if (this.life?.noteTravel && g.kind !== 'think') {
+      const b = this._travelBias(), rain = this.weather?.state === 'rain';
+      try { this.life.noteTravel({ mode: plan.mode, unbiased: plan.belief?.unbiased || null, theme: plan.belief?.theme || null, rain, leg: !!(b && b.legS > 0.2) }); } catch { /* the life must never break the body */ }
+    }
     this.state = 'walking';
     this._travelTick(t);
   }

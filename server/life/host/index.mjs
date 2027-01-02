@@ -386,15 +386,30 @@ export function createHost({ brainDir, town, body, mind, log = () => {}, chat = 
     noveltyHints: (opts, purpose) => { try { return mods.psyche.noveltyHints(ctxNow(), { options: opts || [], purpose }); } catch (e) { err('psyche.noveltyHints', e); return []; } },
     sayYo: (company, key) => { try { return mods.psyche.sayYo(ctxNow(), company, key); } catch { return true; } },
     speechStyle: (company) => { try { return mods.psyche.speechStyle(ctxNow(), company); } catch { return null; } },
-    system1(opts) {
+    system1(opts0) {
       const ctx = ctxNow(), P = mods.psyche;
+      // the Mind's copies of life options carry no module data: add what valuation reads (a slip's urgency), map back by id
+      const back = new Map(opts0.map((o) => [o.id, o]));
+      const opts = opts0.map((o) => { const f = o.life ? optionById(o.id) : null; const u = f?.life?.src?.urgency; return u ? { ...o, urgency: u } : o; });
+      const B = (o) => (o ? back.get(o.id) || o : null);
       const hab = P.habitual(opts, ctx);
-      if (hab) return { option: hab.option, habit: true, think: false };
+      if (hab) return { option: B(hab.option), habit: true, think: false };
       const nt = P.needsThought(opts, ctx);
-      if (!nt.warranted) { const c = P.choose(opts, ctx, { key: 'mind' }); return { option: c?.option || null, habit: false, think: false, why: c?.why }; }
-      return { option: null, think: true, reasons: nt.reasons, ranked: P.rank(opts, ctx, { limit: 8 }).map((r) => r.option) };
+      if (!nt.warranted) { const c = P.choose(opts, ctx, { key: 'mind' }); return { option: B(c?.option), habit: false, think: false, why: c?.why }; }
+      return { option: null, think: true, reasons: nt.reasons, ranked: P.rank(opts, ctx, { limit: 8 }).map((r) => B(r.option)) };
     },
     noteDecision: (d) => { try { return mods.psyche.noteDecision(d); } catch (e) { err('psyche.noteDecision', e); return null; } },
+    // beliefs → decisions (psyche/beliefs.mjs): body-first rest, the extra-shift answer, duties, plan reconsideration
+    beliefRest: (opts, phase) => { try { return mods.psyche.bodyRest(opts, ctxNow(), { phase }); } catch (e) { err('psyche.bodyRest', e); return null; } },
+    answerShift: (opts) => { try { return mods.psyche.answerShift(opts, ctxNow()); } catch (e) { err('psyche.answerShift', e); return null; } },
+    dutyNow: (opts) => {
+      try {
+        const full = (opts || []).map((o) => { const f = optionById(o.id); return f ? { ...o, urgency: f.life?.src?.urgency, life: f.life } : null; }).filter(Boolean);
+        const r = mods.psyche.duty(full, ctxNow());
+        return r ? { ...r, option: (opts || []).find((o) => o.id === r.option.id) || r.option } : null;
+      } catch (e) { err('psyche.duty', e); return null; }
+    },
+    beliefVeto: (o) => { try { return mods.psyche.beliefVeto(o, ctxNow()); } catch (e) { err('psyche.beliefVeto', e); return null; } },
     expect: (s) => { try { return mods.psyche.expect(s); } catch (e) { err('psyche.expect', e); return null; } },
     reflectionItem() {
       try {
@@ -478,6 +493,9 @@ export function createHost({ brainDir, town, body, mind, log = () => {}, chat = 
     tick, save, observe, options, optionById, begin, end, constraints, scooterOk, scooterAt, fromBody, cards, perception, ctxNow,
     climateAt: (t) => climate.state(t), clockAt: (t) => calendar.at(t), placesExtra: () => (townExtra ||= loadExtra()),
     onPhone: () => !!constraints().onPhone,
+    // the travel planner: how his beliefs weigh walking (psyche, cached per game minute), and the trip it chose
+    travelBias: () => { try { return mods.psyche.travelBias(ctxNow()); } catch (e) { err('psyche.travelBias', e); return null; } },
+    noteTravel: (info) => { try { mods.psyche.tallyTrip(info); if (info?.unbiased && info.unbiased !== info.mode) mods.psyche.noteTravel(info, ctxNow()); } catch (e) { err('psyche.noteTravel', e); } },
     npcOverride: (id, t) => { try { return mods.social.npcOverride(id, t); } catch { return null; } },
     wantsToTalk: (ctx) => { try { return mods.social.wantsToTalk(ctx); } catch (e) { err('social.wantsToTalk', e); return null; } },
     presentAt: (ctx) => { try { return mods.social.presentAt(ctx); } catch { return []; } },

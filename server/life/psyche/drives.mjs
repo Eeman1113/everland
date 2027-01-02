@@ -11,6 +11,7 @@
 
 import { CONFIG } from './config.mjs';
 import { clamp, num, relax, r3, r4, ringPush, keywords, jaccard, kindOf, clip } from './util.mjs';
+import { beliefPart } from './beliefs.mjs';
 
 export function seedDrives({ t, social = 0.5, boredom = 0.5, meaning = 0.6 }) {
   return {
@@ -191,11 +192,21 @@ export function valueOf(o, ctx, psy) {
   }
   // affect congruence: low mood shies from crowds, high arousal shies from rest
   if (psy.mood < -0.2 && (k === 'square' || k === 'cafe')) parts.mood = -0.08;
+  // a duty with a deadline (an open bill slip he has seen): urgency from the due date and the reminders he has read,
+  // weighted by his conscientiousness
+  const urg = num(o.urgency ?? o.life?.src?.urgency);
+  if (urg > 0) parts.duty = W.duty * Math.min(2, urg) * (0.5 + P.C);
+  // an extra shift Mr. Sato asked for: a wage and being needed, against the day off
+  if (String(o.id || '').startsWith('shift:accept')) parts.work = W.extraShift * (0.6 + 0.8 * P.C) - 0.3 * tired;
+  if (String(o.id || '').startsWith('shift:decline')) parts.rest = (parts.rest || 0) + 0.08 + 0.25 * tired;
+  // what he has come to believe (beliefs.mjs): a probabilistic shift, never an override
+  let belief = null;
+  if (psy.bw) { belief = beliefPart(psy.bw, o, k, psy.bcond || {}); if (belief) parts.belief = belief.x; }
   let value = 0; for (const p in parts) value += parts[p];
   const why = Object.entries(parts).filter(([, x]) => Math.abs(x) >= 0.05).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 3)
     .map(([p, x]) => `${p}${x > 0 ? '+' : '−'}`);
   for (const p in parts) parts[p] = r3(parts[p]);
-  return { id: o.id, value: r4(value), parts, novelty: r3(nov), why };
+  return { id: o.id, value: r4(value), parts, novelty: r3(nov), why, belief };
 }
 
 export function personTokenFor(name) { return `p:${clip(String(name).toLowerCase(), 40)}`; }

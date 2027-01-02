@@ -91,6 +91,8 @@ export const CONFIG = {
   value: {
     w: { food: 0.9, rest: 0.7, social: 0.55, novelty: 0.6, comfort: 0.35, competence: 0.35, meaning: 0.35, safety: 0.5 },
     habitPull: 0.35, like: 0.18, dislike: -0.3, goalMatch: 0.2, commitment: 0.6,
+    duty: 0.3,                    // × urgency (0 two weeks before the due date → 1 on it → up to 2 with reminders) × (0.5 + C)
+    extraShift: 0.2,             // an extra shift: a wage and being needed (× conscientiousness), against tiredness
     costScale: 0.25,              // −cost / max(3000, wallet·1%) × this × frugality(C)
     outdoorRain: -0.25, outdoorTyphoon: -1.2,
     temperature: 0.07,            // softmax temperature for System-1 choice
@@ -165,6 +167,15 @@ export const CONFIG = {
     phraseMinCount: 3, phraseMinShare: 0.12, wordMinShare: 0.3,
     openerWords: 3, openerBanAt: 3, openerBanDays: 14,
     yoBase: 0.35,
+  },
+
+  // what he believes → what he does (beliefs.mjs; the rates live in BCONFIG there)
+  beliefs: {
+    restMinStrain: 0.4,           // felt pain (or fatigue) before a firmly held "rest" belief can send him home
+    restP: 0.7,                   // × W_body × (strain − 0.35) / 0.4, drawn once per 2 game hours
+    vetoAt: -0.08,                // a plan block whose belief part is below this may be reconsidered
+    shiftTemp: 0.12,             // softmax temperature between yes and no to an extra shift
+    dutyNearMin: 4,               // a slip payable within this many minutes' walk: picked up on the way
   },
 
   eventIdsKeep: 600,

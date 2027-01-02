@@ -1117,8 +1117,14 @@ export class Mind {
   _evaluate0(c, opts, per) {
     const h = c.hour, n = per.needs, st = this.st, rain = c.weather === 'rain';
     const [s0, s1] = this._shift(c), wd = this._workday(c.dow);
-    if (this.life) { const b = this._bodyFirst(c, opts, s1); if (b) return b; }
+    if (this.life) { const b = this._bodyFirst(c, opts, s1, n); if (b) return b; }
     if (this._isSleepTime(h, c.dow)) return { action: this._sleepAction(opts, c) };
+    // life: a duty he can see (a bill slip): System 1 picks it up on the way past a konbini, or goes out for it when it
+    // presses (psyche weighs urgency × conscientiousness; seeded, so late payment stays possible but rare)
+    if (this.life && !(wd && h >= s0 - 0.6 && h < s1 - 0.1)) {
+      const bills = opts.filter((x) => kindOf(x) === 'paybill');
+      if (bills.length) { let d = null; try { d = this.life.dutyNow?.(bills); } catch { d = null; } if (d?.option) return { action: this._action(d.option, d.option.dur || 0.15, d.why) }; }
+    }
     const block = this._block(h), next = this._nextBlock(h);
 
     // ---- work hours: the shift, a lunch break, nothing fancy
@@ -1171,6 +1177,11 @@ export class Mind {
           else if (n.hunger > 0.82 && !FOOD.has(kindOf(o))) { reason = `I'm starving, and the plan says ${block.do}.`; action = this._habit(c, opts, per, left); }
           else if (n.energy < 0.12 && !['home', 'sleep', 'bench'].includes(kindOf(o))) { reason = `I'm completely worn out, and the plan says ${block.do}.`; action = this._habit(c, opts, per, left); }
           else if (o.cost && st.wallet - o.cost < 3000 && kindOf(o) !== 'yatai') { reason = `Money is very tight (${yen(st.wallet)}); the plan says ${block.do} (${yen(o.cost)}).`; }
+          else if (this.life?.beliefVeto) {
+            // what he believes argues against the block right now (a long walk on a bad ankle, the river in the rain)
+            let v = null; try { v = this.life.beliefVeto(o); } catch { v = null; }
+            if (v) { reason = `The plan says ${block.do}, but ${v.theme === 'wet' ? 'it is wet out' : 'my body is telling me something'} — "${text(v.text, 90)}"`; action = this._habit(c, opts, per, left); }
+          }
         }
       }
     }
@@ -1188,7 +1199,7 @@ export class Mind {
   }
 
   /** Life: what his body won't let him skip (constraints from the body module), before the plan. */
-  _bodyFirst(c, opts, s1) {
+  _bodyFirst(c, opts, s1, n = {}) {
     let lc = {}; try { lc = this.life.constraints?.() || {}; } catch { lc = {}; }
     const o = (id) => opts.find((x) => x.id === id);
     if (lc.confinedTo) return { action: this._action({ id: 'stay', kind: 'stay' }, 1, lc.confinedTo.kind === 'hospital' ? 'in hospital' : 'waiting for the ambulance') };
@@ -1208,6 +1219,18 @@ export class Mind {
     // a follow-up appointment at the clinic is due (body: clinic:followUp within ±2 days, clinic open)
     const fu = o('clinic:followUp'); if (fu && !lc.mustRest) return { action: this._action(fu, fu.dur || 0.75, 'my appointment') };
     if (lc.mustRest && !this._isSleepTime(c.hour, c.dow)) { const r = o('rest') || o('home'); if (r) return { action: this._action(r, 2, 'lie down, I feel awful') }; }
+    // Mr. Sato's extra-shift question (the economy offers the answer only at work): yes or no, System 1 (psyche weighs
+    // the wage and being needed against how he feels and what he believes about pushing through)
+    const shifts = opts.filter((x) => kindOf(x) === 'shift');
+    if (shifts.length && this.life.answerShift) { let pick = null; try { pick = this.life.answerShift(shifts); } catch { pick = null; } if (pick) return { action: this._action(pick, pick.dur || 0.05, 'Mr. Sato asked about the extra shift') }; }
+    // what he has come to believe about pain: it hurts and he holds "pushing through is damage" → he stops earlier
+    // (psyche draws it, seeded; before a shift that is a sick call, during one only a sick call sends him home)
+    if (!lc.mustRest && this.life.beliefRest && !this._isSleepTime(c.hour, c.dow) && num(n.hunger) < 0.6) {
+      const [b0, b1] = this._shift(c), wd = !!sched?.workday;
+      const phase = wd && c.hour >= b0 - 0.6 && c.hour < b1 - 0.1 ? 'working' : wd && c.hour < b0 - 0.6 ? 'beforeShift' : 'free';
+      let r = null; try { r = this.life.beliefRest(opts, phase); } catch { r = null; }
+      if (r?.option) return { action: this._action(r.option, kindOf(r.option) === 'callInSick' ? 0.1 : r.option.dur || 1.5, r.why) };
+    }
     return null;
     function per0(m) { try { return (m.life.perception?.().facts || []).some((f) => /fever|ache|hurts|pain|sick|cough/i.test(f)); } catch { return false; } }
   }

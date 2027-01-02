@@ -22,6 +22,7 @@ import * as PR from './prefs.mjs';
 import * as XP from './expect.mjs';
 import * as TH from './theories.mjs';
 import * as SP from './speech.mjs';
+import * as BW from './beliefs.mjs';
 import { createRng } from '../core/rng.mjs';
 import { REGION_WORDS } from '../body/config.mjs';
 
@@ -62,6 +63,8 @@ export function migrate(old) {
     for (const p of s.R.proposals || []) if (p.status === 'pending' && p.op === 'move' && !(PR.PREF_FIELDS.has(p.field) && typeof p.value === 'string' && p.value)) p.status = 'void';
   }
   if (s.schema < 2) s.schema = 2;
+  if (!s.BW) s.BW = BW.seedBeliefWeights();
+  else BW.migrateBeliefWeights(s.BW);
   return s;
 }
 
@@ -200,8 +203,108 @@ export function createPsyche(deps = {}) {
       D: S.D, P: P(), t: env.t, mood: S.A.v, stress: S.A.stress, weatherState: env.weatherState,
       habitPull: (id) => HB.strengthFor(S.H, id, cue), habitAgainst: (id) => HB.strongestOther(S.H, id, cue),
       likes: lists.likes, dislikes: lists.dislikes, goals: goalsOf(ctx), commitments: commitmentsOf(ctx), env, cue,
+      bw: S.BW, bcond: bcond(env, ctx),
     };
   }
+
+  // ------------------------------------------------------------------ beliefs → decisions (beliefs.mjs)
+  /** The conditions a belief speaks to, as he feels them now (felt pain, a bad leg, tiredness, rain, loneliness). */
+  function bcond(env, ctx) {
+    const b = env?.body || {};
+    const sb = ctx?.body && typeof ctx.body === 'object' ? ctx.body : (hub ? safe(() => hub.get('body')?.snapshot?.(ctx)) || {} : {});
+    const where = String(sb.painWhere || '');
+    const leg = Math.max(/ankle|knee|foot|hip|leg/i.test(where) ? clamp(num(sb.pain)) : 0, (sb.visibleSigns || []).includes('limping') ? 0.5 : 0);
+    const ws = String(env?.weatherState || '');
+    return { pain: r3(clamp(num(b.pain))), leg: r3(leg), fatigue: r3(clamp(1 - num(b.energy, 1))), rain: /rain|storm|typhoon/i.test(ws), heavy: /heavy|storm|typhoon/i.test(ws), social: r3(num(S.D?.social)) };
+  }
+  function beliefSources(ctx) {
+    const mind = mindOf(ctx), out = [];
+    for (const b of Array.isArray(mind.beliefs) ? mind.beliefs : []) if (typeof b === 'string') out.push({ src: 'belief', text: b });
+    for (const th of S.TH.list) if (th.status !== 'abandoned' && num(th.confidence) >= 0.3) out.push({ src: 'theory', text: th.statement, ref: th.id, conf: th.confidence, since: th.history?.[0]?.t });
+    for (const f of S.meta.fears || []) out.push({ src: 'fear', text: f.lesson || `I'm wary of ${f.about}.`, ref: f.ev || null, conf: f.strength, since: f.t });
+    return out;
+  }
+  /** Lasting fears the body holds (trauma records): merged once a game day (and from 'trauma' events as they happen). */
+  function syncFears(t) {
+    const bo = hub ? safe(() => hub.get('body')?.observe?.()) : null;
+    const fs = S.meta.fears || (S.meta.fears = []);
+    for (const f of bo?.lasting?.fears || []) {
+      if (!f?.about) continue;
+      const x = fs.find((q) => q.about === f.about);
+      if (x) x.strength = r3(Math.max(num(x.strength), num(f.strength)));
+      else fs.push({ about: f.about, lesson: BW.LESSONS[f.about] || null, strength: r3(num(f.strength, 0.5)), t: r3(num(f.t, t)), ev: (f.causes || [])[0] || null });
+    }
+    while (fs.length > 12) archive({ kind: 'fear', t: r3(t), fear: fs.shift() });
+  }
+  function refreshBeliefs(ctx, t) {
+    const B = S.BW;
+    const first = !(B.lastRefreshT >= 0);
+    const dt = first ? 0 : t - B.lastRefreshT;
+    B.lastRefreshT = r3(t);
+    if (first || dayOf(t) !== B.fearDay) { B.fearDay = dayOf(t); syncFears(t); }
+    for (const it of BW.sync(B, beliefSources(ctx), t)) archive({ kind: 'beliefWeight', t: r3(t), item: it });
+    BW.decay(B, dt);
+    const marks = BW.weigh(B, t, { silent: first });
+    for (const mk of marks) {
+      const top = BW.topItems(B, mk.theme, 1)[0];
+      mk.eventId = emit({ type: 'psyche:beliefWeight', t, causes: [...(top?.ev || []).slice(-4), top ? { belief: top.id, text: top.text } : null].filter(Boolean), effects: { theme: mk.theme, W: mk.W, from: mk.from }, perceived: false,
+        text: `${BW.THEME_LABEL[mk.theme]} weighs more in his choices (${mk.from} → ${mk.W})`, line: `[mind] ${name()}: "${clip(top?.text || mk.theme, 100)}" weighs more in his choices now (${BW.THEME_LABEL[mk.theme]} ${mk.W})` });
+    }
+  }
+  /** Lived experience that bears out a theme (items formed before it grow stronger). */
+  function beliefEvidence(ev, f, t) {
+    const B = S.BW; if (!B) return;
+    const type = String(ev.type || '');
+    const mine = f.effects?.src === 'body' || (Array.isArray(ev.actors) && ev.actors.includes('takeshi'));
+    const conds = (ev.causes || []).map((c) => (c && typeof c === 'object' ? c.cond : null)).filter(Boolean);
+    const hit = (theme) => BW.support(B, theme, t, ev.id || null);
+    if (type === 'trauma' && mine) {
+      const ef = f.effects || {}, fs = S.meta.fears || (S.meta.fears = []);
+      const x = fs.find((q) => q.about === ef.about);
+      if (x) { x.strength = r3(Math.min(1, Math.max(num(x.strength), num(ef.strength)))); if (!x.lesson && ef.lesson) x.lesson = clip(ef.lesson, 140); }
+      else if (ef.about) { fs.push({ about: ef.about, lesson: ef.lesson ? clip(ef.lesson, 140) : BW.LESSONS[ef.about] || null, strength: r3(num(ef.strength, 0.5)), t: r3(t), ev: ev.id || null }); while (fs.length > 12) archive({ kind: 'fear', t: r3(t), fear: fs.shift() }); }
+      return;
+    }
+    if (mine && ['injury', 'fall', 'scooterCrash', 'emergency', 'hospitalAdmit'].includes(type)) hit('body');
+    if (mine && type === 'fall' && conds.includes('wetPavement')) hit('wet');
+    if (mine && type === 'scooterCrash') { hit('ride'); if (conds.some((c) => c === 'wet' || c === 'rain')) hit('wet'); }
+    if (type === 'mail' && /督促状|Reminder|debit .* failed/i.test(JSON.stringify(f.effects?.items || f.items || []))) hit('money');
+    if (type === 'chatEnd' && num(f.effects?.tone) > 0.3) hit('social');
+  }
+  /** Count the opportunity / the matching behaviour for the metric (once per key). */
+  function tallyOnce(key, theme, matched) {
+    const B = S.BW; const seenK = B.tallied || (B.tallied = []);
+    if (seenK.includes(key)) return;
+    ringPush(seenK, key, 40);
+    BW.tally(B, theme, dayOf(S.meta.lastT), !!matched);
+  }
+  function tallyChoice(options, chosen, cond, key) {
+    const ops = BW.opportunities(cond, options || [], kindOf);
+    const k = `ch|${Math.round(S.meta.lastT * 60)}|${key}`;
+    for (const th of ops) tallyOnce(`${k}|${th}`, th, BW.matches(th, kindOf(chosen), chosen?.id));
+  }
+  /** A decision that came out differently because of a belief: an event with causes and a [mind] line. */
+  function beliefDecision(chosen, instead, theme, cond, ctx, extra = {}) {
+    const B = S.BW, t = num(ctx?.t, S.meta.lastT);
+    const top = BW.topItems(B, theme, 1)[0];
+    if (!top) return null;
+    const k = extra.kind || kindOf(chosen);
+    const verb = extra.verb || BW.insteadVerb(chosen, k);
+    const causes = [{ belief: top.id, text: top.text, src: top.src, strength: r3(top.s) }, ...(top.ev || []).slice(-2)];
+    if (theme === 'body' || theme === 'ride') { if (cond.pain > 0.05) causes.push({ cond: 'pain', value: cond.pain }); if (cond.leg > 0.05) causes.push({ cond: 'legPain', value: cond.leg }); if (cond.fatigue > 0.4) causes.push({ cond: 'fatigue', value: cond.fatigue }); }
+    if (theme === 'wet' && cond.rain) causes.push({ cond: 'rain', value: cond.heavy ? 'heavy' : 'rain' });
+    if (theme === 'social') causes.push({ cond: 'lonely', value: cond.social });
+    if (extra.cond) causes.push(extra.cond);
+    const lastL = num(B.lastLine[theme], -99);
+    const loud = t - lastL >= BCONFIG_LINE_H;
+    if (loud) B.lastLine[theme] = r3(t);
+    const rec = { t: r3(t), theme, chosen: chosen?.id || k, instead: instead?.id || null, belief: top.id, text: top.text, W: B.W[theme], verb };
+    rec.eventId = emit({ type: 'psyche:beliefDecision', t, causes, effects: { theme, chosen: rec.chosen, instead: rec.instead, W: rec.W, belief: top.id }, perceived: true,
+      text: `${verb} — "${top.text}"`, line: loud ? `[mind] ${name()} ${verb} — "${clip(top.text, 140)}"` : undefined });
+    ringPush(B.decisions, rec, BW.BCONFIG.decisionsKeep);
+    return rec;
+  }
+  const BCONFIG_LINE_H = BW.BCONFIG.lineEveryH;
   function dm() {
     const d = dayOf(S.meta.lastT);
     if (!S.meta.dm || S.meta.dm.day !== d) S.meta.dm = { day: d, m: { O: 0, C: 0, E: 0, A: 0, N: 0 }, ids: { O: [], C: [], E: [], A: [], N: [] }, worked: false, negH: 0, sH: 0, h: 0, spend: 0 };
@@ -264,7 +367,7 @@ export function createPsyche(deps = {}) {
     const SPc = SP.seedSpeech(t, said);
     const rainLover = [...beliefs, ...(id.likes || [])].some((b) => /rain/i.test(b) && /lullaby|love|favou?rite|like|enjoy/i.test(b));
     S = {
-      schema: CONFIG.schema, A, D, H, Pz, R, X: XP.seedExpect(), TH: TH.seedTheories(), SP: SPc,
+      schema: CONFIG.schema, A, D, H, Pz, R, X: XP.seedExpect(), TH: TH.seedTheories(), SP: SPc, BW: BW.seedBeliefWeights(),
       meta: { name: id.name || 'Takeshi Moriyama', born: num(mind.born, 0), seededT: r3(t), lastT: t, day: dayOf(t), daysOff, rainLover,
         seen: [], proposals: [], bpSeq: 0, dm: null, chat: null, act: null, goalProg: Object.fromEntries(goals.map((g) => [g.text, num(g.progress)])), dailySpend: 3500, lastGoalCheckT: t },
     };
@@ -408,6 +511,7 @@ export function createPsyche(deps = {}) {
       else if (/missed|broken|failed/i.test(type) && self) evid('C', -2, ev.id);
     } else if (/^(conflict|argument|quarrel)/i.test(type)) evid('A', -1.5, ev.id);
     for (const a of actors) if (type !== 'chatStart' && type !== 'said') DR.experience(S.D, DR.personTokenFor(a), t, { novelty: type !== 'chatEnd' });
+    beliefEvidence(ev, type === 'chatEnd' ? F(evA) : f, t);
     // 3. appraisal → affect
     // hidden rules: what he did not perceive cannot move him; someone else's illness moves him only through sympathy
     let ap = ev.perceived === false ? null : appraise(evA, ctx);
@@ -540,6 +644,7 @@ export function createPsyche(deps = {}) {
       const d = dm(); d.h += dt; if (S.A.v < -0.1) d.negH += dt; d.sH += dt * S.A.stress;
       for (const e of XP.resolveDue(S.X, t)) handleResolved(e, env);
       if (t - num(S.meta.lastGoalCheckT, -9) >= 1) { S.meta.lastGoalCheckT = r3(t); checkGoals(ctx, t); }
+      if (!(t - num(S.BW.lastRefreshT, -99) < 1)) refreshBeliefs(ctx, t);
       if (S.X.spill?.length) { for (const x of S.X.spill) archive({ kind: `expect.${x.list}`, item: x.item }); S.X.spill = []; }
       S.meta.lastT = t;
     },
@@ -583,16 +688,119 @@ export function createPsyche(deps = {}) {
     /** System-1 choice without the LLM: a strong habit if one applies, else a seeded softmax over values. */
     choose(options, ctx, { key = '' } = {}) {
       if (!options?.length) return null;
+      const p = psyCtx(ctx || { t: S.meta.lastT });
       const hab = mod.habitual(options, ctx);
-      if (hab) return { option: hab.option, value: null, habitual: true, A: hab.A, why: ['habit'] };
-      const ranked = mod.rank(options, ctx, { limit: 12 });
+      if (hab) { tallyChoice(options, hab.option, p.bcond, key); return { option: hab.option, value: null, habitual: true, A: hab.A, why: ['habit'] }; }
+      const all = options.map((o) => ({ option: o, ...DR.valueOf(o, ctx || {}, p) }));
       const T = CONFIG.value.temperature;
-      const mx = ranked[0].value;
-      const ws = ranked.map((r) => Math.exp((r.value - mx) / T));
-      const tot = ws.reduce((s, x) => s + x, 0);
-      let u = rng.u('psyche', 'choose', name(), Math.round(num(ctx?.t, S.meta.lastT) * 60), key) * tot;
-      for (let i = 0; i < ranked.length; i++) { u -= ws[i]; if (u < 0) return { option: ranked[i].option, value: ranked[i].value, habitual: false, why: ranked[i].why, margin: r3(ranked[0].value - (ranked[1]?.value ?? 0)) }; }
-      return { option: ranked[0].option, value: ranked[0].value, habitual: false, why: ranked[0].why };
+      const u0 = rng.u('psyche', 'choose', name(), Math.round(num(ctx?.t, S.meta.lastT) * 60), key);
+      // the same draw with and without what he believes: when they differ, the belief changed the decision
+      const pick = (val) => {
+        const ranked = sortBy(all, val).slice(0, 12), mx = val(ranked[0]);
+        const ws = ranked.map((r) => Math.exp((val(r) - mx) / T)), tot = ws.reduce((a, x) => a + x, 0);
+        let u = u0 * tot;
+        for (let i = 0; i < ranked.length; i++) { u -= ws[i]; if (u < 0) return { r: ranked[i], ranked }; }
+        return { r: ranked[0], ranked };
+      };
+      const a = pick((r) => r.value), b = pick((r) => r.value - num(r.parts.belief));
+      const r = a.r;
+      if (b.r.option.id !== r.option.id) {
+        const theme = (r.belief && r.belief.x > 0 ? r.belief.theme : null) || (b.r.belief && b.r.belief.x < 0 ? b.r.belief.theme : null) || r.belief?.theme || b.r.belief?.theme;
+        if (theme) beliefDecision(r.option, b.r.option, theme, p.bcond, ctx);
+      }
+      tallyChoice(options, r.option, p.bcond, key);
+      return { option: r.option, value: r.value, habitual: false, why: r.why, margin: r3(a.ranked[0].value - (a.ranked[1]?.value ?? 0)) };
+    },
+
+    // -------------------------------------------------------------- beliefs → decisions
+    beliefWeights() { return { ...S.BW.W }; },
+    /** Body first: a firmly held "rest / don't push through" belief and real pain → he stops (seeded, once per 2 h). */
+    bodyRest(options, ctx, { phase = 'free' } = {}) {
+      const env = ctx ? envOf(ctx) : last || envOf({ t: S.meta.lastT });
+      const cond = bcond(env, ctx), BC = CONFIG.beliefs, W = S.BW.W.body;
+      const strain = Math.max(cond.pain, 0.8 * cond.fatigue - 0.2);
+      if (W < 0.15 || strain < BC.restMinStrain) return null;
+      const t = num(ctx?.t, S.meta.lastT), bucket = Math.floor(t / 2);
+      const sick = (options || []).find((o) => kindOf(o) === 'callInSick');
+      const rest = (options || []).find((o) => kindOf(o) === 'rehab') || (options || []).find((o) => kindOf(o) === 'rest') || (options || []).find((o) => o.id === 'home');
+      // during the shift only a sick call sends him home; before it, he phones in rather than pushing through; free time: rest
+      const pick = phase === 'working' ? sick : phase === 'beforeShift' ? sick || rest : rest;
+      if (!pick) return null;
+      const p = r3(clamp(W * (strain - 0.35) / 0.4) * BC.restP);
+      const fire = rng.u('psyche', 'bodyRest', name(), bucket) < p;
+      tallyOnce(`rest|${bucket}`, 'body', fire);
+      if (!fire) return null;
+      const rec = beliefDecision(pick, null, 'body', cond, ctx, { kind: kindOf(pick), cond: { cond: 'pRest', value: p } });
+      return { option: pick, why: rec ? clip(rec.text, 70) : 'my body says stop', p };
+    },
+    /** Mr. Sato's extra shift: yes or no, by what it gives him and what he believes (seeded per offer). */
+    answerShift(options, ctx) {
+      const acc = (options || []).find((o) => String(o.id).startsWith('shift:accept')), dec = (options || []).find((o) => String(o.id).startsWith('shift:decline'));
+      if (!acc || !dec) return acc || dec || null;
+      const p = psyCtx(ctx || { t: S.meta.lastT });
+      const va = DR.valueOf(acc, ctx || {}, p), vd = DR.valueOf(dec, ctx || {}, p);
+      const T = CONFIG.beliefs.shiftTemp, oid = String(acc.id).split(':').pop();
+      const u = rng.u('psyche', 'shiftAnswer', name(), oid);
+      const pa = (x, y) => 1 / (1 + Math.exp((y - x) / T));
+      const yes = u < pa(va.value, vd.value), yes0 = u < pa(va.value - num(va.parts.belief), vd.value - num(vd.parts.belief));
+      const chosen = yes ? acc : dec;
+      if (yes !== yes0) beliefDecision(chosen, yes ? dec : acc, (yes ? va : vd).belief?.theme || (yes ? vd : va).belief?.theme || 'body', p.bcond, ctx);
+      if (Math.max(p.bcond.pain, 0.8 * p.bcond.fatigue - 0.2) >= 0.3) tallyOnce(`shift|${oid}`, 'body', !yes);
+      return chosen;
+    },
+    /** A plan block his beliefs argue against right now (a long walk on a bad ankle, the river in the rain). */
+    beliefVeto(option, ctx) {
+      if (!option) return null;
+      const p = psyCtx(ctx || { t: S.meta.lastT });
+      const bp = BW.beliefPart(S.BW, option, kindOf(option), p.bcond);
+      if (!bp || bp.x > CONFIG.beliefs.vetoAt) return null;
+      const t = num(ctx?.t, S.meta.lastT);
+      const q = r3(clamp(-bp.x * 2.5));
+      if (rng.u('psyche', 'veto', name(), option.id, Math.floor(t)) >= q) return null;
+      const top = BW.topItems(S.BW, bp.theme, 1)[0];
+      if (!top) return null;
+      const rec = beliefDecision({ id: 'reconsider', kind: 'reconsider' }, option, bp.theme, p.bcond, ctx, { verb: `thinks better of ${clip(String(option.label || option.id).replace(/^[A-Z]/, (c) => c.toLowerCase()), 50)}`, cond: { cond: 'pVeto', value: q } });
+      return { theme: bp.theme, text: top.text, eventId: rec?.eventId || null };
+    },
+    /** How he weighs walking vs the tram / the scooter right now (the travel planner asks; cached per game minute). */
+    travelBias(ctx) {
+      const t = num(ctx?.t, S.meta.lastT), key = Math.floor(t * 60);
+      if (S.meta.tbias?.key === key) return S.meta.tbias.v;
+      const env = ctx ? envOf(ctx) : last || envOf({ t });
+      const cond = bcond(env, ctx), W = S.BW.W;
+      const legS = clamp((Math.max(cond.leg, cond.pain * 0.6) - 0.15) / 0.5);
+      const v = { walkMul: r3(1 + 1.5 * W.body * legS), rainMul: r3(1 + 1.2 * W.wet), hopMul: r3(1 / (1 + W.wet)), body: r3(W.body * legS), legS: r3(legS), wet: r3(W.wet), rain: cond.rain };
+      S.meta.tbias = { key, v };
+      return v;
+    },
+    /** The planner chose another way to travel because of the bias: record why (and count it for the metric). */
+    noteTravel({ mode, unbiased, rain, theme } = {}, ctx) {
+      const env = ctx ? envOf(ctx) : last || envOf({ t: S.meta.lastT });
+      const cond = bcond(env, ctx);
+      const th = theme || (rain ? 'wet' : 'body');
+      if (mode && unbiased && mode !== unbiased) beliefDecision({ id: mode, kind: mode }, { id: unbiased, kind: unbiased }, th, cond, ctx, { kind: mode });
+    },
+    /** Count a trip for the belief → behaviour metric (wet: not on foot in the rain; body: not on foot on a bad leg). */
+    tallyTrip({ mode, rain, leg } = {}) {
+      const k = `trip|${Math.round(S.meta.lastT * 60)}`;
+      if (rain) tallyOnce(`${k}|w`, 'wet', mode !== 'walk');
+      if (leg) tallyOnce(`${k}|b`, 'body', mode !== 'walk');
+    },
+    /** A duty he can see (an open bill slip): picked up on the way when he is by a place to pay, or gone out for when it
+     *  is pressing. Seeded per 2 game hours; weighed by urgency and conscientiousness. → { option, why } | null */
+    duty(options, ctx) {
+      const due = (options || []).filter((o) => num(o.urgency ?? o.life?.src?.urgency) > 0);
+      if (!due.length) return null;
+      const o = due.sort((a, b) => num(b.urgency ?? b.life?.src?.urgency) - num(a.urgency ?? a.life?.src?.urgency))[0];
+      const u = num(o.urgency ?? o.life?.src?.urgency), C = P().C, W = S.BW.W.money;
+      const near = num(o.minutes, 99) <= CONFIG.beliefs.dutyNearMin;
+      const p = r3(clamp((near ? 0.3 + 0.45 * u : 0.1 * u * u) * (0.5 + C) * (1 + 0.5 * W)));
+      const t = num(ctx?.t, S.meta.lastT), bucket = Math.floor(t / 2);
+      const fire = rng.u('psyche', 'duty', name(), o.id, bucket) < p;
+      tallyOnce(`duty|${o.id}|${bucket}`, 'money', fire);
+      if (!fire) return null;
+      emit({ type: 'psyche:duty', t, causes: [o.life?.src?.billEv || null, { cond: 'urgency', value: r3(u) }, near ? { cond: 'nearby', value: num(o.minutes) } : null, { cond: 'conscientiousness', value: r3(C) }].filter(Boolean), effects: { option: o.id, p }, perceived: true, text: `${near ? 'while he is here' : 'it can\'t wait'}: ${o.label}` });
+      return { option: o, why: near ? 'while I\'m here' : u >= 1 ? 'it\'s overdue, get it done' : 'before it\'s due' };
     },
     /** Is an LLM decision warranted right now? */
     needsThought(options, ctx) {
@@ -978,6 +1186,7 @@ export function createPsyche(deps = {}) {
       personality: { v: S.Pz.v, sd: CONFIG.personality.sd, seed: S.Pz.seed, drift: S.Pz.drift, yearUsed: S.Pz.yearUsed, totalSD: Object.fromEntries(PZ.TRAITS.map((tr) => [tr, r4((S.Pz.v[tr] - S.Pz.seed.v[tr]) / CONFIG.personality.sd)])) },
       prefs: { items: S.R.items, proposals: S.R.proposals, candidates: Object.values(S.R.cand).sort((a, b) => b.n - a.n).slice(0, 10) },
       beliefProposals: S.meta.proposals.slice(-30),
+      beliefs: { weights: S.BW.W, labels: BW.THEME_LABEL, items: S.BW.items, fears: S.meta.fears || [], marks: S.BW.marks, decisions: S.BW.decisions, days: S.BW.days.slice(-60), metric: BW.metric(S.BW) },
       expectations: { pending: S.X.pending, resolved: S.X.resolved.slice(-40), decisions: S.X.decisions.slice(-20) },
       reflection: { queue: XP.dueQueue(S.X, t), done: S.X.done.slice(-40), perDay: S.X.perDay },
       theories: S.TH.list, theoryStats: Object.fromEntries(Object.entries(S.TH.stats).map(([k, s]) => [k, { n: s.all[0], mean: r3(s.all[1] / Math.max(1, s.all[0])), conds: Object.fromEntries(Object.entries(s.c).map(([c, v]) => [c, { n: v[0], mean: r3(v[1] / Math.max(1, v[0])) }])) }])),
