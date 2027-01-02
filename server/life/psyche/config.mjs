@@ -3,7 +3,7 @@
 // server/life/test/psyche.test.mjs for the numbers they produce).
 
 export const CONFIG = {
-  schema: 1,
+  schema: 2,
 
   // ------------------------------------------------------------------ affect (valence −1..1, arousal 0..1)
   affect: {
@@ -128,6 +128,7 @@ export const CONFIG = {
     // no contact for ~6 game months → the like has faded enough to propose moving it (plan §8.3: the jazz example);
     // the fade itself starts at 4 months and is linear: strength 1 → 0.45 between fadeStartDays and likeFadeDays
     fadeStartDays: 120, likeFadeDays: 180, proposeBelow: 0.5,
+    fadeStep: 0.1,                // a declined move is proposed again only after the like fades another step
     quirkFadeStartDays: 80,
     newLikeMinN: 10, newLikeMinDays: 20, newLikeMargin: 0.08,
     newDislikeMinN: 6, newDislikeMargin: -0.1,

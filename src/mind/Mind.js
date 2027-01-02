@@ -1860,7 +1860,8 @@ export class Mind {
     const arch = (field, value, why) => { try { this.opts.archive?.({ kind: 'identity', field, value, why: text(why, 160), t: +t.toFixed(2), proposal: p.id }); } catch { /* */ } };
     const c = this._clock();
     if (p.kind === 'belief' || p.field === 'beliefs') {
-      const stmt = text(p.statement, 140); if (!stmt || st.beliefs.includes(stmt)) return false;
+      if (typeof p.statement !== 'string') return false;   // only a belief sentence (a fading pref item is not one)
+      const stmt = text(p.statement, 140); if (!stmt || stmt.length < 6 || /^(undefined|null|none)$/i.test(stmt) || st.beliefs.includes(stmt)) return false;
       if (p.replaces) { const i = st.beliefs.findIndex((b) => b.toLowerCase() === String(p.replaces).toLowerCase()); if (i >= 0) { arch('beliefs', st.beliefs[i], `revised: ${stmt}`); st.beliefs[i] = stmt; } else st.beliefs.push(stmt); }
       else st.beliefs.push(stmt);
       while (st.beliefs.length > 6) arch('beliefs', st.beliefs.shift(), 'made room for a newer belief');

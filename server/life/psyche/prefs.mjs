@@ -70,19 +70,28 @@ export function exposePrefs(R, { t, kw, v, id, label, candidate = true }) {
   }
 }
 
+/** The fields a preference item can live in (beliefs are the Mind's own list, never a pref item). */
+export const PREF_FIELDS = new Set(['likes', 'dislikes', 'quirks']);
+/** A usable preference item: a known field and a real, non-empty text value. */
+export const validItem = (it) => !!it && PREF_FIELDS.has(it.field) && typeof it.value === 'string' && it.value.trim().length > 0 && it.value !== 'undefined';
+
 /** Day close: fades and new likes/dislikes → proposals. sp = his set point (the "normal" valence). */
 export function closePrefsDay(R, day, t, sp) {
   const C = CONFIG.prefs, out = [];
   for (const it of R.items) {
-    if (it.status === 'archived' || it.status === 'proposed-move') continue;
+    if (it.status === 'archived' || it.status === 'proposed-move' || it.status === 'invalid') continue;
+    if (!validItem(it)) continue;
     const idleDays = (t - it.lastT) / 24;
     const start = it.field === 'quirks' ? C.quirkFadeStartDays : C.fadeStartDays;
     const end = it.field === 'quirks' ? C.quirkFadeDays : C.likeFadeDays;
     if (idleDays > start) {
       const s = r3(clamp(1 - 0.55 * (idleDays - start) / (end - start)));
       if (s < it.strength) { it.strength = s; it.status = 'fading'; }
-      if (it.strength < C.proposeBelow && it.field !== 'dislikes') {
-        it.status = 'proposed-move';
+      // one notice per fading step: a move the Mind declined is proposed again only once the like has faded a further
+      // step (not every day at the same strength)
+      const stepOk = !Number.isFinite(it.proposedAt) || it.strength <= it.proposedAt - C.fadeStep;
+      if (it.strength < C.proposeBelow && it.field !== 'dislikes' && stepOk) {
+        it.status = 'proposed-move'; it.proposedAt = it.strength;
         out.push(propose(R, t, { op: 'move', field: it.field, to: it.field === 'likes' ? 'formerLikes' : 'formerQuirks', value: it.value,
           reason: `no ${it.field === 'quirks' ? 'occasion for it' : 'contact with it'} for ${Math.round(idleDays)} days (last ${dayOf(it.lastT)})`,
           evidence: [{ cond: 'noExposureDays', value: Math.round(idleDays) }, { cond: 'lastExposureDay', value: dayOf(it.lastT) }] }));

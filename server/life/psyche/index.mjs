@@ -47,10 +47,21 @@ export function migrate(old) {
   if (!old || typeof old !== 'object') return null;
   const s = { ...old };
   if (!s.schema) s.schema = 1;
-  // future schema upgrades go here, idempotently
   s.meta = s.meta && typeof s.meta === 'object' ? s.meta : {};
   const dflt = { seen: [], proposals: [], bpSeq: 0, dm: null, chat: null, act: null };
   for (const k in dflt) if (!(k in s.meta)) s.meta[k] = dflt[k];
+  // schema 2: an applied belief proposal (which carries `statement`, not `value`) was once turned into a preference item
+  // { field: 'beliefs', value: undefined } that then "faded" every day. Such items leave the working set; nothing is
+  // deleted: each goes to psyche-archive.jsonl with a note (load() drains meta.toArchive), its pending moves are voided.
+  if (s.R && Array.isArray(s.R.items)) {
+    const bad = s.R.items.filter((it) => !PR.validItem(it));
+    if (bad.length) {
+      s.R.items = s.R.items.filter((it) => PR.validItem(it));
+      s.meta.toArchive = [...(s.meta.toArchive || []), ...bad.map((item) => ({ kind: 'prefItem', item, why: `not a usable preference (field ${item?.field}, value ${JSON.stringify(item?.value ?? null)}): moved out of the working set at schema 2` }))];
+    }
+    for (const p of s.R.proposals || []) if (p.status === 'pending' && p.op === 'move' && !(PR.PREF_FIELDS.has(p.field) && typeof p.value === 'string' && p.value)) p.status = 'void';
+  }
+  if (s.schema < 2) s.schema = 2;
   return s;
 }
 
@@ -493,7 +504,12 @@ export function createPsyche(deps = {}) {
     CONFIG,
 
     load(saved, ctx) {
-      if (saved && typeof saved === 'object' && saved.schema) { S = migrate(saved); return; }
+      if (saved && typeof saved === 'object' && saved.schema) {
+        S = migrate(saved);
+        for (const a of S.meta.toArchive || []) { archive({ ...a, t: r3(S.meta.lastT) }); emit({ type: 'psyche:archived', t: S.meta.lastT, causes: [{ cond: 'invalidPrefItem', value: String(a.item?.field) }], effects: { item: a.item?.id ?? null }, perceived: false, text: a.why }); }
+        delete S.meta.toArchive;
+        return;
+      }
       seed(ctx || {});
     },
     serialize() { return S; },
@@ -615,12 +631,15 @@ export function createPsyche(deps = {}) {
     },
     /** The Mind tells psyche what it did with a proposal (applied / declined). Nothing is deleted either way. */
     ackProposal(id, applied = true) {
-      const p = S.R.proposals.find((x) => x.id === id) || S.meta.proposals.find((x) => x.id === id);
+      const pref = S.R.proposals.find((x) => x.id === id);
+      const p = pref || S.meta.proposals.find((x) => x.id === id);
       if (!p) return false;
       p.status = applied ? 'applied' : 'declined';
+      // a belief proposal (S.meta.proposals, { statement }) is the Mind's business: it never becomes a preference item
+      if (!pref) return true;
       const it = S.R.items.find((x) => x.field === p.field && x.value === p.value);
       if (it && p.op === 'move') it.status = applied ? 'archived' : 'fading';
-      if (p.op === 'add' && applied && p.kind !== 'belief' && p.field) S.R.items.push({ id: `${p.field}:${p.value}`, field: p.field, value: p.value, keys: PR.keysFor(p.value), strength: 0.6, lastT: S.meta.lastT, n: 0, vSum: 0, status: 'active', since: S.meta.lastT, fromProposal: p.id });
+      if (p.op === 'add' && applied && PR.PREF_FIELDS.has(p.field) && typeof p.value === 'string' && p.value.trim()) S.R.items.push({ id: `${p.field}:${p.value}`, field: p.field, value: p.value, keys: PR.keysFor(p.value), strength: 0.6, lastT: S.meta.lastT, n: 0, vSum: 0, status: 'active', since: S.meta.lastT, fromProposal: p.id });
       return true;
     },
 
@@ -891,8 +910,9 @@ export function createPsyche(deps = {}) {
     const ev = (ids) => (Array.isArray(ids) ? ids.filter((x) => allowed.has(x)) : []);
     const changes = [], rejected = [], patches = [];
     for (const b of (Array.isArray(result.beliefs) ? result.beliefs : []).slice(0, 3)) {
-      const st = clip(b?.statement, 140);
-      if (!st || st.length < 6) continue;
+      if (typeof b?.statement !== 'string') continue;   // a belief is a sentence, never undefined / an object
+      const st = clip(b.statement, 140);
+      if (!st || st.length < 6 || /^(undefined|null|none|n\/a)$/i.test(st)) continue;
       if (!grounded(st, item, ctx)) { rejected.push({ statement: st, why: 'names someone not in what he perceived' }); continue; }
       const evIds = ev(b.evidence);
       S.meta.bpSeq++;
