@@ -353,9 +353,10 @@ export function createEconomy(deps = {}) {
       st.anomalies.push({ t: r2(t), kind: 'retroactiveBillRefused', bill: b.kind, periodStart: b.periodStart || null }); if (st.anomalies.length > 50) st.anomalies.shift();
       return null;
     }
-    const bill = { id: `b${++st.bills.seq}`, status: 'open', issuedT: r2(t), seen: !b.mail, remind: 0, ...b };
+    // a slip that comes in the same envelope as another (seenWith) is seen when that envelope is opened, not before
+    const bill = { id: `b${++st.bills.seq}`, status: 'open', issuedT: r2(t), seen: !b.mail && !b.seenWith, remind: 0, ...b };
     bill.dueT = tOfDate(bill.due, bill.method === 'debit' ? 9 : 24);
-    bill.ev = events.emit({ type: 'bill', t, place: b.from, causes: b.causes || [], perceived: !b.mail,
+    bill.ev = events.emit({ type: 'bill', t, place: b.from, causes: b.causes || [], perceived: !b.mail && !b.seenWith,
       effects: { id: bill.id, kind: bill.kind, amount: bill.amount, due: bill.due, method: bill.method, period: [bill.periodStart, bill.periodEnd], payAt: bill.payAt },
       text: `${bill.label}: ${yen(bill.amount)} (${bill.method === 'debit' ? 'bank debit' : 'pay by'} ${shortDate(bill.due)})`,
       line: `[money] Bill: ${bill.label} ${yen(bill.amount)} — ${bill.method === 'debit' ? `debit on ${shortDate(bill.due)}` : `slip, due ${shortDate(bill.due)}`}` });
@@ -887,7 +888,7 @@ export function createEconomy(deps = {}) {
   function checkMailbox(t) {
     if (!st.mailbox.length) return;
     const items = st.mailbox.splice(0);
-    for (const it of items) { const b = it.bill && (st.bills.open.find((x) => x.id === it.bill) || st.bills.history.find((x) => x.id === it.bill)); if (b) { b.seen = true; for (const x of st.bills.open) if (x.batch === b.id) x.seen = true; } }
+    for (const it of items) { const b = it.bill && (st.bills.open.find((x) => x.id === it.bill) || st.bills.history.find((x) => x.id === it.bill)); if (b) { b.seen = true; if (it.kind === 'reminder') b.remindSeen = (b.remindSeen || 0) + 1; for (const x of st.bills.open) if (x.batch === b.id) x.seen = true; } }
     const ev = events.emit({ type: 'mail', t, place: 'home', causes: items.map((i) => i.ev || st.bills.open.find((b) => b.id === i.bill)?.ev).filter(Boolean), perceived: true, effects: { items: items.map((i) => i.text) },
       text: `mail: ${items.map((i) => i.text).join(' | ')}`.slice(0, 300), line: `· ${name()} checks the mailbox: ${items.map((i) => i.text).join('; ')}`.slice(0, 400) });
     for (const it of items) st.known.push({ t: r2(t), text: it.text, ev });
@@ -922,6 +923,13 @@ export function createEconomy(deps = {}) {
     return extra.filter(pred).filter((p) => placeOpen(p, t, calendar, pred.service || null)).sort((a, b) => dist(pos, a) - dist(pos, b)).slice(0, n);
   }
   const knownOpenSlips = () => st.bills.open.filter((b) => b.method === 'slip' && b.seen);
+  /** How pressing a slip feels to him: 0 two weeks or more before the due date, 1 on it, more when it is overdue and
+   *  with every reminder (督促状) he has read; capped at 2. Only what he knows: the slip's date and the mail he opened. */
+  function slipUrgency(b, t) {
+    const days = (b.dueT - t) / 24, W = cfg.bills?.urgencyDays ?? 14;
+    if (days > 0) return r2(Math.max(0, Math.min(1, 1 - days / W)));
+    return r2(Math.min(2, 1 + 0.03 * -days + 0.25 * (b.remindSeen || 0)));
+  }
   function atmFee(p, t) {
     const f = cfg.atm.fee[p.services?.atm?.fee || 'partner'], d = dayOf(t), h = hourOf(t);
     const day = !d.isOffDay && h >= cfg.atm.freeHours[0] && h < cfg.atm.freeHours[1];
@@ -1029,12 +1037,14 @@ export function createEconomy(deps = {}) {
         const pred = (p) => !!p.services?.atm; pred.service = 'atm';
         for (const p of nearestWith(pos, t, pred, 2)) add({ id: `atm:${p.id}`, kind: 'errand', label: `Withdraw cash at the ATM (${p.name})${atmFee(p, t) ? ` — fee ¥${atmFee(p, t)}` : ''}`, minutes: cfg.atm.minutes, place: p.name, pos: { x: p.x, z: p.z } });
       }
-      // pay a slip he has seen
-      const slip = knownOpenSlips().sort((a, b) => a.dueT - b.dueT)[0];
+      // pay a slip he has seen: the most pressing one, at the nearest open place that takes it; how pressing it is comes
+      // from what he knows (the due date on the slip, the reminders he has read), and is always legal to pay early
+      const slip = knownOpenSlips().sort((a, b) => slipUrgency(b, t) - slipUrgency(a, t) || a.dueT - b.dueT)[0];
       if (slip) {
         const kinds = new Set(slip.payAt);
         const pred = (p) => kinds.has(p.kind) && (p.services?.billPay || p.kind === 'workshop');
-        for (const p of nearestWith(pos, t, pred, 1)) add({ id: `paybill:${p.id}:${slip.id}`, kind: 'errand', label: `Pay the ${b2s(slip)} (${yen(slip.amount)}, due ${shortDate(slip.due)}) at ${p.name}`, minutes: 8, place: p.name, pos: { x: p.x, z: p.z } });
+        const urgency = slipUrgency(slip, t);
+        for (const p of nearestWith(pos, t, pred, 1)) add({ id: `paybill:${p.id}:${slip.id}`, kind: 'errand', label: `Pay the ${b2s(slip)} (${yen(slip.amount)}, ${t > slip.dueT ? `overdue since ${shortDate(slip.due)}` : `due ${shortDate(slip.due)}`}) at ${p.name}`, minutes: 8, place: p.name, pos: { x: p.x, z: p.z }, urgency, billEv: slip.ev || null, due: slip.due, reminders: slip.remindSeen || 0 });
       }
       // update the bankbook (counter or ATM) when his picture of the account is old
       if ((t - st.belief.t) / 24 > 30 || st.payroll.payslips.some((s) => s.handed && s.t > st.belief.t)) {
@@ -1075,8 +1085,11 @@ export function createEconomy(deps = {}) {
         if (!p || !bill || !placeOpen(p, t, calendar)) return;
         const short = bill.amount + cfg.atm.target / 2 - st.accounts.cash;
         if (short > 0 && p.services?.atm && placeOpen(p, t, calendar, 'atm')) mod.withdraw(Math.ceil(short / cfg.atm.step) * cfg.atm.step, { placeId: p.id, t });
-        if (p.kind === 'bank' && st.accounts.cash < bill.amount) { settleBill(bill, t, 'debit', p.id); return; } // paid at the counter from the account
-        if (st.accounts.cash >= bill.amount) settleBill(bill, t, 'cash', p.id);
+        const late = t > bill.dueT;
+        const paid = () => events.emit({ type: 'billPaid', t, place: p.id, causes: [bill.ev, bill.payEv].filter(Boolean), perceived: true, effects: { bill: bill.id, amount: bill.amount, due: bill.due, late, reminders: bill.remindSeen || 0 },
+          text: `paid the ${b2s(bill)} at ${p.name}${late ? ' (late)' : ''}`, line: `· ${name()} pays the ${b2s(bill)} (${yen(bill.amount)}) at ${p.name}${late ? `, ${Math.ceil((t - bill.dueT) / 24)} day${Math.ceil((t - bill.dueT) / 24) === 1 ? '' : 's'} late` : ''}` });
+        if (p.kind === 'bank' && st.accounts.cash < bill.amount) { settleBill(bill, t, 'debit', p.id); paid(); return; } // paid at the counter from the account
+        if (st.accounts.cash >= bill.amount) { settleBill(bill, t, 'cash', p.id); paid(); }
         return;
       }
       if (id.startsWith('bankbook:')) { sawBalance(t, 'bankbook updated at the bank', 'bank'); return; }
