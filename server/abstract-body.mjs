@@ -614,6 +614,7 @@ export class AbstractBody {
     const v = T.WALK_MS * sp * (rain ? T.RAIN_HURRY : 1);
     const walkLeg = (p, q, extraS = 0) => { const m = routeLength(p, q), s = extraS + m / v; return { mode: 'walk', from: p, to: q, s, m: Math.round(m * 10) / 10, speed: +v.toFixed(2) }; };
     const walk = { mode: 'walk', legs: [walkLeg(from, to, T.DOOR_S)] };
+    if (opt.walkOnly) return finish(walk);
     const cands = [walk];
     // the tram: the nearest stop of each line at both ends; the expected wait (half the headway: the browser's trams
     // aren't the server's to see); the ride on the browser's own timing
@@ -674,7 +675,8 @@ export class AbstractBody {
   travel(g) {
     const t = this.gameTime(), from = xz(this.pos), to = xz(g.pos || this.pos), d = dist(from, to);
     if (d < TRAVEL.NEAR_M) { this.pos = to; if (g.kind !== 'think') this.lastTrip = { from: to, departT: r3(t), arriveT: r3(t) }; this.beginActivity(g); return; }
-    const plan = this.planTrip(from, to, t);
+    // a life option that has to be done on foot the whole way (pushing the broken scooter to the workshop)
+    const plan = this.planTrip(from, to, t, g.lifeOpt?.life?.src?.walkOnly ? { walkOnly: true } : {});
     const legs = [];
     let t0 = t;
     for (const { min, ...l } of plan.legs) {
@@ -709,7 +711,7 @@ export class AbstractBody {
       if (leg.mode === 'scooter' && !leg.started) {
         leg.started = true;
         const to = this.placeName(this.goal), minutes = Math.max(1, Math.round((tr.arriveT - tr.departT) * 60));
-        this.emit({ type: 'rode', vehicle: 'scooter', from: tr.fromName || districtName(tr.from.x, tr.from.z), to, minutes, km: Number.isFinite(leg.km) ? leg.km : undefined, text: `rode the scooter to ${to} (${minutes} min door to door)` });
+        this.emit({ type: 'rode', vehicle: 'scooter', from: tr.fromName || districtName(tr.from.x, tr.from.z), to, minutes, km: Number.isFinite(leg.km) ? leg.km : undefined, toPos: xz(tr.to), text: `rode the scooter to ${to} (${minutes} min door to door)` });
       }
       if (t < leg.t1) break;
       if (leg.mode === 'ride') this.emit({ type: 'alighted', at: leg.toStop, text: `got off the tram at ${leg.toStop}` });
@@ -783,7 +785,7 @@ export class AbstractBody {
   busy() { return this.state === 'walking' || this.state === 'riding' || !!this.chat || this.gameTime() < this.until - 1e-3; }
 
   /** Travel estimate in game minutes: the very plan travel() would make if he left now (walk, tram or scooter). */
-  minutesTo(pos) { return Math.max(1, Math.round(this.planTrip(xz(this.pos), xz(pos), this.gameTime()).minutes)); }
+  minutesTo(pos, opt = {}) { return Math.max(1, Math.round(this.planTrip(xz(this.pos), xz(pos), this.gameTime(), opt).minutes)); }
 
   options() {
     const c = this.clock(), out = [];

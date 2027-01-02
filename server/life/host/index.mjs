@@ -166,7 +166,7 @@ export function createHost({ brainDir, town, body, mind, log = () => {}, chat = 
       if (ev.type === 'bill' && ev.effects?.src === 'body' && ev.effects.amount > 0) mods.economy.pay(ev.effects.amount, { cat: 'medical', what: `${ev.effects.category || 'medical'}: ${ev.place || ev.effects.payee || 'care'}`, place: ev.place || null, causes: [ev.id], t: ev.t, method: 'auto' });
     } catch (e) { err('react', e); }
   }
-  const PICK = ['kind', 'place', 'placeId', 'with', 'name', 'reason', 'minutes', 'mode', 'line', 'from', 'to', 'cost', 'amount', 'hours', 'vehicle', 'at', 'id', 'initiator', 'intent', 'note', 'earned', 'project'];
+  const PICK = ['kind', 'place', 'placeId', 'with', 'name', 'reason', 'minutes', 'mode', 'line', 'from', 'to', 'cost', 'amount', 'hours', 'vehicle', 'km', 'toPos', 'at', 'id', 'initiator', 'intent', 'note', 'earned', 'project'];
   /** Every event the abstract body sends the Mind also reaches the life (body.onEvent hook). */
   function fromBody(ev) {
     if (!ev || !ev.type || ev.type === 'error') return;
@@ -485,7 +485,7 @@ export function createHost({ brainDir, town, body, mind, log = () => {}, chat = 
       const pick = (o) => { if (!ids.includes(o.id)) ids.push(o.id); };
       // his own ideas and somewhere new in reach come first (wander), then the everyday catalogue
       try { for (const id of mods.wander.planIds(ctxNow())) ids.push(id); } catch (e) { err('wander.planIds', e); }
-      for (const o of os) if (['cook', 'laundry', 'clean', 'dishes', 'shop', 'clinic', 'pharmacy', 'call', 'meet', 'dropby', 'gym', 'library', 'records', 'read', 'refuel', 'repair', 'borrow', 'return', 'paybill', 'atm', 'rest', 'rubbish'].includes(o.kind)) pick(o);
+      for (const o of os) if (['cook', 'laundry', 'clean', 'dishes', 'shop', 'clinic', 'pharmacy', 'call', 'meet', 'dropby', 'gym', 'library', 'records', 'read', 'refuel', 'repair', 'phone', 'collect', 'fetch', 'borrow', 'return', 'paybill', 'atm', 'rest', 'rubbish'].includes(o.kind)) pick(o);
       return ids.slice(0, 18);
     },
   };

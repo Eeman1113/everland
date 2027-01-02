@@ -89,13 +89,17 @@ export const CONFIG = {
     scooter: { lifeYears: 12, perUse: 0, perDay: 0, failAt: 0.01 },
   },
   SCOOTER: {
-    tankL: 4.5, kmPerL: 50, kmPerMin: 0.4,           // body: ~24 km/h in town (abstract-body SCOOTER_MPM 400)
+    tankL: 4.5, kmPerL: 50, kmPerMin: 0.4, maxRideKm: 3,   // body: ~24 km/h in town (abstract-body SCOOTER_MPM 400); a ride in town is never more than ~3 km
     parkMin: 2.0,                                    // of each ride's door-to-door minutes, parking/helmet/walk
     oilKm: 3000, oilDays: 365, tyreFKm: 10000, tyreRKm: 8000, brakeKm: 10000,
     batteryLifeY: 2.5, batteryWeakAt: 0.1, rainWearMul: 1.6,
     baseHazardKm: 0.0005, oilHazardMul: 6, punctureKm: 0.00012,
     insuranceYen: 7500, taxYen: 2000, partsDelayDays: 3,
-    prices: { oil: 1650, tyre: 5500, brakes: 4400, battery: 4950, engine: 12000, petrolL: 176 },
+    prices: { oil: 1650, tyre: 5500, brakes: 4400, battery: 4950, engine: 12000, petrolL: 176, pickup: 1500, can: 880 },
+    // a broken scooter he needs is an errand that grows: urgency ≈ days broken / repairDays × (what it costs him: the
+    // walks it would have saved, a bad leg, the belief that walking on it does damage, a friend's advice), so it gets
+    // phoned in (Kazuo fetches it in his van) or pushed round within days to a couple of weeks
+    canL: 2, repairDays: 7, walkMissMin: 40, walkNeedMin: 600, pushMinSpeed: 0.75, pickupLeadH: 1.5,
   },
   SHOP_HOURS: {                                       // fallback when the economy says nothing: [open, close, closedDow[]]
     supermarket: [9, 21, []], konbini: [0, 24, []], drugstore: [9, 21, []], fish: [8, 18, [0]], bakery: [7, 18, [1]],
@@ -119,6 +123,8 @@ const r3 = (x) => Math.round(x * 1000) / 1000;
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 const dayOf = (t) => Math.floor(t / 24) + 1;
 const hourOf = (t) => t - Math.floor(t / 24) * 24;
+const num = (x, d = 0) => (Number.isFinite(+x) && x !== null && x !== '' ? +x : d);
+const KAZUO = 'p:kazuo tanaka';   // the canonical mechanic (social registry)
 const ME = 'Takeshi Moriyama';
 
 function deepMerge(a, b) {
@@ -645,7 +651,10 @@ export function createHome(deps = {}) {
     if (!scooterOwned()) return;
     const sc = S.scooter, C = cfg.SCOOTER;
     const t = ev.t ?? ctx?.t ?? S.lastT;
-    const km = Number.isFinite(ev.km) ? ev.km : Math.max(0.15, ((ev.minutes || 3) - C.parkMin) * C.kmPerMin);
+    // the body's leg km (lived metres); without it an estimate from the minutes, capped: since travel is physical a
+    // ride's door-to-door minutes are game minutes of a slow-motion town (52 min home → Ramen Hoshi ≈ 0.3 km), and the
+    // old fast-clock rate made a 171-min ride 67 km (a tank a day, the odometer and the wear running away)
+    const km = Number.isFinite(ev.km) ? ev.km : Math.max(0.15, Math.min(C.maxRideKm, ((ev.minutes || 3) - C.parkMin) * C.kmPerMin));
     const rain = isRain(weatherOf(ctx, t));
     if (sc.broken) return;   // the body should not have ridden; nothing to add
     const res = ride(sc, cfg, rng, t, km, { rain, tempC: tempAt(t, ctx) });
@@ -654,6 +663,8 @@ export function createHome(deps = {}) {
     p.condition = r3(Math.min(sc.tyreF, sc.tyreR, sc.brakes, 1 - Math.min(1, oilOverdue(sc, cfg, t) / 3)));
     sc.at = ev.to || 'out';
     if (/home/i.test(String(ev.to || ''))) sc.at = 'home';
+    sc.parkedT = r2(t);
+    sc.atPos = ev.toPos && Number.isFinite(ev.toPos.x) ? { x: r2(ev.toPos.x), z: r2(ev.toPos.z) } : null;   // where it stands (a bench, a building: not always a named place)
     for (const n of res.notices) noticeScooter(n, t);
     if (res.batteryWeak) {
       const text = 'The scooter\'s starter only clicked; he kick-started it.';
@@ -979,6 +990,23 @@ export function createHome(deps = {}) {
     return out;
   }
   function workshopPlace() { return shops().find((s) => shopHas(s, 'workshop')) || null; }
+  /** Errands done by phone from wherever he is: ring the workshop about the broken scooter while it is open. */
+  function errandOptions(ctx) {
+    const out = [], t = ctx.t;
+    if (!scooterOwned() || asleep(ctx)) return out;
+    const sc = S.scooter, ws = workshopPlace();
+    // the scooter left somewhere (collected in the rain, ridden out and walked home): go and get it on a dry day
+    const left = scooterUsable() && sc.at && !['home', 'out', 'workshop'].includes(sc.at) && !scooterHere(ctx) && Number.isFinite(sc.parkedT) && t - sc.parkedT > 20;
+    const spot = left ? shops(ctx).find((x) => x.name === sc.at) || null : null;
+    if (left && !isRain(weatherOf(ctx, t)) && (spot || sc.at !== workshopPlace()?.name)) {
+      const pos = spot?.x != null ? { x: spot.x, z: spot.z } : sc.atPos || undefined;
+      out.push(OPT('fetch:scooter', 'errand', `Fetch the scooter from ${sc.at} (left there)`, 3, { place: sc.at, ...(spot ? { placeId: spot.id } : {}), ...(pos ? { pos } : {}), urgency: r2(clamp(0.3 + 0.2 * (t - sc.parkedT) / 24, 0, 1.5)) }));
+    }
+    if (ws && scooterNeedsShop() && !errand().pickup && isOpen(ws, t) && hourOf(t) < 17.5 && kazuoFree(t)) {
+      out.push(OPT('phone:workshop', 'phone', `Phone ${ws.name} about the broken scooter (${kazuoName()} can fetch it in his van)`, 6, { urgency: repairUrgency(ctx, t), brokeEv: sc.broken.ev || null }));
+    }
+    return out;
+  }
   function awayOptions(ctx) {
     const t = ctx.t;
     const out = [];
@@ -998,13 +1026,21 @@ export function createHome(deps = {}) {
       if (shopHas(sh, 'florist')) {
         if (!S.inv.items.some((i) => i.sku === 'flowers')) out.push(OPT(`shop:${sh.name}`, 'shop', `Buy a bunch of flowers at ${sh.name}`, 10, { ...base, estCost: priceOf('flowers', sh, t) }));
       }
-      if (shopHas(sh, 'petrol') && scooterOwned() && S.scooter.fuelL < cfg.SCOOTER.tankL * 0.7 && (!S.scooter.broken || S.scooter.broken.what === 'fuel')) {
-        out.push(OPT('refuel', 'errand', `Fill up the scooter at ${sh.name}`, 8 + (S.scooter.broken?.what === 'fuel' ? 15 : 0), { ...base, estCost: Math.round((cfg.SCOOTER.tankL - S.scooter.fuelL) * (priceOf('petrol', sh, t) || cfg.SCOOTER.prices.petrolL)) }));
+      if (shopHas(sh, 'petrol') && scooterOwned() && S.scooter.fuelL < cfg.SCOOTER.tankL * 0.7 && (!S.scooter.broken || S.scooter.broken.what === 'fuel') && S.scooter.at !== 'workshop') {
+        const dry = S.scooter.broken?.what === 'fuel', ppl = priceOf('petrol', sh, t) || cfg.SCOOTER.prices.petrolL;
+        // the scooter goes with him (ridden, or pushed when the tank is dry); if it ran dry somewhere else he brings a can
+        if (scooterHere(ctx)) out.push(OPT('refuel', 'errand', `Fill up the scooter at ${sh.name}`, 8 + (dry ? 15 : 0), { ...base, ...(dry ? { walkOnly: true } : {}), estCost: Math.round((cfg.SCOOTER.tankL - S.scooter.fuelL) * ppl), ...(dry ? { urgency: r2(clamp(0.5 + 0.25 * (t - S.scooter.broken.since) / 24, 0, 1.5)), brokeEv: S.scooter.broken.ev || null } : {}) }));
+        else if (dry) out.push(OPT('refuel:can', 'errand', `Buy a can of petrol at ${sh.name} for the scooter (it ran dry at ${S.scooter.at === 'home' ? 'home' : S.scooter.at})`, 8, { ...base, estCost: Math.round(cfg.SCOOTER.canL * ppl + cfg.SCOOTER.prices.can), urgency: r2(clamp(0.5 + 0.25 * (t - S.scooter.broken.since) / 24, 0, 1.5)), brokeEv: S.scooter.broken.ev || null }));
       }
       if (shopHas(sh, 'workshop') && scooterOwned()) {
         const sc = S.scooter;
-        if (sc.broken?.ready) out.push(OPT('collect:scooter', 'errand', `Collect the scooter from ${sh.name}`, 15, base));
-        else if (sc.at !== 'workshop' && ((sc.broken && sc.broken.what !== 'fuel') || Object.keys(sc.noticed || {}).some((n) => !/fuel/.test(n)))) out.push(OPT('repair:scooter', 'repair', `Take the scooter to ${sh.name}${sc.broken ? ' (it is broken down)' : ' for a service'}`, sc.broken ? 75 : 45, base));
+        // collect it when it is ready (a duty: it waits there, paid on collection); take it there only from where it
+        // stands — pushed on foot when it won't go (never on the tram), ridden for a service when it will
+        if (sc.broken?.ready) { if (!isRain(weatherOf(ctx, t))) out.push(OPT('collect:scooter', 'errand', `Collect the scooter from ${sh.name}`, 15, { ...base, urgency: collectUrgency(t) })); }   // collected to be ridden home: on a dry day
+        else if (sc.at !== 'workshop' && !errand().pickup && scooterHere(ctx)) {
+          if (sc.broken && sc.broken.what !== 'fuel') { if (canPush(ctx)) out.push(OPT('repair:scooter', 'repair', `Push the scooter to ${sh.name} (it is broken down)`, 75, { ...base, walkOnly: true, urgency: r2(0.8 * repairUrgency(ctx, t)), brokeEv: sc.broken.ev || null })); }
+          else if (!sc.broken && Object.keys(sc.noticed || {}).some((n) => !/fuel/.test(n))) out.push(OPT('repair:scooter', 'repair', `Take the scooter to ${sh.name} for a service`, 45, base));
+        }
       }
       if (shopHas(sh, 'library')) {
         const b = currentBook();
@@ -1081,6 +1117,14 @@ export function createHome(deps = {}) {
       const sh = shops().find((s) => `shop:${s.name}` === id);
       if (!sh || !isOpen(sh, t)) return null;
       P.shop = sh.name; minutes = option.minutes || 15;
+    } else if (id === 'fetch:scooter') {
+      minutes = 3;
+    } else if (id === 'phone:workshop') {
+      if (!scooterNeedsShop() || errand().pickup || !kazuoFree(t)) return null;
+      minutes = option.minutes || 6;
+    } else if (id === 'refuel:can') {
+      if (S.scooter?.broken?.what !== 'fuel') return null;
+      minutes = 8;
     } else if (id === 'refuel' || id === 'repair:scooter' || id === 'collect:scooter' || id.startsWith('replace:') || id.startsWith('paybill:') || id === 'borrow:library' || id === 'return:library' || id.startsWith('order:')) {
       minutes = option.minutes || 15;
     } else return null;
@@ -1193,7 +1237,9 @@ export function createHome(deps = {}) {
     }
     if (id.startsWith('shop:')) return endShop(id, t, ctx, causes);
     if (id === 'refuel') return endRefuel(t, ctx, causes);
+    if (id === 'refuel:can') return endPetrolCan(t, ctx, causes);
     if (id === 'repair:scooter') return endRepair(t, ctx, causes);
+    if (id === 'phone:workshop') { arrangePickup(t, [{ cond: 'option', id }, ...(errand().advice.slice(-1).map((a) => a.ev).filter(Boolean))], { via: 'phone', by: 'takeshi' }); return; }
     if (id === 'collect:scooter') return endCollect(t, ctx, causes);
     if (id.startsWith('replace:')) return endReplace(id.slice(8), t, ctx, causes, act(ctx).place || null);
     if (id.startsWith('order:')) return endOrder(id.slice(6), t, causes);
@@ -1273,30 +1319,173 @@ export function createHome(deps = {}) {
     possHistory(poss('scooter'), t, `refuelled ${litres} L`, { ev: S.lastRefuelEv, odoKm: r2(sc.odoKm) });
     S.spend.scooter += Math.round(litres * ppl);
   }
+  /** A can of petrol for a scooter that ran dry somewhere else: it starts again where it stands (he still has to go to it). */
+  function endPetrolCan(t, ctx, causes) {
+    const sc = S.scooter; if (!scooterOwned() || sc.broken?.what !== 'fuel') return;
+    const sh = shops().find((s) => shopHas(s, 'petrol')), C = cfg.SCOOTER;
+    const ppl = (sh && priceOf('petrol', sh, t)) || C.prices.petrolL;
+    const yen = Math.round(C.canL * ppl + C.prices.can);
+    const r = pay(yen, 'petrol (a can)', sh?.name || null, t, causes, [{ sku: 'petrol', litres: C.canL, yen: ppl }]);
+    if (!r.ok) return;
+    const brokeEv = sc.broken.ev;
+    sc.fuelL = r2(sc.fuelL + C.canL); sc.fuelBelief = r2(sc.fuelL / C.tankL); sc.broken = null;
+    S.lastRefuelEv = emit('refuelled', t, { place: sh?.name, text: `bought a can of petrol (${C.canL} L) for the scooter at ${sc.at}`, line: `· ${ME} buys a can of petrol at ${sh?.name || 'the service station'} for the scooter (¥${yen.toLocaleString('en-US')})`, causes: [...causes, ...(r.id ? [r.id] : []), brokeEv].filter(Boolean) });
+    possHistory(poss('scooter'), t, `petrol from a can (${C.canL} L)`, { ev: S.lastRefuelEv, by: 'takeshi' });
+    sc.parkedT = Math.min(num(sc.parkedT, t), r2(t - 24));   // he goes to get it now (fetch:scooter)
+    S.spend.scooter += yen;
+  }
   function kazuoName() {
     try { const k = social()?.get?.('kazuo'); if (k?.name) return k.name; } catch { /* fallback */ }
     return 'Kazuo';
   }
   function endRepair(t, ctx, causes) {
     if (!scooterOwned()) return;
+    intake(t, causes, { how: S.scooter.broken ? 'pushed' : 'rode' });
+  }
+  /** The scooter is at the workshop (he brought it, or Kazuo fetched it): Kazuo quotes the jobs; parts take days, the
+   *  rest he does while he waits (or, fetched, by the next day); paid on collection. */
+  function intake(t, causes, { how = 'pushed' } = {}) {
     const sc = S.scooter;
     const ws = workshopPlace();
     const q = quoteService(sc, cfg, t);
+    if (how === 'fetched') q.jobs.push({ job: 'pickup (van)', yen: cfg.SCOOTER.prices.pickup, minutes: 0 });
     if (!q.jobs.length) {
       if (sc.noticed) sc.noticed = {};
       emit('scooterChecked', t, { place: ws?.name || 'home', actors: ['takeshi', 'kazuo'], text: `${kazuoName()} looked the scooter over: nothing needed`, line: `[home] ${kazuoName()} looked the scooter over and found nothing to do.`, causes });
       return;
     }
     const yen = q.jobs.reduce((a, j) => a + j.yen, 0);
-    if (q.partsDelayDays > 0) {
-      sc.broken = { ...(sc.broken || { what: 'service' }), at: 'workshop', readyDay: dayOf(t) + q.partsDelayDays, jobs: q.jobs, yen };
+    if (q.partsDelayDays > 0 || how === 'fetched') {
+      const days = Math.max(q.partsDelayDays, how === 'fetched' ? 1 : 0);
+      sc.broken = { ...(sc.broken || { what: 'service' }), at: 'workshop', readyDay: dayOf(t) + days, jobs: q.jobs, yen };
       sc.at = 'workshop';
-      const text = `${kazuoName()} has to order parts for the scooter (50cc parts are slower to get now); ready in ${q.partsDelayDays} days.`;
-      const ev = emit('scooterInWorkshop', t, { place: ws?.name || 'home', actors: ['takeshi', 'kazuo'], text, line: `[home] ${text}`, causes: [...causes, ...(sc.broken.ev ? [sc.broken.ev] : []), { cond: 'partsNeeded', jobs: q.jobs.map((j) => j.job) }] });
+      const text = q.partsDelayDays > 0 ? `${kazuoName()} has to order parts for the scooter (50cc parts are slower to get now); ready in ${q.partsDelayDays} days.`
+        : `${kazuoName()} took the scooter to the workshop: ${q.jobs.map((j) => j.job).join(', ')} (about ¥${yen.toLocaleString('en-US')}); ready tomorrow.`;
+      const ev = emit('scooterInWorkshop', t, { place: ws?.name || 'home', actors: ['takeshi', 'kazuo'], text, line: `[home] ${text}`, causes: [...causes, ...(sc.broken.ev ? [sc.broken.ev] : []), { cond: q.partsDelayDays > 0 ? 'partsNeeded' : 'fetched', jobs: q.jobs.map((j) => j.job) }] });
       possHistory(poss('scooter'), t, 'left at the workshop', { ev, jobs: q.jobs.map((j) => j.job) });
       return;
     }
     finishService(t, q.jobs, yen, ws, causes);
+  }
+
+  // ------------------------------------------------------------------ the broken scooter as an errand
+  // A scooter he needs that won't go is a job that presses harder every day: the walks it would have saved, a bad leg,
+  // what he believes walking on it does, a friend's advice. He phones Kazuo (who fetches it in his van), or, when his
+  // legs are good, pushes it round himself; then collects it, pays, and rides again. Conversations add to it (social
+  // actions: a friend who looked at it, a promise to ring Kazuo, Kazuo offering to come).
+  const errand = () => (S.scooter.errand ||= { walks: 0, walkMin: 0, recent: [], advice: [], pickup: null, postponed: 0 });
+  function scooterNeedsShop() { const sc = S.scooter; return scooterOwned() && !!sc.broken && sc.broken.what !== 'fuel' && sc.at !== 'workshop'; }
+  function kazuoFree(t) { let w = null; try { w = social()?.whereabouts?.(KAZUO, t) || null; } catch { w = null; } return !w || !['away', 'absent', 'sick'].includes(w.state); }
+  function bodyCon(ctx) { try { return hub?.get?.('body')?.constraints?.(ctx) || {}; } catch { return {}; } }
+  function scooterHere(ctx) { const sc = S.scooter; return sc.at === 'home' ? atHome(ctx) : !!sc.at && act(ctx).place === sc.at; }
+  function canPush(ctx) { const c = bodyCon(ctx); return (Number.isFinite(c.speedMul) ? c.speedMul : 1) >= cfg.SCOOTER.pushMinSpeed && c.canLift !== false && !c.mustRest; }
+  /** How pressing the repair feels (0 … 2): days broken / repairDays × (0.5 + walks it cost him + a bad leg + belief + advice). */
+  function repairUrgency(ctx, t) {
+    if (!scooterNeedsShop() || errand().pickup) return 0;
+    const C = cfg.SCOOTER, sc = S.scooter, E = errand();
+    const days = Math.max(0, (t - sc.broken.since) / 24);
+    const walked = E.recent.filter(([tt]) => t - tt <= 14 * 24).reduce((a, [, m]) => a + m, 0);
+    const need = clamp(walked / C.walkNeedMin, 0, 1);
+    const sp = num(bodyCon(ctx).speedMul, 1), leg = clamp((1 - sp) / 0.4, 0, 1);
+    let wm = 1; try { wm = num(hub?.get?.('psyche')?.travelBias?.(ctx)?.walkMul, 1); } catch { wm = 1; }
+    const belief = clamp(wm - 1, 0, 1);
+    const advice = E.advice.some((a) => t - a.t < 30 * 24) ? 0.4 : 0;
+    const quote = quoteService(sc, cfg, t).jobs.reduce((a, j) => a + j.yen, 0) + C.prices.pickup;
+    const afford = num(ctx?.wallet, Infinity) >= quote ? 1 : 0.4;
+    return r2(clamp((days / C.repairDays) * (0.5 + 0.5 * need + 0.3 * leg + 0.2 * belief + advice) * afford, 0, 2));
+  }
+  function collectUrgency(t) { const sc = S.scooter; return sc.broken?.ready ? r2(clamp(1 + 0.25 * Math.max(0, dayOf(t) - (sc.broken.readyDay || dayOf(t))), 0, 2)) : 0; }
+  /** A walk the scooter would have saved him (it is broken, at home or by the road). */
+  function noteWalk(ev, t) {
+    if (!scooterNeedsShop() || ev.mode !== 'walk' || !(num(ev.minutes, 0) >= cfg.SCOOTER.walkMissMin)) return;
+    const E = errand();
+    E.walks++; E.walkMin += Math.round(ev.minutes);
+    E.recent.push([r2(t), Math.round(ev.minutes)]);
+    if (E.recent.length > 40) E.recent.splice(0, E.recent.length - 40);
+  }
+  const DOWN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const hhmmOf = (t) => { const h = hourOf(t); return `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`; };
+  /** Kazuo will come by with his van (he phoned, or Kazuo offered in a conversation): a real, dated pickup. */
+  function arrangePickup(t, causes = [], { via = 'phone', by = 'takeshi' } = {}) {
+    if (!scooterNeedsShop()) return null;
+    const E = errand(); if (E.pickup) return E.pickup.ev;
+    const sc = S.scooter, ws = workshopPlace(), C = cfg.SCOOTER;
+    let when = t + C.pickupLeadH + 1.5 * rng.u('home', 'scooter', 'pickup', dayOf(t));
+    if (ws && (!isOpen(ws, when) || hourOf(when) > 17)) {
+      when = null;
+      for (let d = 1; d <= 8 && when == null; d++) { const c = (dayOf(t) + d - 1) * 24 + 10 + 2 * rng.u('home', 'scooter', 'pickup', dayOf(t), d); if (isOpen(ws, c)) when = c; }
+      when ??= t + 24;
+    }
+    const sameDay = dayOf(when) === dayOf(t);
+    const text = `${kazuoName()} will come by with his van for the scooter ${sameDay ? 'later today' : dayOf(when) === dayOf(t) + 1 ? 'tomorrow' : `on ${DOWN[dateAt(when).dow]}`} (around ${hhmmOf(when)}).`;
+    const ev = emit('scooterPickupArranged', t, { place: via === 'phone' ? 'phone' : null, actors: ['takeshi', KAZUO], text, line: `[home] ${text}`, causes: [...causes, ...(sc.broken.ev ? [sc.broken.ev] : [])], effects: { at: r2(when), via, by } });
+    possHistory(poss('scooter'), t, `pickup arranged with ${kazuoName()} (${via})`, { ev });
+    E.pickup = { t: r2(when), ev, via, by, arrangedT: r2(t) };
+    return ev;
+  }
+  /** The van run: Kazuo fetches the scooter from where it stands (outside the house); a day later if he can't come. */
+  function fetchScooter(t) {
+    const E = errand(), P = E.pickup;
+    if (!scooterNeedsShop()) { E.pickup = null; return; }
+    if (!kazuoFree(t) && E.postponed < 5) {
+      E.postponed++;
+      P.t = r2(P.t + 24);
+      emit('scooterPickupDelayed', t, { actors: [KAZUO], text: `${kazuoName()} could not come for the scooter today`, line: `[home] ${kazuoName()} couldn't come for the scooter today; tomorrow instead.`, causes: [P.ev, { cond: 'kazuoUnavailable' }] });
+      return;
+    }
+    E.pickup = null; E.postponed = 0; E.recent = [];
+    const ev = emit('scooterFetched', t, { place: S.scooter.at === 'home' ? 'home' : S.scooter.at, actors: [KAZUO], text: `${kazuoName()} fetched the scooter in his van`, line: `[home] ${kazuoName()} comes by with his van and takes the scooter to the workshop.`, causes: [P.ev] });
+    possHistory(poss('scooter'), t, `fetched by ${kazuoName()}'s van`, { ev });
+    intake(t, [ev, P.ev], { how: 'fetched' });
+  }
+  /** A friend looked at it (social action 'scooterHelp'): the faults a friend can sort out (petrol, a puncture patch, a
+   *  loose chain) get sorted; an engine, brakes or crash damage are beyond him — he says it needs Kazuo (advice). */
+  function friendHelp(t, { by, name, causes = [] } = {}) {
+    if (!scooterOwned()) return { done: false, reason: 'no scooter' };
+    const sc = S.scooter, p = poss('scooter'), who = name || 'A friend';
+    if (!sc.broken || sc.at === 'workshop') return { done: false, reason: sc.at === 'workshop' ? 'at the workshop' : 'not broken' };
+    const what = sc.broken.what;
+    if (what === 'fuel') {
+      sc.fuelL = r2(Math.max(sc.fuelL, 1)); sc.fuelBelief = Math.max(sc.fuelBelief || 0, 0.25); const brokeEv = sc.broken.ev; sc.broken = null;
+      const ev = emit('scooterHelped', t, { actors: ['takeshi', by].filter(Boolean), place: sc.at, text: `${who} brought a can of petrol for the scooter`, line: `[home] ${who} brings a can of petrol; the scooter starts again.`, causes: [...causes, brokeEv].filter(Boolean), effects: { by, what, fixed: true } });
+      possHistory(p, t, `petrol from a can (${who})`, { ev, by });
+      return { done: true, fixed: true, ev };
+    }
+    if (what === 'puncture') {
+      sc.tyreR = Math.max(sc.tyreR, 0.5); const brokeEv = sc.broken.ev; sc.broken = null;
+      const ev = emit('scooterHelped', t, { actors: ['takeshi', by].filter(Boolean), place: sc.at, text: `${who} patched the scooter's flat tyre`, line: `[home] ${who} patches the flat tyre with a repair kit; the scooter rides again.`, causes: [...causes, brokeEv].filter(Boolean), effects: { by, what, fixed: true } });
+      possHistory(p, t, `puncture patched (${who})`, { ev, by });
+      return { done: true, fixed: true, ev };
+    }
+    const E = errand();
+    const ev = emit('scooterLookedAt', t, { actors: ['takeshi', by].filter(Boolean), place: sc.at, text: `${who} looked at the scooter: the ${what} needs a mechanic`, line: `[home] ${who} has a look at the scooter: the ${what} is beyond him; it needs ${kazuoName()}'s workshop.`, causes: [...causes, sc.broken.ev].filter(Boolean), effects: { by, what, fixed: false, advice: 'workshop' } });
+    E.advice.push({ t: r2(t), by, ev }); if (E.advice.length > 10) E.advice.shift();
+    possHistory(p, t, `looked at by ${who} (needs the workshop)`, { ev, by });
+    return { done: true, fixed: false, ev };
+  }
+  /** He meant to (a promise in a conversation: "I'll ring Kazuo"): the errand presses as advice does. */
+  function noteRepairIntent(t, { by, causes = [] } = {}) {
+    if (!scooterNeedsShop()) return null;
+    const E = errand();
+    const ev = emit('repairIntent', t, { actors: ['takeshi', by].filter(Boolean), perceived: true, text: 'he means to get the scooter to the workshop', causes });
+    E.advice.push({ t: r2(t), by: by || 'takeshi', ev }); if (E.advice.length > 10) E.advice.shift();
+    return ev;
+  }
+  /** What the world says about the scooter, for other modules (social actions validate against it; the grounding gate). */
+  function scooterState() {
+    if (!scooterOwned()) return null;
+    const sc = S.scooter;
+    return { owned: true, broken: sc.broken ? sc.broken.what : null, since: sc.broken?.since ?? null, at: sc.at, ready: !!sc.broken?.ready, pickup: sc.errand?.pickup ? { t: sc.errand.pickup.t } : null, brokeEv: sc.broken?.ev || null };
+  }
+  /** Every fix or help the scooter (or another possession) has had, with who did it: the record claims are checked against. */
+  function repairRecord(id = 'scooter') {
+    const p = poss(id); if (!p) return null;
+    const lastBreak = [...(p.history || [])].reverse().find((h) => /^breakdown|ran out of petrol/.test(h.what)) || null;
+    // petrol mends only an empty tank: a refuel is a fix after 'ran out of petrol', never of an engine
+    const fuelBreak = lastBreak && /ran out of petrol/.test(lastBreak.what);
+    const fixes = (p.history || []).filter((h) => /^(serviced|repaired|puncture patched|petrol from a can|looked at by)/.test(h.what) || (fuelBreak && /^refuelled/.test(h.what) && h.t >= lastBreak.t))
+      .map((h) => ({ t: h.t, what: h.what, by: h.by || (/^serviced/.test(h.what) ? KAZUO : null), fixed: !/^looked at/.test(h.what), ev: h.ev || null }));
+    return { id, name: p.name, broken: id === 'scooter' && S.scooter ? (S.scooter.broken ? { what: S.scooter.broken.what, since: S.scooter.broken.since } : null) : (p.broken ? { what: p.broken.why || 'broken', since: p.broken.t } : null), lastBreakT: lastBreak?.t ?? null, fixes };
   }
   function finishService(t, jobs, yen, ws, causes) {
     const sc = S.scooter;
@@ -1308,6 +1497,7 @@ export function createHome(deps = {}) {
     if (sc.batteryNo !== batteryBefore) sc.batteryLifeY = r2(rng.normal(cfg.SCOOTER.batteryLifeY, 0.3, 'home', 'scooter', 'battery', sc.batteryNo));
     sc.noticed = {};
     sc.at = ws?.name || 'home';
+    sc.parkedT = r2(t); sc.atPos = ws && ws.x != null ? { x: ws.x, z: ws.z } : null;
     const text = `${kazuoName()} did the scooter: ${jobs.map((j) => j.job).join(', ')} (¥${yen.toLocaleString('en-US')}).`;
     const ev = emit('scooterServiced', t, { place: ws?.name || 'home', actors: ['takeshi', 'kazuo'], text, line: `[home] ${text}`, causes: [...causes, ...(brokeEv ? [brokeEv] : []), ...(r.id ? [r.id] : [])], effects: { jobs, yen, odoKm: r2(sc.odoKm) } });
     possHistory(poss('scooter'), t, `serviced: ${jobs.map((j) => j.job).join(', ')}`, { ev, yen, odoKm: r2(sc.odoKm) });
@@ -1361,6 +1551,7 @@ export function createHome(deps = {}) {
     const t = ctx.t;
     const dt = Math.max(0, Math.min(ctx.dt ?? (t - S.lastT), 1));
     S.lastT = t;
+    if (S.scooter?.errand?.pickup && t >= S.scooter.errand.pickup.t) fetchScooter(t);
     const hd = dayOf(t - cfg.dayStartH);
     if (S.dayDone == null) S.dayDone = hd;
     let guard = 0;
@@ -1444,6 +1635,7 @@ export function createHome(deps = {}) {
       S.actStart = null;
       return;
     }
+    if (ev.type === 'arrived') noteWalk(ev, t);
     if (ev.type === 'arrived' && /home/i.test(String(ev.place || '')) && S.bag.length) { unpack(t, ctx); }
   }
 
@@ -1485,6 +1677,8 @@ export function createHome(deps = {}) {
       const sc = S.scooter;
       if (sc.broken) facts.push(sc.broken.at === 'workshop' ? `My scooter is at ${kazuoName()}'s workshop${sc.broken.ready ? ' and ready to collect' : ''}` : `My scooter is broken down (${sc.broken.what === 'fuel' ? 'out of petrol' : sc.broken.what}) at ${sc.broken.at || 'the roadside'}`);
       else if (sc.fuelBelief != null) facts.push(`Scooter fuel gauge last read ${sc.fuelBelief === 0 ? 'empty' : sc.fuelBelief === 1 ? 'full' : `about ${Math.round(sc.fuelBelief * 4)}/4`}`);
+      if (sc.broken && sc.errand?.pickup) facts.push(`${kazuoName()} is coming with his van for the scooter ${dayOf(sc.errand.pickup.t) === dayOf(t) ? 'today' : `on ${DOWN[dateAt(sc.errand.pickup.t).dow]}`} (around ${hhmmOf(sc.errand.pickup.t)})`);
+      if (sc.broken && !sc.errand?.pickup && sc.broken.at !== 'workshop') { const last = (poss('scooter')?.history || []).filter((h) => /^looked at by/.test(h.what)).at(-1); if (last && last.t >= sc.broken.since) facts.push(`${last.what.replace(/^looked at by (.*) \(needs the workshop\)$/, '$1')} looked at the scooter; it needs the workshop`); }
       for (const n of Object.keys(sc.noticed || {})) cues.push(n);
     }
     for (const c of S.cues) if (!home && c.key === 'bin') continue; else cues.push(c.text);
@@ -1505,7 +1699,7 @@ export function createHome(deps = {}) {
     if (tom.length && purpose !== 'chat') parts.push(`Tomorrow: ${tom.join('/')} rubbish.`);
     if (scooterOwned()) {
       const sc = S.scooter;
-      if (sc.broken) parts.push(`Scooter: ${sc.broken.at === 'workshop' ? "at Kazuo's" : 'broken down'}.`);
+      if (sc.broken) parts.push(`Scooter: ${sc.broken.at === 'workshop' ? `at Kazuo's${sc.broken.ready ? ', ready' : ''}` : `broken down (${sc.broken.what})${sc.errand?.pickup ? `; Kazuo fetches it ${dayOf(sc.errand.pickup.t) === dayOf(t) ? 'today' : DOWN[dateAt(sc.errand.pickup.t).dow]}` : ''}`}.`);
       else if (Object.keys(sc.noticed || {}).length) parts.push(`Scooter: ${Object.keys(sc.noticed)[0]}.`);
     }
     const b = currentBook();
@@ -1516,7 +1710,7 @@ export function createHome(deps = {}) {
   }
   function options(ctx) {
     if (!S) return [];
-    try { return [...(atHome(ctx) && !asleep(ctx) ? homeOptions(ctx) : []), ...awayOptions(ctx)]; } catch (e) { return []; }
+    try { return [...(atHome(ctx) && !asleep(ctx) ? homeOptions(ctx) : []), ...awayOptions(ctx), ...errandOptions(ctx)]; } catch (e) { return []; }
   }
 
   // ------------------------------------------------------------------ observe (full truth, observer only)
@@ -1626,6 +1820,13 @@ export function createHome(deps = {}) {
     load, serialize, tick, onEvent, perception, promptCard, options, begin, end, observe,
     // for other modules
     scooterUsable, scooterRisk,
+    // the scooter as the world knows it (social actions validate against it; the grounding gate checks claims of repairs)
+    scooterState: () => (S ? scooterState() : null),
+    repairRecord: (id) => (S ? repairRecord(id) : null),
+    // what a conversation can turn into (social/actions.mjs): a friend's help, Kazuo's van, his own intention
+    scooterHelp: (o = {}) => (S ? friendHelp(o.t ?? S.lastT, o) : { done: false, reason: 'not loaded' }),
+    arrangePickup: (o = {}) => (S ? arrangePickup(o.t ?? S.lastT, o.causes || [], { via: o.via || 'chat', by: o.by || 'takeshi' }) : null),
+    noteRepairIntent: (o = {}) => (S ? noteRepairIntent(o.t ?? S.lastT, o) : null),
     // OTC medicine (body care.mjs): has(id) = he believes there is a dose in the cabinet; take(id) uses one; add(id, n) puts
     // the rest of a pharmacy pack away (catalogue skus = the body's MEDS ids)
     has: (id) => !!S && !!CATALOGUE[id]?.med && believe(id, S.lastT) >= 1 && truthQty(id) >= 1,

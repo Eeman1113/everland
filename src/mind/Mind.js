@@ -60,6 +60,9 @@ const LOG_VERIFIED_POSSESSIONS = [
 ];
 
 const kindOf = (o) => o?.kind || String(o?.id ?? '').split(':')[0];
+// life options that carry a duty's urgency (psyche.duty weighs them): a bill slip, the broken scooter (phone the
+// workshop, push it round, collect it when it is ready)
+const DUTY_KINDS = new Set(['paybill', 'repair', 'phone', 'collect', 'fetch']);
 
 const DEFAULT_IDENTITY = {
   name: 'Mio Arakawa', gender: 'female', age: 27, pronouns: 'she/her', origin: 'Onomichi',
@@ -1122,7 +1125,7 @@ export class Mind {
     // life: a duty he can see (a bill slip): System 1 picks it up on the way past a konbini, or goes out for it when it
     // presses (psyche weighs urgency × conscientiousness; seeded, so late payment stays possible but rare)
     if (this.life && !(wd && h >= s0 - 0.6 && h < s1 - 0.1)) {
-      const bills = opts.filter((x) => kindOf(x) === 'paybill');
+      const bills = opts.filter((x) => DUTY_KINDS.has(kindOf(x)));
       if (bills.length) { let d = null; try { d = this.life.dutyNow?.(bills); } catch { d = null; } if (d?.option) return { action: this._action(d.option, d.option.dur || 0.15, d.why) }; }
     }
     const block = this._block(h), next = this._nextBlock(h);

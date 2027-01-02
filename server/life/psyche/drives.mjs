@@ -198,6 +198,8 @@ export const AFFORD = {
   clinic: { safety: 0.9 }, pharmacy: { safety: 0.6 }, hospital: { safety: 1 },
   laundry: { comfort: 0.25, competence: 0.05 }, bath: { comfort: 0.6, rest: 0.4 }, sento: { comfort: 0.6, rest: 0.4, social: 0.15 },
   walk: { novelty: 0.2, comfort: 0.2 },
+  // getting a broken thing seen to (the scooter): a small sense of sorting one's life out; the pull is the duty's urgency
+  repair: { competence: 0.2, safety: 0.15 }, phone: { competence: 0.15 }, collect: { competence: 0.15, comfort: 0.1 }, fetch: { competence: 0.1 },
 };
 export const OUTDOOR = new Set(['park', 'river', 'garden', 'beach', 'shrine', 'square', 'bench', 'walk', 'yatai']);
 const SOCIAL_KINDS = new Set(['call', 'chat', 'visit:person', 'meet']);
