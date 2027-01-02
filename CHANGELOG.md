@@ -15,6 +15,113 @@ Dates are when the change went live. Commit hashes refer to this branch.
 
 ---
 
+## 2027-01-02 · Said → done: what people say they will do happens, and what didn't happen isn't claimed
+
+Omar said "I'll bring you soup if you can limp out", Takumi "I'll bring some easy udon soup while your foot gets
+better", Omar "I'll drive us to the clinic before closing" and "I'll let Mom know you're okay". None of it could ever
+happen: the world had no way to act on a sentence except a look at the scooter and Kazuo's van. So his reflections
+filled the gap ("Omar dropped by before his shift and left that sweet melon"), and his speech thanked people for
+things nobody did. Now what is said becomes a proposal the world checks and, if it can, carries out, like a tool
+call. No new LLM call: the deterministic pass reads the lines, and the follow-up's existing `plans` feed the same
+registry.
+
+### `8d2bc09` Conversations reach the life
+- **What was broken:** the body's `say()` told only the server's log. The people module saw every conversation as
+  empty, so the deterministic commitment pass and `actions.mjs` never ran live (all 105 live commitments came from the
+  follow-up's `plans`), and psyche's speech tally never saw a line. Each line now goes through `life.fromBody` too.
+
+### `956ab3c` A typed action registry (`server/life/social/actions.mjs`)
+- **Eleven types**, a closed set: `bring` (soup, udon, curry, onigiri, melon, pickles, umeboshi, mikan, bread),
+  `lend` (an umbrella, a book, and giving it back), `help` (chores, carrying groceries, cooking together), `checkOn`
+  (a call or a LINE), `visit`, `accompany` (the clinic), `passOn` (telling someone), `treat` ("my treat"), `payBack`,
+  and the existing `scooterHelp` and `arrangeRepair`. Outings from the commitment pass count as `meet`.
+- **A proposal** is `{ id, type, actor, to, args, when, where, causes: [the chat] }`, an `actionProposed` event. Each
+  type has a schema, a feasibility check, a way to happen, an executor and a claim pattern.
+- **Checked against the world:**
+  - **Who can do it:** a cook can't fix an engine, and a mechanic takes the scooter to the workshop instead.
+  - **Who is away or sick.**
+  - **What is in his flat:** he can't give pickles he hasn't got.
+  - **His wallet.**
+  - **Whether he is unwell:** no clinic visit when he isn't.
+  - **Whether "I'll call you when the last bowl clears" is a phone call:** at the counter it's a word across the
+    counter, so no.
+  - **Whether the person named exists:** "Mom" is Omar's mother, Mrs. Takahashi, in the registry; Lena's isn't.
+- **Some become another type:** no car on record, so they walk; telling Kazuo about the scooter becomes
+  `arrangeRepair`; no phone or LINE becomes a visit.
+- **How it happens:**
+  - **A visit:** a commitment at the recipient's home, at a time that suits the one coming (after their shift,
+    never on a break; help with the groceries while the supermarket is open). The other side keeps it or breaks it
+    for their own reasons, like any plan. Food is left at the
+    door when nobody answers: `[people] Takumi came by with udon soup; nobody was in, so it was left at the door`, then
+    `[home] Takumi left udon soup (2 servings) at his door; it goes in the fridge.`
+  - **Then and there:** "here, take my umbrella", "here's a bag of mikan for you". If he is out, it is carried home
+    and put away on arrival.
+  - **At work:** at the next shared shift (the umbrella given back).
+  - **At the meeting the talk planned:** "my treat" is a real payment through the economy.
+  - **By phone or LINE:** `[people] Lena will call to see how he is (Fri 19:30)`, and the phone rings then.
+  - **On the actor's own time:** `[people] Omar tells Mrs. Takahashi: "you're okay."` She remembers it.
+  - **His own word:** "I'll call you tonight" makes his call option say "(I said I would)", as a duty.
+- **Broken promises:** an accepted action that fails is cancelled with its reason (`actionCancelled`) and the other
+  side is told by LINE.
+  - **Their side** (they fell sick, or never crossed his path at work): his feeling about them dips.
+  - **His side** (he never called): `[people] He never got round to calling Omar (he never called)`. Their trust in
+    his word and their feeling drop.
+  - A commitment that is missed or cancelled fails its proposal with the same reason.
+- **Home** (`13d5ce0`) gets the public API for this: `receiveGift`, `lendIn` / `giveAway` (a borrowed thing is a
+  possession owned by its lender, and its history stays when it goes back) and `helpWith`. `home.json` migrates;
+  nothing is added to `state.json`.
+
+### `a50a5ce` The grounding gate checks claimed deeds; the thinking text is gated
+- **Claims:** "Omar brought me soup", "thanks again for that melon", "Lena lent me her umbrella", "Omar dropped by …
+  and left that sweet melon", "Lena called me", "Omar walked me to the clinic" and "Omar treated me" are looked up
+  among the deeds on record (`social.judgeClaims`).
+  - These things can now only happen through the registry, so no deed in the last 30 days means it didn't happen.
+    The clause goes by a certain rule, and a thank-you loses its object: "Hey Omar, thanks again for that melon and
+    fixing the chain" becomes "Hey Omar, thanks again. The scooter's still broken, though."
+  - A deed on record is accepted. Plans, offers, hopes and negations are left alone.
+  - Texts written before the registry began are never judged: a melon slice shared at the counter then went
+    unrecorded.
+- **Bills:** "I paid the electric bill" with no such payment that day in the ledger loses the clause.
+- **The thinking text:** the chat's `(thinking: …)` goes through the gate as purpose `thought`. It gets the certain
+  rules and the cache only and is never queued for an adjudication call.
+- **Empty lines:** a spoken line that was nothing but an invented claim is not said; the canned line is used instead.
+
+### `69076b0` Life log: "Said → done"
+- **People tab:** every proposal, with:
+  - who offered it or asked for it, with the quote and the reply;
+  - what the world said (feasible, or not and why, or turned into another type);
+  - how and when it was scheduled, and what happened;
+  - cause-chain links for the proposal, the scheduling and the outcome.
+  - Also: by type, what is still waiting (his own word with its deadline), and the deeds the gate checks against.
+- **Humanness card:** the share of agreed, feasible proposals that really happened.
+
+### Tests and the dry run
+- **Tests:** `said-done.test.mjs` (85) is new. It covers the registry on the real lines, execution effects through
+  home, economy and body, broken promises on both sides, claims, the thinking-text gating (nothing is queued for the
+  model) and byte-identical determinism. Every suite passes.
+- **Dry run:** 29.7 game days (1899 → 1929) on a copy of the live brain (`TEST_TIMESCALE=100 --dry`). The fake
+  model's lines include offers and claims from his real log.
+  - **Health:** no errors, the ledger ✓ every day (30/30), at most 12 LLM calls a game day, and `log.txt` and
+    `events.jsonl` append-only (the copy's first 55,466 / 15,103 lines are unchanged).
+  - **Proposals:** 22 feasibility checks (8 done, 2 fell through, 8 not feasible, the rest still waiting or
+    confirming an earlier one). Said → done is 80 %.
+
+    | Action | Done | Fell through | Not feasible |
+    |---|---|---|---|
+    | `checkOn` | 4 (the phone rang) | 1 (his own call, never made) | |
+    | `bring` | 2 (both left at the door) | | |
+    | `lend` | 2 (an umbrella, then and there) | | |
+    | `help` | | 1 (he didn't turn up) | |
+    | `passOn` | | | 4 ("Mom" is nobody in the registry) |
+    | `treat` | | | 3 (nothing planned) |
+    | `accompany` | | | 1 (he was well) |
+
+  - **Claims:** the gate corrected 15 invented claims (9 in the thinking text, 6 in speech). None of his 96 lines,
+    thoughts or reflections claims a deed that isn't on record.
+  - **Size:** `social.json` is 183 KB (it was 165 KB); the action record adds about 19 KB.
+
+---
+
 ## 2027-01-02 · His scooter gets fixed, trips stop crossing the night, and what is said becomes what happens
 
 His scooter's engine died on game day 1543 and stayed dead for 350 game days while he had ¥1.8M and said "the scooter
