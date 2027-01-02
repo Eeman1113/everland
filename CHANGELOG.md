@@ -15,6 +15,92 @@ Dates are when the change went live. Commit hashes refer to this branch.
 
 ---
 
+## 2027-01-02 · His scooter gets fixed, trips stop crossing the night, and what is said becomes what happens
+
+His scooter's engine died on game day 1543 and stayed dead for 350 game days while he had ¥1.8M and said "the scooter
+is broken" every day. Meanwhile his conversations invented a fix ("thanks again for fixing my scooter, Omar") that
+never happened. And some trips took 13–15 game hours: a 14 h walk through the night to pay a bill at a konbini, an
+809-minute "quick bite". No new LLM call; the pace (1 game h = 30 real s) and the physical trips stay as they are.
+
+### `efce02f` Travel: no errand he'd reach after it shuts or only by walking through the night
+- **What happened (809 min):** at 16:00 he set off for the post office, 78 min away. It shut at 17:00, so he arrived
+  to a closed door. From home at 19:21 the nearest open place for the overdue slip was Machi Mart, a 577 m walk,
+  which is 14.5 game hours at his pace. He walked all night and arrived at 09:53. Starving there, the nearest food was
+  the Central Square yatai by tram 3: 258 min on foot to the stop, 288 min waiting for the line's single tram (half its
+  headway), and 250 min riding. Nothing in the planner was broken (no replan loop, no speed floor: his pace was 0.82
+  from tiredness and age). The destinations were the problem. The same walks through the night cost him sleep: 2 of his
+  first 3 nights after the 03:54 deploy, so no dreams either.
+- **Fix:** an errand is offered only if he arrives before the place shuts (the places' real hours) and before 23:00,
+  and can be home the same day. The town's own options follow the same rule. A bill slip is offered at the two
+  nearest open places; duties pick the nearest of equally pressing ones and weigh a long trip against going now.
+- **A sore leg:** a sprained ankle or a bruised knee slows his walk to 60–80 % (50 % at worst). Only a broken leg
+  (crutches) can still bring it down to a quarter.
+
+### `75b8ead` The broken scooter is an errand that presses
+- **Why 350 days:** the only way to the workshop was an option with no value to him and no urgency, so System 1 never
+  chose it. The fallback "ask Kazuo to come" appeared only when no workshop existed, and one does.
+- **Now:**
+  - **Phoning:** he can ring Kazuo's workshop from anywhere while it's open. The urgency grows with the days it has
+    been broken, the walks it would have saved, a bad leg, what he believes walking costs, a friend's advice, and
+    whether he can pay. A call books a dated van pickup:
+    `[home] Kazuo will come by with his van for the scooter tomorrow (around 10:13).`
+  - **Kazuo's van:** he fetches it, or comes a day later if he's sick. He orders the parts (3 days), and on a dry day
+    he collects it and pays for the van run too:
+    `[home] Kazuo did the scooter: engine repair, oil change, battery, pickup (van) (¥20,100).`
+  - **Pushing it:** he can push it round himself only from home, with good legs and on foot the whole way (never on
+    the tram). A service ride starts only from where the scooter stands. It used to teleport to the shop.
+  - **Left somewhere:** if he collected it in the rain or rode out and walked back, he fetches it from where it
+    stands, on a dry day. A tank that ran dry away from the station gets a can of petrol.
+- **Ride km:** 'rode' now carries its real km to the modules. Without it, home estimated 67 km for a 171-minute ride
+  (a tank a day, with runaway wear).
+
+### `619eaa4` What people say they'll do becomes something that happens (`server/life/social/actions.mjs`)
+A small, closed registry of action types (detect, who, validate, schedule, run). It runs on every finished
+conversation beside the commitment pass, and on the follow-up's existing `plans`.
+- **`scooterHelp`:** "Want to look at the scooter?" and "Yeah" (Omar, 2026-12-31) becomes a real visit where the
+  scooter stands. On the day, Omar keeps it or breaks it for his own reasons, like any plan.
+  - A cook can sort out petrol or a puncture (`scooterHelped`, a real fix in the possession's history).
+  - An engine is beyond him: `[home] Omar has a look at the scooter: the engine is beyond him; it needs Kazuo's
+    workshop.` That advice makes the errand press harder.
+- **`arrangeRepair`:** Kazuo offering his van books the pickup. "I'll ring Kazuo" becomes his intention.
+- **Checked against the world:** no scooter, not broken, already at the workshop or a pickup already booked all mean
+  the action is recorded and nothing changes. A thank-you for a repair proposes nothing. The outcomes are in
+  `social.observe().actions`.
+- **Growing it:** new action types are new entries. The general "any speech → any action" system is left for a later
+  plan.
+
+### `6ee2023` The grounding gate checks claims of a repair
+- **What happened:** 28 lines since 2027-01-01 thanked Omar for a fix or said the scooter was "back on the road". The
+  only source was a plan intent on day 1784 ("fix chain with Omar") while the scooter was already dead.
+- **The rule:** it is certain and needs no LLM. The source is new (`repairs(item)`, the possession's own history: every
+  service, patch, petrol can and friend's look, with who did it). While the thing is broken and no fix since it broke
+  is recorded, the claim gives way to the fact: "Thanks again for that melon. The scooter's still broken, though."
+- **Left alone:** plans, offers, questions, negations and repairs on record. A claim about a working scooter stays
+  unverified and is never rewritten.
+
+### Before / after (dry run, `TEST_TIMESCALE=100`, copy of the live brain from game day 1893, the same 83 game days)
+| | before | after |
+|---|---|---|
+| trip minutes: median / p90 / p99 / max | 147 / 384 / 773 / 872 | 73 / 152 / 259 / 279 |
+| trips over 300 min · trips across the night | 28 · 10 | 0 · 0 |
+| by scooter · on foot | 0 · 267 | 141 · 165 |
+| hours on foot · after dark | 855 · 350 | 322 · 96 |
+| nights slept | 79 / 83 | 83 / 83 |
+| scooter | broken all along | phoned after 0.9 days, fetched after 1.7, repaired and collected after 5.0 |
+
+- **Falls:** the live rate is 2.2 falls per 30 game days (27 in the last year: 9 sprains, 27 bruises and scrapes).
+  The fall hazard grows with time on foot and ×1.8 in the dark, so the expected rate drops by roughly two thirds. The
+  dry run shows no falls before or after, because its fast clock skips the fall hazard, so that number can't be
+  measured there.
+
+### The wander module live (since 03:54)
+- **Working:** 2 ideas (`thinks:`), 0 acted on so far, 0 places explored, 0 `rests instead` lines and 24 `pays the`
+  lines. No host errors.
+- **No dreams, because he didn't sleep:** the 3 nights since the deploy produced no dreams because he slept only one
+  of them. He was walking to Machi Mart through the other two, which the travel fix above stops.
+- **Fixed before this deploy:** the old daily `"undefined" is fading from his beliefs` line (`888b383`) no longer
+  appears.
+
 ## 2027-01-02 · Something new now and then: ideas, a curiosity map, dreams
 
 His life was causal and well grounded, but almost nothing *new* ever entered it: the same places, the same people,
