@@ -152,7 +152,7 @@ export async function fetchLog(progress) {
 }
 
 // ============================================================== Persistent Life: /api/brain/life (observe() of every module)
-export const ALL_PARTS = ['body', 'home', 'economy', 'social', 'psyche', 'memory', 'world'];
+export const ALL_PARTS = ['body', 'home', 'economy', 'social', 'psyche', 'memory', 'wander', 'world'];
 export async function fetchLife(parts = ALL_PARTS) {
   try {
     const r = await getJSON(`/api/brain/life?parts=${parts.join(',')}`);

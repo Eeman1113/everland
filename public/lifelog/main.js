@@ -15,7 +15,7 @@ const VIEWS = {
   numbers: { render: () => C.renderNumbers(), parts: [] },
   body: { render: renderBody, parts: ['body', 'psyche'], life: true },
   health: { render: renderHealth, parts: ['body'], life: true },
-  mind: { render: renderMind, parts: ['psyche'] },
+  mind: { render: renderMind, parts: ['psyche', 'wander'] },
   memory: { render: renderMemory, parts: ['memory'] },
   people: { render: renderPeople, parts: ['social'] },
   household: { render: renderHousehold, parts: ['home'], life: true },
@@ -23,7 +23,7 @@ const VIEWS = {
   money: { render: renderMoney, parts: ['economy'], life: true },
   world: { render: renderWorld, parts: ['world'], life: true },
   chains: { render: renderChain, parts: [] },
-  humanness: { render: renderHumanness, parts: ['social', 'memory', 'psyche'] },
+  humanness: { render: renderHumanness, parts: ['social', 'memory', 'psyche', 'wander'] },
   log: { render: () => { C.buildChips(); C.filterLog(); }, parts: [] },
 };
 let active = 'now';

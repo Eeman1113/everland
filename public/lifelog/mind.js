@@ -57,6 +57,7 @@ export function renderMind() {
   ], hb, TM.habits, renderMind, { emptyText: 'No habits yet — they form from repetition of the same thing after the same cue.' });
   const top = hb.slice(0, 6);
   lineChart('habitCurves', top.map((h, i) => ({ name: trunc(h.beh + ' ← ' + h.cue.replace(/^after:/, 'after '), 30), color: CAT[i], points: (h.curve || []).map((c) => ({ x: c[0], y: c[1] })) })), { xFmt: dx, tipX: tipDay, yDomain: [0, 1], yLabel: 'automaticity', empty: 'No habit curves yet.' });
+  renderIdeas();
   renderBigFive(p);
   // expectations & surprises
   const X = p.expectations || {};
@@ -198,4 +199,18 @@ export function wireMemory() {
   };
   $('msQ').addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(go, 350); });
   $('msGo').onclick = go;
+}
+
+// ideas (wander) and dreams: newest first, each with its causes (cause chips link to the chain view)
+function renderIdeas() {
+  const el = $('ideas'); if (!el) return;
+  const w = S.parts.wander;
+  if (!w || !w.ideas) { el.innerHTML = `<li class="muted">${S.lifeOk === false ? 'This server has no wander module yet.' : 'Waiting for the wander module.'}</li>`; return; }
+  const rows = [
+    ...(w.ideas || []).map((i) => ({ t: i.t, html: `<span class="mono muted">${esc(gtime(i.t))}</span> ${tag(i.status === 'acted' ? 'acted on' : i.status === 'faded' ? 'let go' : 'idea')} ${esc(i.text)} <span class="mono muted">[${esc(i.option)}]</span> ${chainLink(i.eventId, '↗')}<br><small>${causesHtml(i.causes, EV.byId)}${i.actedEv ? ` → ${chainLink(i.actedEv, 'what he did')}` : ''}</small>` })),
+    ...(w.dreams || []).map((d) => ({ t: d.t, html: `<span class="mono muted">${esc(gtime(d.t))}</span> ${tag('dream')} ${esc(d.text || '(a dream)')} ${d.eventId ? chainLink(d.eventId, '↗') : ''}<br><small class="muted">origin “dreamed” — never counted as something that happened · lingers until ${esc(gtime(d.until))}</small>` })),
+  ].sort((a, b) => b.t - a.t);
+  const c = w.coverage || {};
+  el.innerHTML = (rows.map((r) => `<li>${r.html}</li>`).join('') || '<li class="muted">no ideas yet — they come in idle moments (the tram, a bench, an evening at home)</li>')
+    + `<li class="muted small">what he knows of the town: ${Object.entries(c).map(([k, v]) => `${esc(k)} ${v.known}/${v.total}`).join(' · ')}${w.actedShare != null ? ` · ideas acted on ${pct(w.actedShare)}` : ''}</li>`;
 }
