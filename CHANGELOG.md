@@ -15,6 +15,88 @@ Dates are when the change went live. Commit hashes refer to this branch.
 
 ---
 
+## 2027-01-02 · Meetings that happen: a time both can keep, and a cause for every no-show
+
+From 06:10 today, about 45 game days on the live brain: of 11 meetings agreed in conversation, 8 failed and 3 happened.
+Seven of the failures were one bug. A vague "later" became the time of the talk plus about 4 h, marked "(roughly)",
+and nobody checked the other person's day. Mr. Sato, Lena, Omar and Takumi cook at Ramen Hoshi until 21:00 (Mr. Sato
+until 21:30), so three hours later came the canned `LINE from Mr. Sato: "Ah, I'm on shift then — can't make a bite to
+eat. Sorry!"`. The rest were no-shows with no cause on record: `Omar waited at the river for a walk; Takeshi never
+came`, although he had set out at 15:46 for a 16:00 walk. It is a 144-minute walk on his ankle. Still no new LLM call.
+
+### `f67ae10` A time both can keep (`server/life/social/slots.mjs`)
+- **Checked before a plan becomes a promise:**
+  - **His day:** his shift from the economy's schedule (cut hours and extra shifts too), his bedtime and wake hour,
+    and his other promises. He is no longer booked for Lena's coffee and Omar's walk at the same Sat 16:00.
+  - **Their day:** their shift and break, sleep, a day away for a life thread, a cold, and an evening already planned
+    with a friend.
+  - **The place:** its opening hours (the body's venue hours, and the real hours of the places in
+    `places-extra.json`).
+  - **The trip, both ways:** his trip comes from the body's planner at his walking pace now, and theirs is on foot from
+    their workplace or home.
+- **A vague time** moves to the nearest free quarter hour, stated in the line: `[people] promise: a bite to eat with
+  Takumi, Mon 21:15 at Izakaya Tsuki (no time was said: the first time both are free — Takumi works until 21:00)`.
+  "After my shift" / "after we close" now means the later of the two shifts, not only his.
+- **A time that was said** is kept if it fits. If it clashes, it moves to the next free time, with the reason:
+  `(10:00 didn't work: Lena works until 21:00)`. When the plan came from the follow-up's `plans`, the person whose day
+  it is says so in the same conversation: `Lena Watanabe: "Ah, wait — I'm working until 21:00. 21:15 at Izakaya Tsuki
+  instead?"` (the Mind says the line; no extra call). A moved time that has already been fitted is not undone by the
+  same clashing words in a later confirmation.
+- **The place follows the time.** Coffee after the kissa closes is at the izakaya. When the usual spot is hours away
+  for him, the nearest one of the same kind is used (a park for a walk).
+- **The stats:** `commitments.stats.fitted` counts moved, fixed and unfit plans.
+
+### Attendance, with a cause on both sides
+- **Offered when he has to set out:** the meet option comes up his trip plus a quarter hour ahead (up to 8 h), not a
+  fixed 1.5 h, and it presses (`urgency: 1`).
+  - The Mind tries again if something took him off it.
+  - If he is talking to someone when it is time to go, he excuses himself: `Takeshi Moriyama excuses himself from Lena
+    Watanabe — he has to go (Meet Takumi for a walk at the park (Mon 17:30))`.
+- **On his way:** the other side keeps waiting while he is visibly travelling to them. If he sets out late, he sends
+  word and they wait until the time he gave: `LINE to Omar: "Running late, sorry — I'll be there around 19:32."`
+- **His promise at his own home counts:** at home, a promise's activity is 'meet', not 'home', so the soup was left at
+  the door while he sat inside. It now counts as him being there.
+- **When he doesn't come, why is recorded:** he was at work, asleep, talking with someone, his body made him rest, he
+  set out from far away, he was doing something else (`he was at the library (City Library) instead`), or it never
+  came up in his day. This goes in a new line, `[people] Takeshi missed takoyaki with Takumi: he was at home instead`,
+  in the commitment's reason, and in `commitments.stats.byCause`.
+- **When they don't come, the cause is their own:** they forgot (less likely after a day at the counter with him), a
+  shift, a cold, a better offer, or rain. If they didn't say so beforehand they may send word afterwards: `LINE from
+  Omar Takahashi: "I'm so sorry — I completely forgot about udon soup from Omar. Can we try again?"`
+- **Rain:** a walk becomes tea indoors at the same hour when a place is open (`"It's raining — tea at Kissa Komorebi
+  instead, same time?"`). Before, rain called it off.
+- **'meet' failures carry their reason:** on the record itself (`reason`, not only `outcome.reason`) and in
+  `actions.byType.meet.why`. Outings from the follow-up's `plans` now count as `meet` proposals too (before, only the
+  pattern pass's did).
+
+### `c6332be` `09dbfd4` Edge cases
+- **No time at all within 8 days:** the plan is called off at once with the reason, not by a canned message hours
+  later: `no time both could keep (Keiko lives in Nagoya)`. An outdoor plan tries tea indoors first.
+- **Places too far away:** a place chosen for the company (a café, the river) can be "too far" for him (over 4 h). A
+  place chosen for what is there (the clinic) cannot. Help with the groceries at a supermarket that is hours away on
+  foot is not arranged (`Marukō Supermarket is ~11 h away for him`).
+- **Morning plans:** he may set out before his usual wake hour for a morning plan.
+- **Moved to another day:** the move is explained by what was wrong with the time that was said.
+
+### Pronouns
+- The live `passOn` proposal `"you" is nobody in the registry` (from "…so I'll let you handle it"):
+  - "let X" now needs "know", so "I'll let you handle it" passes nothing on.
+  - "you" is the person talked to, "me" is the speaker, and "him", "her" and "them" are the person last named in the
+    conversation ("Mr. Sato was asking how you are." / "I'll tell him I'm fine." → Mr. Sato).
+  - A name that is nobody is still nobody ("Bob").
+
+### Numbers (dry runs from a copy of the live brain, `TEST_TIMESCALE=100 --dry`)
+- **Before** (this branch at `c09c289`, 178 game days): 33 meetings, 13 kept (39 %).
+  - 13 failed "on shift then", 11 of them by the canned LINE.
+  - 10 `Takeshi never came` with no cause, and 19 "(roughly)" promises.
+- **After** (90 game days): 16 meetings, 14 kept (88 %). The two that failed: Lena had a cold, and Mr. Sato had a
+  better offer.
+  - `meet` proposals 14 of 16 done. All commitments, deliveries included: 27 of 31 kept (87 %).
+  - 0 "on shift then", 0 "(roughly)", 27 of 31 promise lines fitted with their reason.
+- **Tests:** `server/life/test/meetings.test.mjs` (51) covers the above, plus a simulated month of plans with the cooks
+  and Mr. Sato (≥ 70 % kept, no "on shift then", every failure with a cause) and determinism. Every other
+  `server/life/test/*.test.mjs` still passes (`host.test` against the live copy: 76).
+
 ## 2027-01-02 · Said → done: what people say they will do happens, and what didn't happen isn't claimed
 
 Omar said "I'll bring you soup if you can limp out", Takumi "I'll bring some easy udon soup while your foot gets
