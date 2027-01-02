@@ -15,6 +15,79 @@ Dates are when the change went live. Commit hashes refer to this branch.
 
 ---
 
+## 2027-01-02 · He learns, and now he adapts
+
+The life log showed a man who formed sensible beliefs ("Ignoring small pains leads to big injuries", "Wet stone steps
+and pavement can take my legs out from under me") and then did exactly what he did before. Nothing that chose his
+actions read them. Three smaller bugs from the same log are fixed alongside.
+
+### `9e08110` Beliefs drive decisions
+**A belief → decision-weight layer** (`server/life/psyche/beliefs.mjs`, deterministic, no LLM call):
+- **Themes.** Beliefs (the Mind's list), theories and the body's lasting fears are sorted by keyword and structure
+  rules into physical cost & rest, wet-weather caution, scooter caution, care for people, and money prudence.
+  - A statement that uses a theme's words to deny it does not count: "Savings are useless if my joints lock up" is
+    about rest, not money.
+- **Strength from evidence.** An item grows with what he lives through after it formed (an injury, a fall on wet
+  pavement, a reminder letter) and decays slowly toward a floor while he holds it; faster once it has left his
+  working set. A theme's weight is the noisy-or of its items.
+  - A rise of 0.1 is logged: `[mind] Takeshi Moriyama: "Steady money steadies my mind." weighs more in his choices now (money prudence 0.45)`.
+
+**Where it acts.** A probabilistic shift, never an override:
+- **System 1 values:** rest when it hurts, no long walks on a bad ankle, no river in the rain, fewer extra shifts.
+- **Body first:** real pain and a firmly held belief → he rests, or phones in sick before the shift (drawn once per
+  2 game hours).
+- **Mr. Sato's extra shift** is now answered at work. It never was before: every offer just expired.
+- **Plan blocks** his beliefs argue against right now are reconsidered.
+- **Travel:** a bad leg or a wet-weather fear makes walking cost more in the planner, so the tram wins more often.
+  The trip still takes its real time.
+- **Every changed decision is an event** with causes (the belief's id and text, the condition) and a line:
+  `[mind] Takeshi Moriyama rests instead — "Ignoring small pains leads to big injuries."`
+
+**`/lifelog`** (`5a7ba6f`): a **Belief → behaviour** Humanness card, the matching behaviour in the 14 game days after a
+theme strengthens against the 14 before.
+
+### `d72034e` Bills: paid because they press, not by luck
+- **What happened:** 37 overdue reminders (督促状) for National Health Insurance, with ¥1.7M saved. A slip was only
+  ever an 8-minute errand with no weight.
+- **Fix:** a seen slip carries its **urgency** from what he knows: 0 two weeks before the due date, 1 on it, more
+  when it is late and with every reminder he has read. Psyche weighs it by his conscientiousness.
+  - System 1 picks it up on the way past a konbini, or goes out for it when it presses. The draw is seeded, so late
+    payment stays possible but rare.
+  - A visible line when he pays: `· Takeshi Moriyama pays the National Health Insurance 2027-02 (¥9,600) at Machi Mart`.
+- **Also fixed:** the later NHI slips in the same envelope as the first were "seen" before he opened it.
+- **Measured** (400 simulated days): every slip paid, none late, no reminders.
+
+### `2da03b2` Plans name only places that stand in this town
+- **What happened:** an earlier fix stopped him *going* to remembered places that don't exist here. But 181 plan
+  blocks since 2026-12-28 still named them ("12:00 eat:Pan-ya Mugi"), because the plan catalogue offered every place
+  in his memory.
+- **Fix:** a named eatery, café or shop keeps its name only if it stands in the town.
+  - A real place under the wrong kind gets its real id (shop:Everland General Hospital Café → cafe:…).
+  - Anything else becomes the generic kind, which turns into a real place when he sets off: Pan-ya Mugi, Sakana-ya
+    Umi, a project building as an eatery.
+- The catalogue lists only real places; `visit:` keeps only buildings the town data knows; the home module no longer
+  offers Sakana-ya Umi as a shop.
+- The ledger names no phantom places.
+
+### `888b383` No more "undefined" fading from his beliefs
+- **What happened:** `"undefined" is fading from his beliefs` was logged 293 times, once a game day. Around day 1364
+  an applied belief proposal (which has a statement, not a value) was turned into a preference item with no text.
+  The Mind declined each move of it, so it went back to fading at the same strength.
+- **Fix:**
+  - Belief proposals never become preference items, and a belief must be a real sentence.
+  - The psyche state migrates to schema 2: the empty item leaves the working set for `psyche-archive.jsonl`, with a
+    note. Nothing is deleted.
+  - A fading like the Mind declines is noticed again only after it fades another step, not every day.
+
+### Tests and the dry run
+- **Tests:** `server/life/test/beliefs.test.mjs` (52) and `plans-bills.test.mjs` (28) are new and self-contained on
+  the fixture; every suite passes.
+- **Dry run:** 60 game days on a copy of the fixture (`TEST_TIMESCALE=100 --dry`, the fake model plans
+  "eat:Pan-ya Mugi" every workday):
+  - no errors, the ledger ✓ every day (61/61), and at most 13 LLM calls a game day (8.6 on average);
+  - no phantom place in any plan, no fading notices, and both NHI slips paid with no reminder;
+  - Mr. Sato's extra shift answered (yes), 12 decisions changed by a belief, and no falls.
+
 ## 2026-12-28 · Persistent Life: from a persistent character to a life
 
 **The pace stays at 1 game hour = 30 real seconds.** The owner decided to keep it; everything else follows from that.
