@@ -634,7 +634,15 @@ function schedule(S, p, delivery, v, ctx) {
     const other = p.actor === ME ? p.to : p.actor;
     let w0 = resolveWhen(S, p.tail, now, other);
     if (w0.key === 'afterShift' && p.by === other) w0 = { ...w0, vague: true };   // "after my shift", said by them: theirs, not his
-    const when = fitTime(S, other, w0, (A.minutes || 30) / 60, now);
+    let when = fitTime(S, other, w0, (A.minutes || 30) / 60, now);
+    // a shop has hours: the groceries are carried while it is open (else the actor's next afternoon off)
+    const hrs = p.where?.placeId ? extraPlaces().find((x) => x.id === p.where.placeId)?.hours : null;
+    const shopHours = Array.isArray(hrs) ? hrs : Array.isArray(hrs?.default?.[0]) ? hrs.default[0] : null;
+    if (Array.isArray(shopHours) && (hourOf(when.t) < shopHours[0] || hourOf(when.t) + (A.minutes || 30) / 60 > shopHours[1])) {
+      const sch = S.st.inner[other]?.schedule || S.scheduleOf(other), d = dayOf(when.t);
+      let t2 = null; for (let k = 1; k <= 7 && t2 == null; k++) if (!sch?.shift || sch.daysOff?.includes((d + k) % 7)) t2 = tOfDay(d + k, 14);
+      when = { ...when, t: r2(t2 ?? tOfDay(d + 1, 14)), phrase: [when.phrase, `while ${p.where.name} is open`].filter(Boolean).join(', '), vague: false };
+    }
     const where = p.where || homeWhere(S, p.to);
     const c = makeCommitment(S, { who: [ME, other], act, when, where, now, by: p.by, quote: p.quote, origin: p.chatEv || null });
     c.action = { type: p.type, actor: p.actor, rec: p.id, fault: p.args.fault };
