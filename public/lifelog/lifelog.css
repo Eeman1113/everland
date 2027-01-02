@@ -251,7 +251,8 @@ svg.figure { width: 100%; max-width: 520px; height: auto; color: var(--ink-2); }
 .poss p { font-size: 12.5px; margin: 4px 0; }
 .dash { display: grid; grid-template-columns: 180px 1fr; gap: 18px; align-items: center; }
 @media (max-width: 720px) { .dash { grid-template-columns: minmax(0, 1fr); } }
-.av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.av:has(img) { background: none; }
+.av img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .odo img { display: block; width: 100%; max-width: 150px; margin: -6px auto 2px; }
 .odo { text-align: center; background: var(--graph-bg); color: var(--graph-ink); border-radius: 14px; padding: 14px; }
 .odo b { display: block; font: 500 34px var(--mono); letter-spacing: .04em; }
