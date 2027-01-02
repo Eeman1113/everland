@@ -12,7 +12,7 @@ import * as D from '../memory/dates.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRATCH = '/private/tmp/claude-501/-Users-eemanmajumder-code-shit-everland/13650f66-433e-4e56-9dbe-40b8213bbb62/scratchpad/';
-const LIVE = fs.existsSync(SCRATCH + 'live/state.json') ? SCRATCH + 'live/' : SCRATCH + 'gate/'; // the CONTRACT test-data copy, else the 2026-12-29 gate snapshot
+const LIVE = process.env.LIFE_TEST_DATA ? process.env.LIFE_TEST_DATA.replace(/\/?$/, '/') : fs.existsSync(SCRATCH + 'live/state.json') ? SCRATCH + 'live/' : SCRATCH + 'gate/'; // LIFE_TEST_DATA=<dir with state.json + log.txt> overrides // the CONTRACT test-data copy, else the 2026-12-29 gate snapshot
 const LOG = path.join(LIVE, 'log.txt'), STATE = path.join(LIVE, 'state.json');
 const town = JSON.parse(fs.readFileSync(path.join(HERE, '..', '..', 'town.json'), 'utf8'));
 let pass = 0, fail = 0;
@@ -23,7 +23,58 @@ process.on('exit', () => { for (const d of TMP) fs.rmSync(d, { recursive: true, 
 const lines = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).length : 0);
 const fileHash = (f) => (fs.existsSync(f) ? fs.readFileSync(f).toString('base64').length + ':' + fs.readFileSync(f, 'utf8').split('').reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) : 'none');
 
-if (!fs.existsSync(LOG) || !fs.existsSync(STATE)) { console.log('test data missing (see CONTRACT.md "Test data"); skipping'); process.exit(0); }
+// ---------------------------------------------------------------- 0. dreams & chapter labels (self-contained: the fixture)
+{
+  console.log('\n0. dreams (consolidation, no LLM) and chapter labels — on the fixture of his saved mind');
+  const FIX = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'takeshi-state-20261229.json'), 'utf8')).mind;
+  const core0 = await loadCore();
+  const mk = (dir) => { const { store, events, rng, calendar } = core0.make(dir); return { m: createMemory({ store, events, rng, calendar, town, mindView: () => FIX }), events, store }; };
+  const people = Object.values(FIX.rels || {}).filter((r) => r?.name && /^n\d+$/.test(r.key || '') && (r.talks || 0) > 0).map((r) => r.name).slice(0, 6);
+  const places = ['Ramen Hoshi', 'Kissa Komorebi', 'Sakura Linear Park', 'Izakaya Tsuki', 'Hana Florist'];
+  const live = (dir) => {
+    const X = mk(dir), t0 = Math.ceil(FIX.lastT / 24) * 24;
+    X.m.load(null, { t: t0 });
+    for (let d = 0; d < 60; d++) {
+      const T = t0 + d * 24;
+      for (let k = 0; k < 3; k++) {
+        const who = people[(d * 3 + k) % people.length], where = places[(d + k) % places.length];
+        const v = ((d * 7 + k * 3) % 11) / 10 - 0.45;
+        X.m.add({ t: T + 9 + 3 * k, k: 'chat', text: `${v > 0.2 ? 'A warm' : v < -0.2 ? 'A tense' : 'A short'} talk with ${who} at ${where}.`, people: [who], where, imp: 3 + ((d + k) % 4) }, { t: T + 9 + 3 * k, activity: { place: where } });
+      }
+      X.m.tick({ t: T + 26, dt: 0.033, activity: { kind: 'sleep', state: 'sleeping' } });
+    }
+    return X;
+  };
+  const dA = tmp('dreamA'), dB = tmp('dreamB');
+  const X = live(dA), Y = live(dB);
+  const dreams = X.m.observe().dreams;
+  const eps = [...X.m._debug.eps.values()].filter((e) => e.kind === 'dream');
+  console.log(`  ${eps.length} dreams in ${dreams.nights.length} nights (rate ${dreams.rate}) · e.g. “${eps[0]?.text}”`);
+  ok(dreams.nights.length >= 55 && dreams.rate >= 0.2 && dreams.rate <= 0.5, 'he remembers a dream on about 1 night in 3', `${dreams.rate}`);
+  ok(eps.length > 0 && eps.every((e) => e.origin === 'dreamed' && e.kind === 'dream'), 'dreams are stored as episodes with origin "dreamed"');
+  const reg = new Set([...people, ...(town.npcs || []).map((n) => n.name), ...Object.values(FIX.rels || {}).map((r) => r?.name).filter(Boolean)]);
+  ok(eps.every((e) => e.people.every((p) => reg.has(p))), 'a dream holds only people from the registry');
+  const ev = X.events.list.filter((e) => e.type === 'memoryDream');
+  ok(ev.length === eps.length && ev.every((e) => e.causes.some((c) => c?.cond === 'episode') && e.causes.some((c) => c?.cond === 'dreamChance')), 'every dream is an event with its causes (the episodes it is made of, the night\'s chance)');
+  // the gate's evidence ignores anything dreamed: the same talk, once dreamed and once lived, on a day he saw no one
+  const Z = mk(tmp('dreamZ')), tz = Math.ceil(FIX.lastT / 24) * 24 + 24 * 90 + 12;
+  Z.m.load(null, { t: tz - 1 });
+  const who = people[0];
+  Z.m.add({ t: tz, kind: 'chat', origin: 'dreamed', text: `A talk with ${who} by the river.`, people: [who], where: 'home', imp: 4 });
+  const GZ = Z.m._debug.groundingSources();
+  ok(!GZ.happened({ person: who, fromT: tz - 1, toT: tz + 1 }) && !GZ.met(who, tz - 1) && !GZ.peopleMet(tz - 1, tz + 1).length, 'the grounding gate never takes something dreamed as something that happened', who);
+  Z.m.add({ t: tz + 2, kind: 'chat', text: `A talk with ${who} at the counter.`, people: [who], where: 'Ramen Hoshi', imp: 4 });
+  ok(GZ.happened({ person: who, fromT: tz + 1, toT: tz + 3 }) && GZ.met(who, tz + 1), '… while the same talk, lived, counts');
+  const res = X.m.dreamResidue(Math.floor(eps.at(-1).t / 24) * 24 + 9);
+  ok(!res || res.until > res.t, 'dream residue lasts until midday');
+  ok(fs.readFileSync(path.join(dA, 'events.jsonl')).equals(fs.readFileSync(path.join(dB, 'events.jsonl'))), 'dreams are deterministic (byte-identical streams)');
+  // chapter labels: a month with no day on record is not written (it was "undefined NaN"); a real month is named from its period
+  const ch = [...X.m._debug.chapters.values()].filter((c) => c.kind === 'month');
+  ok(ch.every((c) => /^[A-Z][a-z]+ \d{4}/.test(c.title) && !/undefined|NaN/.test(`${c.title} ${c.text}`)), 'month chapters are named from their period (never "undefined NaN")', ch.map((c) => c.title).join(', '));
+  ok(X.m.closePeriod('month', '2023-03', { now: true }) === null && ![...X.m._debug.chapters.keys()].includes('month:2023-03'), 'a month with no day on record writes no chapter');
+}
+
+if (!fs.existsSync(LOG) || !fs.existsSync(STATE)) { console.log('test data missing (see CONTRACT.md "Test data"); skipping'); console.log(`\nmemory.test: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0); }
 const state = JSON.parse(fs.readFileSync(STATE, 'utf8'));
 const logText = fs.readFileSync(LOG, 'utf8');
 const mindView = () => state.mind;

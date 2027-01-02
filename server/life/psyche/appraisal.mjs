@@ -65,6 +65,10 @@ const RULES = [
   [/^ate$/i, (f) => (num(f.quality, 0.5) >= 0.7 ? T(0.15, 0.1, 0.9, { agency: 'self', drive: { competence: 0.02 } }) : null)],
   [/^cooked$/i, (f) => T(0.2, 0.05 + 0.15 * clamp(num(f.quality, 0.5)), 0.9, { agency: 'self', drive: { competence: 0.04 } })],
   [/^(memoryRecall|reminisce)$/i, (f) => (f.affect && typeof f.affect === 'object' ? T(0.25, 0.4 * clamp(num(f.affect.v), -1, 1), 0.7, { tag: 'nostalgic' }) : null)],
+  // a dream he remembers: a small impulse in its own colour (memory/index.mjs dream(); origin 'dreamed', never a fact)
+  [/^memoryDream$/i, (f) => (f.affect && typeof f.affect === 'object' ? T(0.2, 0.3 * clamp(num(f.affect.v), -1, 1), 0.6, { tag: num(f.affect.v) <= -0.2 ? 'anxious' : num(f.affect.v) >= 0.2 ? 'tender' : null }) : null)],
+  // an idea of his own (wander/): a flicker of something to look forward to
+  [/^idea$/i, () => T(0.15, 0.12, 0.8, { agency: 'self', tag: 'hopeful', drive: { autonomy: 0.01 } })],
   [/^(found|foundItem|discovery|discovered)$/i, () => T(0.4, 0.3, 0.6, { tag: 'cheerful', drive: { competence: 0.05 } })],
   [/^(recall|recalled|involuntaryMemory)$/i, (f) => T(0.3, 0.08 * clamp(num(f.tone, 0.3), -1, 1), 0.7, { tag: 'nostalgic' })],
 

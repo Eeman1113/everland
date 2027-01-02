@@ -48,8 +48,9 @@ export function weekText(dayRecs, { workPlace, notable = [] } = {}) {
   return clip(s, 520);
 }
 
-export function monthText(dayRecs, { workPlace, notable = [], newPeople = [], firstMonth = false } = {}) {
-  const a = aggregate(dayRecs), d0 = dateOfDay(a.from);
+export function monthText(dayRecs, { workPlace, notable = [], newPeople = [], firstMonth = false, from = null } = {}) {
+  // the month is named from its own period (`from`), never from the day records: a month with none would be "undefined NaN"
+  const a = aggregate(dayRecs), d0 = dateOfDay(Number.isFinite(from) ? from : Number.isFinite(a.from) ? a.from : 1);
   const name = `${MONTHS[d0.m - 1]} ${d0.y}`;
   const parts = [];
   if (a.workDays) parts.push(`${a.workDays} days at ${workPlace || 'work'}; earned ${yenFmt(a.earned)}, spent ${yenFmt(a.spent)}`);
@@ -66,7 +67,7 @@ export function monthText(dayRecs, { workPlace, notable = [], newPeople = [], fi
 
 export function yearText(monthChapters, aggr, { workPlace, notable = [], year, firstYear = false } = {}) {
   const months = aggr.months ?? monthChapters.length; // calendar months lived in the year (not how many chapters exist yet)
-  let s = `${year}${firstYear ? ` (from ${MONTHS[dateOfDay(aggr.from).m - 1]}, when I came to Everland)` : ''}: ${months} month${months > 1 ? 's' : ''}`;
+  let s = `${year}${firstYear && Number.isFinite(aggr.from) ? ` (from ${MONTHS[dateOfDay(aggr.from).m - 1]}, when I came to Everland)` : ''}: ${months} month${months > 1 ? 's' : ''}`;
   if (aggr.workDays) s += `, ${aggr.workDays} working days at ${workPlace || 'work'} (earned ${yenFmt(aggr.earned)})`;
   const ppl = top(aggr.people, 4); if (ppl.length) s += `; the people of the year: ${list(ppl)}`;
   s += '.';

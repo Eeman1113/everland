@@ -52,6 +52,9 @@ export const CONFIG = {
   core: { stableDays: 14, minGapDays: 30, minEvidence: 3 },
   ground: { priority: 0.5, maxPerDay: 8, maxItems: 10, cacheCap: 400, queueCap: 20, maxTokens: 700 }, // LLM adjudication (between chapters 0.15–0.35 and conversations)
   lately: { days: 7 },
+  // dreams (consolidation, no LLM): remembered on ~1 night in 3, more after a high-emotion day (emotional memories are
+  // preferentially reactivated in sleep — Stickgold & Walker 2013; dream recall ~1–2 nights a week in surveys)
+  dream: { baseP: 0.26, emoGain: 0.3, emoRef: 0.75, minP: 0.18, maxP: 0.65, imp: 4, residueUntilH: 12, olderMinAgeH: 48, keep: 40, nights: 120 },
 };
 
 const now0 = (x) => (Number.isFinite(x) ? x : 0);
@@ -111,12 +114,13 @@ export function createMemory(deps = {}) {
       chapters: { pending: [], lastDayClosed: 0, lastWeekIdx: -1, written: 0, llm: 0, fallback: 0, lastRequestT: -99 },
       live: {}, dayText: {}, grounding: freshGrounding(), groundCache: {}, groundQueue: [], repairs: {},
       retold: 0, deep: 0, stats: { added: 0, archived: 0, recalled: 0 }, reminisceDay: 0, now: 0,
+      dreams: { list: [], nights: [] },
     };
   }
   function migrate(old) {
     const s = { ...fresh(), ...(old || {}) };
     s.schema = cfg.schema;
-    for (const k of ['guard', 'recall', 'consolidation', 'chapters', 'grounding', 'stats', 'core']) s[k] = { ...fresh()[k], ...(old?.[k] || {}) };
+    for (const k of ['guard', 'recall', 'consolidation', 'chapters', 'grounding', 'stats', 'core', 'dreams']) s[k] = { ...fresh()[k], ...(old?.[k] || {}) };
     for (const k of ['groundCache', 'repairs']) s[k] = old?.[k] && typeof old[k] === 'object' ? old[k] : {};
     s.groundQueue = Array.isArray(old?.groundQueue) ? old.groundQueue : [];
     return s;
@@ -247,7 +251,7 @@ export function createMemory(deps = {}) {
     const id = m.id || (m.k ? memId({ t: m.t, k: m.k, text: m.text }) : `E${fnv(`${t}|${kind}|${m.text}`)}`);
     const origin = m.origin || (['refl', 'thought', 'gap'].includes(m.k) || ['insight', 'journal', 'thought', 'gap', 'plan'].includes(kind) ? 'reflected' : 'perceived');
     const ep = ingest({ id, t, kind, origin, imp: m.imp, people, place: m.where || m.place || ctx?.activity?.place || null, text: m.text, src: m.src || (m.events ? m.events : ['mind']), flags: m.flags, first: m.first });
-    if (ep && ep.kind === 'chat' && !S.sawChatEvents) for (const p of ep.people) liveDay(D.lifeDayOf(t)).people[p] = (liveDay(D.lifeDayOf(t)).people[p] || 0) + 1;
+    if (ep && ep.kind === 'chat' && ep.origin !== 'dreamed' && !S.sawChatEvents) for (const p of ep.people) liveDay(D.lifeDayOf(t)).people[p] = (liveDay(D.lifeDayOf(t)).people[p] || 0) + 1;
     maybeEvict();
     return ep;
   }
@@ -556,7 +560,7 @@ export function createMemory(deps = {}) {
     } else if (type === 'chatEnd' || type === 'chatStart') { S.sawChatEvents = true; const who = ev.with?.name || ev.name || ev.person; if (who && type === 'chatEnd') d.people[who] = (d.people[who] || 0) + 1; }
     else if (type === 'visit' && place) d.visits.push(place);
     // life events from other subsystems that he perceived become episodes
-    if (ev.text && ev.perceived !== false && !type.startsWith('memory') && !BODY_TYPES.has(type) && ev.id != null) {
+    if (ev.text && ev.perceived !== false && !type.startsWith('memory') && !type.startsWith('idea') && !BODY_TYPES.has(type) && ev.id != null) {
       ingest({ id: `V${fnv(String(ev.id))}`, t, kind: 'event', origin: 'perceived', imp: ev.importance ?? ev.effects?.importance ?? EVENT_IMP[type] ?? 4, people: ev.actors?.filter((a) => a !== name()) || [], place: ev.place || ctx?.activity?.place || null, text: ev.text, src: [`event:${ev.id}`] });
       maybeEvict();
     }
@@ -619,9 +623,11 @@ export function createMemory(deps = {}) {
   /** Extractive chapter text for a pending month/year (the deterministic fallback). */
   function extractive(p) {
     const recs = dayRecs(p.from, p.to);
+    // a period without a single day record (months before the log begins, a mind-only seed) has nothing to tell: no chapter
+    if (!recs.length) return null;
     if (p.kind === 'month') {
       const newPeople = [...new Set(recs.flatMap((r) => (r.facts?.firsts || []).filter((f) => f.startsWith('met ')).map((f) => f.slice(4))))];
-      const { title, text } = A.monthText(recs.map((r) => ({ ...r, journal: r.journal ? { text: r.journal.text } : null })), { workPlace: workPlace(), notable: notableIn(p.from, p.to), newPeople, firstMonth: p.from <= 1 });
+      const { title, text } = A.monthText(recs.map((r) => ({ ...r, journal: r.journal ? { text: r.journal.text } : null })), { workPlace: workPlace(), notable: notableIn(p.from, p.to), newPeople, firstMonth: p.from <= 1, from: p.from });
       return { title, text };
     }
     const months = [...chapters.values()].filter((c) => c.kind === 'month' && c.from >= p.from && c.to <= p.to);
@@ -629,10 +635,11 @@ export function createMemory(deps = {}) {
     return A.yearText(months, agg, { workPlace: workPlace(), notable: notableIn(p.from, p.to), year: p.key, firstYear: p.from <= 1 });
   }
   const previews = new Map();
-  function previewOf(p) { if (!previews.has(p.k)) previews.set(p.k, { kind: p.kind, key: p.key, from: p.from, to: p.to, ...extractive(p), src: 'preview' }); return previews.get(p.k); }
-  function finishPending(p, { title, text, src, llm }) {
+  function previewOf(p) { if (!previews.has(p.k)) previews.set(p.k, { kind: p.kind, key: p.key, from: p.from, to: p.to, ...(extractive(p) || { title: p.key, text: '' }), src: 'preview' }); return previews.get(p.k); }
+  function finishPending(p, { title, text, src, llm } = {}) {
     previews.delete(p.k);
     S.chapters.pending = S.chapters.pending.filter((x) => x.k !== p.k);
+    if (!title || !text) { S.chapters.empty = (S.chapters.empty || 0) + 1; return null; }   // nothing lived on record in the period
     if (p.revisionOf) { // a re-write of a damaged chapter: appended as its next revision
       if (src !== 'llm') return chapters.get(p.revisionOf); // the extractive interim revision is already there
       return writeRevision(p.revisionOf, { title, text, src, ...(llm ? { llm } : {}), method: 'rewritten after gate v1 damage' });
@@ -685,12 +692,13 @@ export function createMemory(deps = {}) {
     pend.sort((a, b) => (a.kind === b.kind ? a.from - b.from : a.kind === 'month' ? -1 : 1));
     for (const p of pend.slice(0, 4)) {
       if (p.kind === 'year' && pend.some((x) => x.kind === 'month' && x.from >= p.from && x.to <= p.to)) continue;
+      if (!dayRecs(p.from, p.to).length) { finishPending(p, {}); continue; }   // no day on record: nothing to write (nor to ask the model)
       if (t >= p.deadlineT || p.tries >= cfg.chapters.maxTries || !deps.llm || !deps.budget) { finishPending(p, { ...extractive(p), src: 'extract' }); return; }
     }
     if (inflight || t - S.chapters.lastRequestT < cfg.chapters.requestEveryH) return;
     const today = D.dayOf(t), used = S.chapters.llmDay?.day === today ? S.chapters.llmDay.n : 0;
     if (used >= cfg.chapters.maxLlmPerDay) return;
-    const p = pend.find((x) => !(x.kind === 'year' && pend.some((y) => y.kind === 'month' && y.from >= x.from && y.to <= x.to)));
+    const p = pend.find((x) => !(x.kind === 'year' && pend.some((y) => y.kind === 'month' && y.from >= x.from && y.to <= x.to)) && dayRecs(x.from, x.to).length);
     if (!p) return;
     S.chapters.lastRequestT = t;
     let grant;
@@ -761,7 +769,7 @@ export function createMemory(deps = {}) {
       const since = Number.isFinite(+p.since) ? D.lifeDayOf(+p.since) : null;
       // the episodes of getting it (encoded within a day of `since`, naming the thing) are this fact's sources
       const item = norm(p.id || p.name).replace(/^(his|her|their|my) /, '');
-      const src = Number.isFinite(+p.since) ? byTime.filter((id) => { const e = eps.get(id); return e.t >= +p.since - 12 && e.t <= +p.since + 24 && (e.cues.includes(`object:${item}`) || norm(e.text).includes(item)); }).slice(0, 4) : [];
+      const src = Number.isFinite(+p.since) ? byTime.filter((id) => { const e = eps.get(id); return e.origin !== 'dreamed' && e.t >= +p.since - 12 && e.t <= +p.since + 24 && (e.cues.includes(`object:${item}`) || norm(e.text).includes(item)); }).slice(0, 4) : [];
       setFact(`own:${p.id || norm(p.name)}`, `I own ${String(p.name || p.id).replace(/^(his|her|their) /, 'my ')}${since ? ` (since ${D.longDate(since)})` : ''}.`, { about: [p.id || p.name], confidence: 0.95, sources: src, t });
     }
     // work: which weekdays he works (last 8 weeks of day records)
@@ -897,15 +905,16 @@ export function createMemory(deps = {}) {
       ledger: ledgerSum,
       happened: ({ person, fromT, toT }) => {
         const n = norm(person), g = n.split(' ')[0];
-        for (let i = byTime.length - 1; i >= 0; i--) { const e = eps.get(byTime[i]); if (e.t < fromT) break; if (e.t > toT) continue; if (e.kind === 'chat' && e.people.some((p) => norm(p) === n || norm(p).split(' ')[0] === g)) return true; }
+        // a dream is never evidence that something happened (origin 'dreamed')
+        for (let i = byTime.length - 1; i >= 0; i--) { const e = eps.get(byTime[i]); if (e.t < fromT) break; if (e.t > toT || e.origin === 'dreamed') continue; if (e.kind === 'chat' && e.people.some((p) => norm(p) === n || norm(p).split(' ')[0] === g)) return true; }
         const evs = safe(() => deps.events?.recent?.({ since: fromT, limit: 500 })) || [];
         if (evs.some((ev) => /chat|call|meet/.test(ev.type) && ev.t <= toT && (ev.actors || []).some((a) => norm(a) === n || norm(String(a)).split(' ')[0] === g))) return true;
         if (Object.keys(factsOf(D.lifeDayOf(toT))?.people || {}).some((p) => norm(p) === n)) return true;
         return false;
       },
-      peopleMet: (fromT, toT) => { const out = new Set(); for (let i = byTime.length - 1; i >= 0; i--) { const e = eps.get(byTime[i]); if (e.t < fromT) break; if (e.t <= toT && e.kind === 'chat') for (const p of e.people) out.add(p); } return [...out]; },
+      peopleMet: (fromT, toT) => { const out = new Set(); for (let i = byTime.length - 1; i >= 0; i--) { const e = eps.get(byTime[i]); if (e.t < fromT) break; if (e.t <= toT && e.kind === 'chat' && e.origin !== 'dreamed') for (const p of e.people) out.add(p); } return [...out]; },
       finished: finishedFact,
-      met: (nm, sinceT = -Infinity) => (cueIdx.get(`person:${norm(nm)}`) || []).some((i) => { const e = eps.get(index.ids[i]); return e.kind === 'chat' && e.t >= sinceT; }),
+      met: (nm, sinceT = -Infinity) => (cueIdx.get(`person:${norm(nm)}`) || []).some((i) => { const e = eps.get(index.ids[i]); return e.kind === 'chat' && e.origin !== 'dreamed' && e.t >= sinceT; }),
       purchases: (fromT, toT) => {
         const eco = hub.get?.('economy'), r = eco && safe(() => eco.purchases?.(fromT, toT));
         if (Array.isArray(r)) return r;
@@ -1195,13 +1204,86 @@ export function createMemory(deps = {}) {
     for (let i = byTime.length - 1; i >= 0; i--) { const e = eps.get(byTime[i]); if (e.t < since) break; if (e.kind === 'event' && e.imp >= 8 && e.t <= t) closeLifeChapter(t, e); }
     const coreChanged = updateCore(t);
     const latelyChanged = updateLately(t);
+    // a dream he remembers (only on a night he sleeps through consolidation)
+    const dr = ctx.activity?.kind === 'sleep' || ctx.activity?.state === 'sleeping' ? safe(() => dream(t, night, since)) : null;
     const archived = maybeEvict(true);
-    const rec = { night, t: +t.toFixed(3), strengthened, faded, archived, facts: Object.keys(S.semantic).length, core: coreChanged, lately: latelyChanged, hot: hot.size };
+    const rec = { night, t: +t.toFixed(3), strengthened, faded, archived, facts: Object.keys(S.semantic).length, core: coreChanged, lately: latelyChanged, hot: hot.size, dream: dr?.id || null };
     S.consolidation.lastNight = night; S.consolidation.lastT = t; S.consolidation.count = (S.consolidation.count || 0) + 1;
     S.consolidation.nights.push(rec); if (S.consolidation.nights.length > 40) S.consolidation.nights.shift();
     emit({ type: 'memoryConsolidation', t, perceived: false, causes: [{ cond: 'sleep', value: night }], effects: rec, text: `consolidated night ${night}: +${strengthened} strengthened, ${archived} archived` });
     return rec;
   }
+
+  // ------------------------------------------------------------------ dreams (inside consolidation; deterministic, no LLM)
+  /**
+   * dream(t, night, since): on some nights he remembers a dream. Chance rises with how emotional the day was (seeded per
+   * night). It is composed of the day's two strongest episodes and one older episode that shares their strongest cue
+   * (found by retrieval, read-only). Stored as an episode with origin 'dreamed' (kind 'dream'), which the grounding gate
+   * never counts as something that happened. Only registry people and real places appear in it. → { id, … } | null
+   */
+  function dream(t, night, since) {
+    const C = cfg.dream;
+    const lastN = (S.dreams.nights || []).at(-1);
+    if (lastN && lastN[0] === night) return null;
+    const dayEps = [];
+    for (let i = byTime.length - 1; i >= 0; i--) {
+      const e = eps.get(byTime[i]);
+      if (e.t < since) break;
+      if (e.t > t || e.origin === 'dreamed' || ['plan', 'dream', 'day'].includes(e.kind)) continue;
+      dayEps.push(e);
+    }
+    const strength = (e) => e.imp / 10 + Math.abs(e.emo?.v ?? 0) + 0.5 * (e.emo?.a ?? 0.3);
+    // what a dream is made of: the day's most charged moments, those with someone in them or somewhere other than home first
+    const pull = (e) => strength(e) + (e.people.some((p) => norm(p) !== norm(name())) ? 0.3 : 0) + (e.place && e.place !== 'home' ? 0.15 : 0);
+    const ranked = dayEps.sort((a, b) => pull(b) - pull(a) || (a.id < b.id ? -1 : 1));
+    const two = ranked.slice(0, 2);
+    const emo = two.length ? two.reduce((x, e) => x + strength(e), 0) / two.length : 0;
+    const p = Math.max(C.minP, Math.min(C.maxP, C.baseP + C.emoGain * (emo - C.emoRef)));
+    const remembered = two.length >= 2 && draw(p, 'memory', 'dream', night);
+    S.dreams.nights.push([night, remembered ? 1 : 0, +p.toFixed(3)]); if (S.dreams.nights.length > C.nights) S.dreams.nights.shift();
+    if (!remembered) return null;
+    // the strongest cue the two share with the rest of his life (people, places, things — never the weather or the hour)
+    const strong = (e) => e.cues.filter((c) => !WEAK.has(cueCat(c)) && cueCat(c) !== 'first' && c !== 'place:home');
+    const cand = [...new Set([...strong(two[0]), ...strong(two[1])])].sort((a, b) => cueWeight(b) - cueWeight(a) || (a < b ? -1 : 1));
+    const shared = cand.filter((c) => two[0].cues.includes(c) && two[1].cues.includes(c));
+    const cue = shared[0] || cand[0] || null;
+    const dayIds = new Set(dayEps.map((e) => e.id));
+    const older = cue ? retrieve({ cues: [cue, ...cand.filter((c) => c !== cue).slice(0, 2)], k: 4, purpose: 'dream', deep: true, reinforce: false, t, exclude: [...dayIds] })
+      .map((v) => eps.get(v.id)).filter((e) => e && e.t < since - C.olderMinAgeH && e.origin !== 'dreamed' && !['plan', 'dream', 'day'].includes(e.kind))[0] || null : null;
+    const parts = [two[0], two[1], older].filter(Boolean);
+    // only people in the registry and places that stand in the town (or home) can appear
+    const reg = registryPeople(), regBy = new Map(reg.map((x) => [norm(x.name), x.name]));
+    const plc = new Map(registryPlaces().map((x) => [norm(x.name), x.name]));
+    const personOf = (nm) => regBy.get(norm(nm)) || null;
+    const placeOf = (nm) => (!nm ? null : norm(nm) === 'home' ? 'home' : plc.get(norm(nm)) || null);
+    const people = [...new Set(parts.flatMap((e) => e.people.map(personOf)).filter((x) => x && norm(x) !== norm(name())))].slice(0, 3);
+    const places = [...new Set(parts.map((e) => placeOf(e.place)).filter(Boolean))].sort((a, b) => (a === 'home') - (b === 'home')).slice(0, 3);
+    const v = +(parts.reduce((x, e) => x + (e.emo?.v ?? 0), 0) / parts.length * 0.8).toFixed(2);
+    const tone = v <= -0.2 ? 'uneasy' : v >= 0.2 ? 'warm' : 'strange';
+    const at = (pl) => (pl === 'home' ? 'at home' : `at ${pl}`);
+    const who = people.map((x) => (/^(Mr|Mrs|Ms|Dr)\./.test(x) ? x : String(x).split(' ')[0]));
+    const andList = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+    const variants = [
+      () => `I dreamed I was ${places[0] ? at(places[0]) : 'somewhere I half knew'}${who[0] ? ` with ${who[0]}` : ''}${places[1] ? `, and then it was ${places[1] === 'home' ? 'home' : places[1]}` : ''}${who[1] ? `, and ${who[1]} was there too` : ''}. It felt ${tone}, the way dreams do.`,
+      () => `A ${tone} dream: ${who.length ? andList(who) : 'nobody I could name'}${places.length ? `, ${andList(places.map(at))}` : ''}, all mixed up together. It made no sense, and I still half remember it.`,
+      () => `Last night I dreamed of ${who[0] || (places[0] ? (places[0] === 'home' ? 'home' : places[0]) : 'something I couldn\'t hold on to')}${who[0] && places[0] ? ` ${at(places[0])}` : ''}. ${older ? 'Old days and this week, all in one.' : 'Bits of the day, out of order.'} A ${tone} one.`,
+      () => `${who[0] ? `${who[0]} was in my dream` : 'I had a dream'}${places[0] && places[0] !== 'home' ? `, somewhere like ${places[0]}` : ''}${who[1] ? `, and ${who[1]} kept walking past` : ''}. I woke up before it made sense.`,
+      () => `Dreamed I was late for something${places[0] && places[0] !== 'home' ? ` at ${places[0]}` : ''}${who[0] ? `, and ${who[0]} was waiting` : ''}. ${tone === 'warm' ? 'Not a bad feeling, oddly.' : 'It stayed with me a while.'}`,
+    ];
+    const text = pick(variants, 'memory', 'dreamText', night)();
+    const id = `Dr${night}`;
+    const ep = ingest({ id, t, kind: 'dream', origin: 'dreamed', imp: C.imp, people, place: null, text, src: parts.map((e) => `episode:${e.id}`), emo: { v, a: 0.4 } });
+    if (!ep) return null;
+    const until = +(Math.floor(t / 24) * 24 + C.residueUntilH + (((t % 24) + 24) % 24 >= C.residueUntilH ? 24 : 0)).toFixed(3);
+    const rec = { night, t: +t.toFixed(3), id, text, people, places, parts: parts.map((e) => e.id), cue, p: +p.toFixed(3), emo: { v, a: 0.4 }, until };
+    const evCauses = parts.flatMap((e) => (e.src || []).filter((x) => /^event:/.test(x)).map((x) => x.slice(6))).slice(0, 4);
+    rec.eventId = emit({ type: 'memoryDream', t, actors: [name()], perceived: true, causes: [...evCauses, ...parts.map((e) => ({ cond: 'episode', value: e.id })), ...(cue ? [{ cond: 'cue', value: cue }] : []), { cond: 'dreamChance', value: rec.p }],
+      effects: { memory: id, affect: rec.emo, people, places, parts: rec.parts, until }, text: `Dreamed: ${clip(text, 160)}`, line: `[memory] ${name()} dreams: ${clip(text, 160)}` });
+    S.dreams.list.push(rec); if (S.dreams.list.length > C.keep) S.dreams.list.shift();
+    return rec;
+  }
+  /** The dream still with him this morning (until midday), or null. */
+  function dreamResidue(t = S.now) { const d = S.dreams?.list?.at(-1); return d && t >= d.t && t < d.until ? d : null; }
 
   // ------------------------------------------------------------------ backfill / migration
   /**
@@ -1324,7 +1406,10 @@ export function createMemory(deps = {}) {
     const s = S.recall.surfaced;
     const facts = [];
     if (s && ctx.t - s.t < cfg.recall.surfaceH) facts.push(`A memory came back to me just now${s.cues?.length ? ` (${s.cues.join(', ')})` : ''}: ${clip(s.text, 140)} — ${s.when}.`);
-    return { facts, cues: [] };
+    const dr = ctx.activity?.kind === 'sleep' ? null : dreamResidue(ctx.t);
+    const cues = [];
+    if (dr) { const about = dr.people[0] || dr.places[0]; facts.push(about ? `A dream about ${about === 'home' ? 'home' : about} lingers from last night.` : 'Last night\'s dream still hangs about me.'); cues.push('dream'); }
+    return { facts, cues };
   }
   function promptCard(ctx, purpose) {
     const s = S.recall.surfaced, out = [];
@@ -1335,6 +1420,7 @@ export function createMemory(deps = {}) {
       if (ann) out.push(`On this date in ${D.dateOfDay(ann.day).y}: ${clip(ann.gist, 120)}`);
       if (day - 1 > 300 && D.dateOfDay(day).md === D.dateOfDay(1).md) out.push(`Today it's ${D.duration(1, day)} since I came to Everland.`);
     }
+    if (purpose === 'plan' || purpose === 'decide') { const dr = dreamResidue(ctx.t); if (dr) out.push(`(Only a dream, not something that happened:) ${clip(dr.text, 120)}`); }
     return clip(out.join(' '), 400);
   }
   function options(ctx) {
@@ -1374,6 +1460,7 @@ export function createMemory(deps = {}) {
       semantic: Object.values(S.semantic).sort((a, b) => b.confidence - a.confidence).slice(0, 60),
       grounding: { ...S.grounding, recent: S.grounding.recent.slice(-50), inventedShare: S.grounding.checked ? +(S.grounding.outputsInvented / S.grounding.checked).toFixed(4) : 0, queue: S.groundQueue.length, cacheSize: Object.keys(S.groundCache).length, repairs: S.repairs },
       repetition: S.guard.stats, backfill: S.backfill, stats: S.stats,
+      dreams: { list: S.dreams.list.slice(-30), nights: S.dreams.nights.slice(-120), rate: S.dreams.nights.length ? +(S.dreams.nights.filter((n) => n[1]).length / S.dreams.nights.length).toFixed(3) : null, residue: dreamResidue(t) },
     };
   }
 
@@ -1381,6 +1468,11 @@ export function createMemory(deps = {}) {
     name: 'memory', load, serialize, tick, onEvent, perception, promptCard, options, begin, end, observe,
     // public API
     add, retrieve, recent, between, search, memoriesCard, cueRecall, consolidate, selfContext, closePeriod, check, checkAsync, addReflection, guard, backfill, repairGateV1,
+    sceneCues: (ctx) => [...sceneCues(ctx)], dreamResidue, dreams: () => S.dreams.list.slice(),
+    /** The memory of the moment (involuntary recall, within its surface window): { id, text, cues(episode cue keys), t } | null. */
+    surfaced: (t = S.now) => { const s = S.recall.surfaced; return s && t - s.t < cfg.recall.surfaceH ? { id: s.id, t: s.t, text: s.text, cues: eps.get(s.id)?.cues || [] } : null; },
+    /** What he knows from his own record (permanent): places arrived at, place/person cue keys. For the curiosity map. */
+    known: () => ({ places: [...(S.places || [])], cues: [...cueIdx.keys()].filter((c) => c.startsWith('place:') || c.startsWith('person:')) }),
     facts: (about) => Object.values(S.semantic).filter((f) => !about || f.about.some((a) => norm(a) === norm(about))),
     coreSelf: () => coreText(S.now), lately: () => S.lately?.text || '', chapter: (kind, key) => (kind === 'day' ? days.get(D.dayOfYmd(key)) : chapters.get(`${kind}:${key}`)) || null,
     episode: (id) => (eps.has(id) ? { ...eps.get(id), retold: retold.get(id) || [], dyn: dynOf(id), archived: !hot.has(id) } : null),
