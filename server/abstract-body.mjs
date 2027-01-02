@@ -976,6 +976,9 @@ export class AbstractBody {
     this.bubbles.push({ who: id, name: me ? this.name : this.chat.name, text: line, t: r3(this.gameTime()), untilMs: this.now() + Math.max(2.5, Math.min(9, +seconds || 4)) * 1000 });
     if (this.bubbles.length > MAX_BUBBLES) this.bubbles.splice(0, this.bubbles.length - MAX_BUBBLES);
     try { this.onEventHook?.({ type: 'said', who: id, name: me ? this.name : this.chat.name, text: line }); } catch { /* ignore */ }
+    // …and to the life: the people module reads the conversation line by line (commitments, actions.mjs). Until now only
+    // the server's log hook heard the lines, so the deterministic pass saw empty conversations
+    try { this.life?.fromBody({ type: 'said', who: id, name: me ? this.name : this.chat.name, text: line }); } catch { /* the life must never break the body */ }
     return true;
   }
 
